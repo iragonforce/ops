@@ -30,6 +30,8 @@ Record verified project outcomes in concise, non-sensitive `ops` Markdown (typic
 
 Live acceptance on November 25: the corrected existing service ran inbox, `sync-ops`, compaction and chat in that order and exited successfully. It embedded six changed/new `ops` passages from the committed Nexus checkout, retained four previously stale passages without deletion, and a repeat `sync-ops` found zero changes. Exact point hashes/vectors and an origin-filtered MCP search/read verified the new project record. The existing timer and path watcher remained active. An earlier run with ops sync last was blocked by a transient Gemini failure; the corrected order prevents that failure from withholding Git-backed project documents. This acceptance covers the local committed checkout, not an unpulled GitHub push.
 
+For operational questions, use `knowledge_search` with `current=true` on a bridge that supports it. The bridge checks shortlisted `ops` passages from the current docs and entry points against the public checkout's local `origin/consolidate` ref and cites the verified commit. If no passage matches, consult Git directly. Use origin filters and `knowledge_read` to retrieve historical evidence. Unchecked ops copies are labelled unverified. Use live checks to confirm deployed state.
+
 ### Check ops-readiness before reconciliation
 
 On Nexus, run `python3 -B ~/ops/shared/scripts/qdrant-memory.py ops-readiness` to check the local checkout against the Git and Markdown preflight used by `sync-ops`. The command reports the local Git SHA after validating the checkout. It neither acquires the writer lock nor contacts Qdrant. Eligibility applies only to the local checkout at the time of the check.
