@@ -10,6 +10,29 @@ Verified 2026-11-06 unless marked otherwise. Task-specific physical acceptance r
 
 ## Main Hermes
 
+### Open the ops workspace on Nexus
+
+Use the installed Nexus launcher with Hermes's native workspace selector:
+
+```sh
+/usr/local/bin/hermes --tui --in /opt/data/workspace/ops
+```
+
+`--in` selects the workspace for this launch. Running `/usr/local/bin/hermes`
+without arguments selects `/opt/data/workspace/homelab-context`.
+
+On 2026-11-30, a read-only check exercised the live launcher's arguments and
+the installed Hermes parser, workspace selector and project context renderer.
+The explicit launch resolved the public `iragonforce/ops` checkout at `eba00fd`
+and selected `/opt/data/workspace/ops/AGENTS.md`. The ordinary launch selected
+`/opt/data/workspace/homelab-context/AGENTS.md`. The rendered project context
+was 8,758 characters for ops and 11,091 for the ordinary launch, excluding
+profile memory and `SOUL.md`. The check stopped before TUI session startup or
+provider calls. To confirm the instruction source during a live session, use
+Hermes `/context`.
+
+### Runtime and providers
+
 As verified on 2026-11-08, Nexus Hermes uses provider
 `openai-codex` with default model `gpt-6-sol`; a one-shot
 inference request passed. Its native Kanban dashboard is
