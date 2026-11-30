@@ -30,6 +30,14 @@ Record verified project outcomes in concise, non-sensitive `ops` Markdown (typic
 
 Live acceptance on November 25: the corrected existing service ran inbox, `sync-ops`, compaction and chat in that order and exited successfully. It embedded six changed/new `ops` passages from the committed Nexus checkout, retained four previously stale passages without deletion, and a repeat `sync-ops` found zero changes. Exact point hashes/vectors and an origin-filtered MCP search/read verified the new project record. The existing timer and path watcher remained active. An earlier run with ops sync last was blocked by a transient Gemini failure; the corrected order prevents that failure from withholding Git-backed project documents. This acceptance covers the local committed checkout, not an unpulled GitHub push.
 
+### Check ops-readiness before reconciliation
+
+On Nexus, run `python3 -B ~/ops/shared/scripts/qdrant-memory.py ops-readiness` to check the local checkout against the Git and Markdown preflight used by `sync-ops`. The command reports the local Git SHA after validating the checkout. It neither acquires the writer lock nor contacts Qdrant. Eligibility applies only to the local checkout at the time of the check.
+
+- `0` — Eligible for local Markdown reconciliation. Unrelated non-Markdown edits are allowed.
+- `1` — Invalid checkout or failed Git diagnostic.
+- `2` — Staged, modified, untracked or ignored Markdown blocks reconciliation. Commit the intended Markdown changes or resolve the drafts before retrying.
+
 ## Audit findings and reviewed correction
 
 The sampled read-only auditor sends a finding with source paths and exact Qdrant point IDs; **its report does not modify the database**. Verify each claim against current Git and, when relevant, the live host; recent history can legitimately disagree with current configuration. For an inaccurate authoritative `ops` passage, correct the non-sensitive Markdown in Git, commit/push and safely fast-forward Nexus, then run the existing `sync-ops` reconciler and read back the replacement IDs/hashes. For `manual_inbox`, correct its reviewed source file and use existing `sync-inbox`; it has explicit prune guards. Never blindly edit Qdrant payloads without updating their owned source: the next sync may reverse the edit. Duplicate or stale `obsidian_history`, `git_repo_snapshot` and retained `ops` points are not auto-pruned; propose an exact-ID, source-specific change and obtain explicit approval before deleting or rewriting points. Keep an exact-ID/vector recovery snapshot for such a destructive correction. Audits are evidence for review, not authority to apply bulk cleanup.
