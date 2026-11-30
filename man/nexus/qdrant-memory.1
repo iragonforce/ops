@@ -1,8 +1,10 @@
-.TH QDRANT-MEMORY 1 "2026-11-26" "Homelab" "User Commands"
+.TH QDRANT-MEMORY 1 "2026-11-30" "Homelab" "User Commands"
 .SH NAME
 qdrant-memory \- reconcile the existing Nexus Qdrant knowledge collection
 .SH SYNOPSIS
 .B qdrant-memory.py status
+.br
+.B qdrant-memory.py ops-readiness
 .br
 .B qdrant-memory.py sync-inbox [--dry-run] [--allow-empty]
 .br
@@ -44,6 +46,26 @@ retains stale ops points for review, and confirms intended hashes after upsert.
 The
 .B --dry-run
 mode performs no model calls or Qdrant writes.
+.SH OPS READINESS
+.B ops-readiness
+reports the local Git SHA and whether the Nexus
+.B ~/ops
+checkout passes the same checkout and Markdown checks as
+.BR sync-ops .
+Staged, modified, untracked or ignored Markdown causes deferral.
+Unrelated non-Markdown edits are allowed.
+The command reads Git only, without acquiring the writer lock or contacting
+Qdrant. Eligibility describes the local checkout at the time of the check.
+.SS Exit status
+.TP
+.B 0
+The checkout is eligible for local Markdown reconciliation.
+.TP
+.B 1
+The checkout is invalid or the Git diagnostic failed.
+.TP
+.B 2
+The checkout contains uncommitted Markdown. Retry after committing it.
 .SH ENVIRONMENT
 .B QDRANT_MEMORY_INDEXERS
 specifies the sibling script directory. In the Hermes container set
