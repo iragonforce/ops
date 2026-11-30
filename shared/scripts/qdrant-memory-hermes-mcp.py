@@ -54,11 +54,11 @@ SEARCH_SCHEMA = {
     'properties': {
         'query': {'type': 'string', 'description': 'Technical question or concept to retrieve'},
         'limit': {'type': 'integer', 'minimum': 1, 'maximum': 6, 'default': 4},
-        'current': {'type': 'boolean', 'default': False,
-                    'description': 'Use true for operational questions: return only Git-verified current ops passages'},
+        'current': {'type': 'boolean',
+                    'description': 'Defaults to true when origins is omitted. Set false for unrestricted search unless origins is supplied.'},
         'origins': {
             'type': 'array', 'items': {'type': 'string', 'enum': list(ALLOWED_ORIGINS)},
-            'description': 'Optional sources; omit for all origins unless current is true. Current allows only ops.',
+            'description': 'Optional source filter. Explicit origins preserve ordinary filtered search unless current is true; current allows only ops.',
             'uniqueItems': True,
         },
     },
@@ -80,8 +80,8 @@ READONLY = {
 TOOLS = [
     {
         'name': 'knowledge_search',
-        'description': ('Use current=true for operational questions about the current infrastructure. '
-                        'For historical research use the origins filter without current. '
+        'description': ('Unfiltered searches default to Git-verified current ops passages. '
+                        'Use explicit origins for historical or source-filtered research, or current=false for unrestricted search. '
                         'Verify live state before making changes.'),
         'inputSchema': SEARCH_SCHEMA,
         'annotations': READONLY,
@@ -223,7 +223,7 @@ def search(args):
             len(origins) != len(set(map(str, origins))) or
             any(not isinstance(s, str) or s not in ALLOWED_ORIGINS for s in origins)):
             raise ValueError('invalid origins filter')
-    current = args.get('current', False)
+    current = args.get('current', 'origins' not in args)
     if type(current) is not bool:
         raise ValueError('current must be a boolean')
     revision = None
@@ -329,8 +329,9 @@ def dispatch(request):
                 'protocolVersion': version,
                 'capabilities': {'tools': {'listChanged': False}},
                 'serverInfo': {'name': 'nexus-qdrant-knowledge', 'version': '0.1.0'},
-                'instructions': ('Use knowledge_search with current=true for operational questions. '
-                                 'Use explicit origins for history. Verify live state before changes.'),
+                'instructions': ('Use knowledge_search without filters for Git-verified current ops passages. '
+                                 'Use explicit origins for history or current=false for unrestricted search. '
+                                 'Verify live state before changes.'),
             }
         elif method == 'ping':
             output = {}
