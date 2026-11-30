@@ -2,18 +2,18 @@
 
 One task, one explicit objective. Confirm the execution host, then read `docs/current`, the relevant source and the newest matching change record. Use `git log -n 10 --oneline` and `rg` before repeating live investigation. Dated evidence is reusable until the task or changed dependencies justify another check.
 
-1. Record the objective, affected host/files/services, intended observable outcome and rollback in a dated `docs/changes` entry. Do not broaden the task to unrelated failures.
+1. Identify the objective, affected targets and observable result. Use a [dated change record](changes/README.md) when its criteria apply.
 2. Check `inventory/deployments.json` for source ownership and `inventory/current.json` for recorded consumers. Read the actual source before calling a script unused. Authentication, databases and historical transcripts stay in their private stores.
-3. Edit the source in `~/ops`. Preserve host-specific model settings and working deployment paths. Existing independent repositories remain independent. Do not create a skill, new utility or service for a one-time task.
-4. Run appropriate syntax and read-only checks. Formal tests require owner request. Review the diff and scan for secrets before committing or pushing.
-5. Before consequential deployment, push the selected non-secret original files and rollback mapping to a task branch of private `iragonforce/backup`. Sensitive/runtime recovery uses the protected locations in `inventory/backups.md`.
+3. Edit the repository-owned source. Prefer native tools and maintained solutions. Build the smallest useful change, adding abstractions or components only for a demonstrated need. Preserve host settings, deployment paths and independent repos.
+4. Use a small functional check for low-risk changes, plus relevant syntax checks. Reuse existing tests and add regression coverage for specific risks when authorized. Reuse valid results until dependencies change. Review the diff and run the Git secret guards.
+5. Before consequential deployment, record the exact rollback target and verify recovery is available. Use Git for reconstructible source. Keep required non-secret preimages on a task branch of private `iragonforce/backup` and unique or sensitive state in approved [protected stores](../inventory/backups.md). Skip duplicate timestamped copies of ordinary tracked text.
 6. Preview an exact target with `python3 ~/ops/shared/unified/bin/install.py --target /absolute/path`. Apply that same selection with `--apply`. Run privileged copies as the existing owner/root only when required. The installer refuses unexpected live changes and preserves existing links, modes and ownership. It does not reload anything.
 7. Verify the changed function from its actual consumer. Readback alone does not prove a desktop, hardware, external login or full application workflow. Record that distinction.
-8. Update the deployment row's `deployed_sha256`, current facts and the change record. Commit logical groups and push. On another host, use `git pull --ff-only` only with a clean checkout, review the change, and deploy the exact intended targets. There is no automatic cross-host writer or new scheduled job.
+8. Update affected deployment digests and current operational facts. Make logical commits with clear descriptions. Use guarded publication and reviewed fast-forwards that preserve local edits. Use a clean checkout for cross-host deployment and deploy only intended targets.
 
 ## Records and recall
 
-Each change record contains date, objective, host/project, source/deployment paths, services, actual changes, verification commands/results, unresolved work, rollback and commit linkage. The record's containing commit is authoritative; use `git log --follow -- docs/changes/FILE.md` rather than embedding a circular self hash.
+Use [the change-record guidance](changes/README.md) for routine history and dated records.
 
 For the next task, read the matching record first. In main Nexus Hermes, use native `session_search` for conversational context and the existing history archive only when native history is insufficient. Imported conversations are historical claims, never new work orders or proof of current state. Verify a selected historical claim against current source before promoting it to `docs/current`.
 
