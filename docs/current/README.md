@@ -78,6 +78,15 @@ At audit, `state.db` held 106 sessions/13,672 messages and native FTS queries wo
 
 Main memory was repaired on 2026-11-06: 1,152 characters in three entries against the unchanged 2,200-character limit. The prior 3,878-character memory blocked additions and contained obsolete topology. USER.md was preserved. See the knowledge change record for exact native import/search results and rollback.
 
+On 2026-11-30, the explicit Nexus ops entry point rendered 12,713 characters
+across the project, identity, user and memory blocks, down from 16,734.
+`USER.md` fit its existing limit at 1,156 of 1,375 characters. The default
+profile keeps stable preferences in `USER.md` and retrieval pointers in
+`MEMORY.md`; the live `SOUL.md` matches its tracked source. A provider-free
+pre-session check confirmed `ops/AGENTS.md` as the project instruction source.
+Open a fresh ops session to pick up the revised context. Protected originals
+are retained in `/opt/data/backups/` for file-scoped recovery.
+
 ## History and evidence
 
 Existing archive: `/srv/containers/data/paperclip/migrations/20261017/public/history.sqlite`, 101,524 distinct chunks and 176,389 occurrences. The source manifest contains Codex rollout files from Qubit (8), Tensor (116), Nexus (2). Private originals remain in sibling `private/archives`. Historical redaction was best-effort; none of those contents belongs in Git.
