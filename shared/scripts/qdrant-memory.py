@@ -429,23 +429,43 @@ def update_ops(dry_run):
             raise RuntimeError('STOP: ops indexer would delete too many previous points; review before applying')
     subprocess_index([sys.executable, '-u', str(indexer), '--dry-run' if dry_run else '--apply'], dry_run)
 
+
 def ops_git(*args):
     root = HOME / 'ops'
-    result = subprocess.run(['git', '-C', str(root), *args], capture_output=True,
-                            timeout=20)
+    try:
+        result = subprocess.run(['git', '--no-optional-locks', '-C', str(root), *args],
+                                capture_output=True, timeout=20)
+    except subprocess.TimeoutExpired as error:
+        raise RuntimeError('STOP: ops Git preflight timed out; no Markdown indexed') from error
     if result.returncode:
         # Git diagnostics can expose private paths; never forward stderr.
         raise RuntimeError('STOP: ops Git preflight failed; no Markdown indexed')
     return result.stdout
 
+
 def ops_markdown_dirty():
     return bool(ops_git('status', '--porcelain=v1', '-z', '--untracked-files=all', '--', '*.md') or
                 ops_git('ls-files', '--others', '--ignored', '--exclude-standard', '-z', '--', '*.md'))
 
-def sync_ops(dry_run=False):
+
+def validate_ops_checkout():
     root = HOME / 'ops'
     if Path(os.fsdecode(ops_git('rev-parse', '--show-toplevel')).strip()).resolve() != root.resolve():
         raise RuntimeError('STOP: ops checkout root differs; no Markdown indexed')
+
+
+def show_ops_readiness():
+    validate_ops_checkout()
+    head = ops_git('rev-parse', 'HEAD').decode('ascii').strip()
+    if ops_markdown_dirty():
+        print(f'OPS {head}: uncommitted Markdown; retry after commit')
+        return 2
+    print(f'OPS {head}: eligible for local Markdown reconciliation')
+    return 0
+
+
+def sync_ops(dry_run=False):
+    validate_ops_checkout()
     # The indexer reads working-tree Markdown, not Git blobs. Do not publish
     # uncommitted or untracked project drafts into the public search index.
     if ops_markdown_dirty():
@@ -789,6 +809,7 @@ def main():
     sub = ap.add_subparsers(dest='cmd', required=True)
     sub.add_parser('init', help='Initialize the private watched inbox with a marker')
     sub.add_parser('status', help='Display Qdrant point counts by origin')
+    sub.add_parser('ops-readiness', help='Check local ops Markdown eligibility without running reconciliation')
     hermes_parser = sub.add_parser('sync-hermes', help='Reconcile historical main-profile compaction findings')
     hermes_parser.add_argument('--dry-run', action='store_true')
     hermes_parser.add_argument('--limit', type=int, help='Pilot only the first N completed compactions')
@@ -815,6 +836,8 @@ def main():
     if args.cmd == 'status':
         show_status()
         return
+    if args.cmd == 'ops-readiness':
+        return show_ops_readiness()
     if args.cmd == 'sync-hermes' and args.dry_run:
         sync_hermes(dry_run=True, limit=args.limit)
         return
@@ -862,7 +885,7 @@ def run_update(target, dry_run):
 
 if __name__ == '__main__':
     try:
-        main()
+        sys.exit(main())
     except (RuntimeError, OSError, ValueError, KeyError) as error:
         print(f'ERROR: {error}', file=sys.stderr, flush=True)
         sys.exit(1)
