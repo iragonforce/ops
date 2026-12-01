@@ -132,3 +132,8 @@ Verified on Nexus, 2026-11-11.
   independently acceptance-tested after recreation.
 
 See `docs/changes/2026-11-11-syncthing-hermes-storage.md`.
+## Tensor GPU admission and local tool calling
+
+Tensor's native Hermes uses GPU leases for local inference, and the embedding worker admits queued jobs only when visual standby and GPU ownership checks pass. The worker completed two queued batches in order on December 1, 2026, then returned to normal with no lease holders.
+
+On November 27, 2026, a local Hermes run with Ollama's `qwen3.5:27b` invoked the read-only `tensor_local_models` tool and returned the installed model names. Ollama unloaded the model and released the lease afterward. This test covered Tensor-local tool calling. Direct Ollama clients can bypass admission, and autonomous model-driven Nexus worker execution remains unverified. [November 27 acceptance record](https://github.com/iragonforce/ops/blob/df4278d42c19485823df5408d26735250d44d0b0/docs/changes/2026-11-27-tensor-gpu-live-admission.md)
