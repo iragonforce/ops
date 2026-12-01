@@ -15,7 +15,8 @@ active_checks["httpv2"].insert(0, {
     },
 })
 
-for attribute, value in (("notifications_enabled", 0), ("notification_options", "n")):
+# Only problem and recovery transitions are eligible for the internal rule.
+for attribute, value in (("notifications_enabled", 1), ("notification_options", "w,c,u,r")):
     extra_service_conf.setdefault(attribute, [])
     extra_service_conf[attribute].insert(0, {
         "value": value,

@@ -64,6 +64,8 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "parameters": {
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
         "url": "http://checkmk:5000/cmk/check_mk/api/v1/domain-types/service/collections/all?host_name=tensor&query=%7B%22op%22%3A%22%3D%22%2C%22left%22%3A%22description%22%2C%22right%22%3A%22Ollama%20API%22%7D&columns=host_name&columns=description&columns=state&columns=state_type&columns=last_state_change&columns=plugin_output",
         "sendHeaders": true,
         "headerParameters": {
@@ -84,7 +86,13 @@
       ],
       "id": "841a83b0-ce12-48fe-9c75-000000000005",
       "onError": "continueRegularOutput",
-      "notes": "Before activating, bind a read-only Checkmk identity with visibility of tensor / Ollama API. The existing nexus-api account returned no visible service.",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "BMh8d25TnahV55pa",
+          "name": "Checkmk Tensor Ollama Evidence"
+        }
+      },
+      "notes": "The Checkmk contact group grants this credential visibility only for tensor / Ollama API.",
       "notesInFlow": true
     },
     {

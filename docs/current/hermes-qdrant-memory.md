@@ -42,9 +42,11 @@ On Nexus, run `python3 -B ~/ops/shared/scripts/qdrant-memory.py ops-readiness` t
 
 ### Tensor Ollama availability
 
-On the `tensor` host, Checkmk's `Ollama API` service runs from the Nexus Checkmk container. It expects HTTP 200 from `GET http://192.168.1.3:11434/api/tags` within five seconds on the site's existing check and retry schedule. Notifications are disabled for this service. The probe checks LAN access to the daemon. The Nexus indexer hands off embedding jobs over SSH, and the Tensor worker calls `127.0.0.1:11434/api/embed`, so queue health and embedding success require separate evidence.
+On the `tensor` host, Checkmk's `Ollama API` service runs from the Nexus Checkmk container. It expects HTTP 200 from `GET http://192.168.1.3:11434/api/tags` within five seconds on the site's existing check and retry schedule. The probe checks LAN access to the daemon. The Nexus indexer hands off embedding jobs over SSH, and the Tensor worker calls `127.0.0.1:11434/api/embed`, so queue health and embedding success require separate evidence.
 
 The Git-managed rule is `95-tensor-ollama.mk` in the Checkmk site's `etc/check_mk/conf.d/`. To roll back a rule revision, deploy the prior Git version and reload the Checkmk core with `cmk -O`. To remove the initial rule, remove only that deployed file and reload the core.
+
+Problem and recovery events go only to the internal `Tensor Ollama Incident Enrichment` n8n workflow. The Checkmk integration rule is `wato/zz-tensor-ollama-integration.mk`. It grants the existing read account access to this service and excludes the service from existing delivery rules. n8n accepts the webhook from the Checkmk container's proxy-backend address and reads current Checkmk and Prometheus evidence. Roll back by restoring the previous `95-tensor-ollama.mk` with notifications disabled and reloading Checkmk before removing the integration rule, deactivating the workflow, and removing its dedicated credential binding.
 
 ## Audit findings and reviewed correction
 
