@@ -5,7 +5,7 @@ Verified 2026-11-06 unless marked otherwise. Task-specific physical acceptance r
 | Host | Role | Agent state | Access |
 |---|---|---|---|
 | qubit | macOS control machine | Codex CLI 0.167.0; Nexus Hermes SSH launcher; no local Hermes home | Existing strict-key SSH route works |
-| tensor | Arch desktop | Native Hermes v0.22.5, custom provider to local Ollama; configured default gpt-oss:20b; qwen3.5:9b inference verified with temporary override | SSH command channel restored by owner; no agent-side repair |
+| tensor | Arch desktop | Native Hermes defaults to local llama.cpp with `qwen3.8-27b-iq3` (verified 2026-11-30) | SSH command channel restored by owner; no agent-side repair |
 | nexus | Debian 13 NAS/Docker/KVM | Codex CLI 0.166.0; Hermes v0.21.6 Coordinator, native Kanban and openai-codex provider; redundant Qwen Hermes and Paperclip retired | Local execution host for this implementation |
 
 ## Main Hermes
@@ -33,15 +33,15 @@ Hermes `/context`.
 
 ### Runtime and providers
 
-As verified on 2026-11-08, Nexus Hermes uses provider
-`openai-codex` with default model `gpt-6-sol`; a one-shot
-inference request passed. Its native Kanban dashboard is
-available at `https://hermes.blinkwired.com` behind Authentik.
+As verified on 2026-11-30, Nexus Hermes defaults to `openai-codex` /
+`gpt-6-sol`. Its fallback chain is empty after removal of two rejected
+Antigravity aliases. The primary passed a one-shot inference test on
+2026-11-08. Its Kanban dashboard is at `https://hermes.blinkwired.com` behind Authentik.
 
 On 2026-11-12, the `fallback_providers` chain was set to
 `antigravity-agy` / `claude-sonnet-4-6`, followed by
-`antigravity-agy` / `gemini-3.8-flash-medium`. The primary
-provider and default model remain unchanged. The container's
+`antigravity-agy` / `gemini-3.8-flash-medium`. Both aliases were removed after
+the installed CLI rejected them. At the time of the November 12 check, the container's
 existing `agy` 1.4.11 installation and signed-in credential
 passed status checks. A one-shot Hermes request through Claude
 Sonnet 4.6 returned successfully; after restart, the gateway's
@@ -51,11 +51,11 @@ unverified. See
 and
 [`2026-11-12-hermes-fallback-order.md`](../changes/2026-11-12-hermes-fallback-order.md).
 
-Tensor runs an independent native Hermes v0.22.5 gateway,
-using provider `custom` and Ollama's OpenAI-compatible endpoint
-`http://127.0.0.1:11434/v1`. Hermes inference with `qwen3.5:9b`
-passed entirely on the RTX 5070. The configured default remains
-`gpt-oss:20b`; that default has not been separately verified.
+Tensor's independent native Hermes defaults to `custom` / `qwen3.8-27b-iq3`
+via local llama.cpp at `http://127.0.0.1:8080/v1` (verified 2026-11-30).
+The earlier Ollama configuration used `http://127.0.0.1:11434/v1` and defaulted
+to `gpt-oss:20b`, whose inference was unverified. A temporary `qwen3.5:9b`
+override passed entirely on the RTX 5070.
 
 The duplicate Nexus `qwen-hermes`, Paperclip, API relays,
 Knowledge Bridge and Spectrum containers have been retired.
