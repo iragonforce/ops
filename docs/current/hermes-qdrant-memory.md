@@ -40,6 +40,12 @@ On Nexus, run `python3 -B ~/ops/shared/scripts/qdrant-memory.py ops-readiness` t
 - `1` — Invalid checkout or failed Git diagnostic.
 - `2` — Staged, modified, untracked or ignored Markdown blocks reconciliation. Commit the intended Markdown changes or resolve the drafts before retrying.
 
+### Tensor Ollama availability
+
+On the `tensor` host, Checkmk's `Ollama API` service runs from the Nexus Checkmk container. It expects HTTP 200 from `GET http://192.168.1.3:11434/api/tags` within five seconds on the site's existing check and retry schedule. Notifications are disabled for this service. The probe checks LAN access to the daemon. The Nexus indexer hands off embedding jobs over SSH, and the Tensor worker calls `127.0.0.1:11434/api/embed`, so queue health and embedding success require separate evidence.
+
+The Git-managed rule is `95-tensor-ollama.mk` in the Checkmk site's `etc/check_mk/conf.d/`. To roll back a rule revision, deploy the prior Git version and reload the Checkmk core with `cmk -O`. To remove the initial rule, remove only that deployed file and reload the core.
+
 ## Audit findings and reviewed correction
 
 The sampled read-only auditor sends a finding with source paths and exact Qdrant point IDs; **its report does not modify the database**. Verify each claim against current Git and, when relevant, the live host; recent history can legitimately disagree with current configuration. For an inaccurate authoritative `ops` passage, correct the non-sensitive Markdown in Git, commit/push and safely fast-forward Nexus, then run the existing `sync-ops` reconciler and read back the replacement IDs/hashes. For `manual_inbox`, correct its reviewed source file and use existing `sync-inbox`; it has explicit prune guards. Never blindly edit Qdrant payloads without updating their owned source: the next sync may reverse the edit. Duplicate or stale `obsidian_history`, `git_repo_snapshot` and retained `ops` points are not auto-pruned; propose an exact-ID, source-specific change and obtain explicit approval before deleting or rewriting points. Keep an exact-ID/vector recovery snapshot for such a destructive correction. Audits are evidence for review, not authority to apply bulk cleanup.
