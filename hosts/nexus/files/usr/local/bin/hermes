@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 # Launch the host-specific Hermes runtime, preserving its existing arguments. See hermes(1) for source and integration details.
-"""Nexus Hermes entrypoint: one profile, with legacy selector compatibility."""
+"""Nexus Hermes entrypoint: shared TUI by default, legacy selector compatibility."""
 
 if __name__ == "__main__":
     import sys as _ops_sys
@@ -19,7 +19,8 @@ for arg in source:
   if arg.split('=',1)[1] not in legacy:raise SystemExit('Nexus Hermes has one default profile; unknown legacy selector')
   continue
  args.append(arg)
-if not args:args=['chat']
+if not args:
+ args=['--tui','--in','/opt/data/workspace/ops']
 tty='-it' if sys.stdin.isatty() and sys.stdout.isatty() else '-i'
 cmd=['sudo','-n','docker','exec',tty,'-e','HERMES_HOME=/opt/data','-w','/opt/data/workspace','hermes','hermes',*args]
 os.execvp(cmd[0],cmd)

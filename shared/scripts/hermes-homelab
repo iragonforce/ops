@@ -17,14 +17,11 @@ if host not in ('qubit', 'tensor', 'nexus'):
     raise SystemExit('Unknown homelab client host')
 
 supplied = sys.argv[1:]
-if not supplied:
-    supplied = ['chat', '--in', '/opt/data/workspace/homelab-context']
-elif supplied[0] == 'chat':
-    supplied = ['chat', '--in', '/opt/data/workspace/homelab-context', *supplied[1:]]
-# An explicit profile keeps the old identities accessible without switching
-# the default or copying session databases between profiles.
-explicit_profile = any(arg in ('-p', '--profile') or arg.startswith('--profile=')
-                       for arg in supplied)
+# Use the Nexus default for a bare launch; preserve explicit workspaces.
+if supplied[:1] == ['chat'] and not any(
+    arg == '--in' or arg.startswith('--in=') for arg in supplied[1:]
+):
+    supplied = ['chat', '--in', '/opt/data/workspace/ops', *supplied[1:]]
 args = supplied
 backend = '/usr/local/bin/hermes'
 if host == 'nexus':
