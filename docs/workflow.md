@@ -33,6 +33,8 @@ ssh -T -o BatchMode=yes tensor 'exec /usr/bin/python3 -B ~/.hermes/plugins/tenso
 
 Keep the request and original result in memory or in operator-only temporary storage. Before handing results to Nexus Hermes, check JSON, citation paths and ranges against the manifest and re-read those lines from Git. Send the manifest, findings and minimal excerpts for independent fact and coverage verification. Record any corrections alongside the original references. Preserve unknowns and boundaries in the final answer. Stop on admission or request failure without retrying automatically. Keep the operator SSH route out of autonomous worker tools.
 
+Closeout check, 2026-12-01: the bounded operator route analyzed public `docs/current/README.md` at `fcd9a54`, lines 34–38, and returned the correct launcher path with a citation rechecked on Nexus. Tensor reported 320 prompt and 49 completion tokens, zero cached. This is one request, not a comparison or savings estimate. The operator-only login constraint, metadata-only connector and lack of an admitted nonprivileged transport still prevent an autonomous route; do not repurpose the coordinator's Nexus SSH authority or raw Ollama chat for this.
+
 ## Actual Git transports
 
 The public `iragonforce/ops` repository is the normal source on Nexus, Tensor, Qubit and main Hermes. Nexus's `~/ops` publishes to GitHub over its existing SSH identity; preserve the existing Bitwarden Secrets Manager integration. Use task branches where appropriate, and never push over a checked-out branch in another non-bare checkout or overwrite dirty work. Original history is retained separately in private `iragonforce/ops-private`; do not fetch, merge, or push it into the public repository.

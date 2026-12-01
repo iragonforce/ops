@@ -12,30 +12,14 @@ Verified 2026-11-06 unless marked otherwise. Task-specific physical acceptance r
 
 ### Open the ops workspace on Nexus
 
-Use the installed Nexus launcher with Hermes's native workspace selector:
+Since 2026-12-01, running `/usr/local/bin/hermes` without arguments on Nexus opens the shared TUI in `/opt/data/workspace/ops`. Use `hermes --tui --in /opt/data/workspace/homelab-context` to select the preserved historical workspace. Client-side launcher deployments and the existing gateway's working directory are separate; open sessions keep their original context.
 
-```sh
-/usr/local/bin/hermes --tui --in /opt/data/workspace/ops
-```
+A fresh no-argument TUI launch displayed the Ops workspace. With the same workspace bound, the installed Hermes prompt renderer selected only the repository root `AGENTS.md` and profile identity `SOUL.md`, and included the existing `USER.md` and `MEMORY.md` profile blocks. No nested `AGENTS.md` is tracked in this checkout. The rendered context tier fell from 12,179 characters in the legacy workspace to 4,161 in Ops (not a token-savings measurement). An explicit classic CLI one-shot in Ops also persisted a provider reply. The full live TUI request payload was not captured.
 
-`--in` selects the workspace for this launch. Running `/usr/local/bin/hermes`
-without arguments selects `/opt/data/workspace/homelab-context`.
-
-On 2026-11-30, a read-only check exercised the live launcher's arguments and
-the installed Hermes parser, workspace selector and project context renderer.
-The explicit launch resolved the public `iragonforce/ops` checkout at `eba00fd`
-and selected `/opt/data/workspace/ops/AGENTS.md`. The ordinary launch selected
-`/opt/data/workspace/homelab-context/AGENTS.md`. The rendered project context
-was 8,758 characters for ops and 11,091 for the ordinary launch, excluding
-profile memory and `SOUL.md`. The check stopped before TUI session startup or
-provider calls. To confirm the instruction source during a live session, use
-Hermes `/context`.
+Targeted rollback: reproduce the prior `/usr/local/bin/hermes` by changing only its default workspace literal back to `/opt/data/workspace/homelab-context`. Confirm SHA-256 `590176fedc65d8ab7cb91480ac1ee87c145197ffa51e1062706b6723f6c3ae97` before guarded deployment. No sessions, memory or authentication need restoration.
 
 ### Runtime and providers
 
-The Nexus host's `/usr/local/bin/hermes` opens the shared TUI in `/opt/data/workspace/ops` when invoked without arguments. Use `hermes --tui --in /opt/data/workspace/homelab-context` for the preserved historical workspace. The existing client launchers require their own deployment; an older launcher can still explicitly request the historical workspace. The main gateway and open sessions are unaffected by a launcher change.
-
-Targeted launcher rollback: restore the previous `/usr/local/bin/hermes` entry point with its unchanged ownership and mode. The previous live bytes are reproduced from the launcher change in Git by replacing `/opt/data/workspace/ops` with `/opt/data/workspace/homelab-context`; confirm the result is SHA-256 `590176fedc65d8ab7cb91480ac1ee87c145197ffa51e1062706b6723f6c3ae97` before applying. No session, profile, memory, or authentication restoration is needed.
 
 As verified on 2026-11-30, Nexus Hermes defaults to `openai-codex` /
 `gpt-6-sol`. Its fallback chain is empty after removal of two rejected

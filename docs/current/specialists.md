@@ -1,5 +1,11 @@
 # Hermes specialist pilot
 
+## Production acceptance — 2026-12-01
+
+Native board `hermes-reliability-closeout` tracks parent `t_61ee3491`. The bounded pilot cards are `t_3e1e45ce` (implement and commit a read-only `ops-readiness` help improvement), `t_d7aa9589` (recover the Git handoff in a fresh worker and verify after one recoverable error), and `t_d60b7760` (verify the chain). The first card is unassigned and `NEED INPUT`; the others wait on native dependencies. No worker was launched. The earlier `hermes-execution-pilot` was supervised, not evidence of autonomous acceptance.
+
+The installed native worker dispatcher launches profiles under the existing Hermes container UID. Tool scoping and environment scrubbing do not isolate that UID from the coordinator-owned Nexus SSH credential and private runtime state. The Nexus route provides host-root access. Do not assign these cards or route Tensor inference through that credential. Recommended owner decision: authorize a bounded isolation design review for a disposable native worker with only its test worktree, board handoff and admitted inference access; otherwise leave autonomous acceptance deferred. Verify the boundary before dispatching any model-driven worker. Do not broaden the current SSH route or use raw Ollama chat as a substitute.
+
 ## Current deployment status — 2026-11-08
 
 The owner subsequently selected Nexus Hermes native Kanban
