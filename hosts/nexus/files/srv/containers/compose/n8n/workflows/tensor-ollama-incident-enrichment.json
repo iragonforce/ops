@@ -1,0 +1,270 @@
+{
+  "id": "Q6fOllamaEnrich01",
+  "name": "Tensor Ollama Incident Enrichment",
+  "active": false,
+  "nodes": [
+    {
+      "name": "Manual Replay",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "parameters": {},
+      "position": [
+        0,
+        0
+      ],
+      "id": "841a83b0-ce12-48fe-9c75-000000000001"
+    },
+    {
+      "name": "Sanitized Cases",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const now = 1796085000;\nconst check = (state, age, plugin_output) => ({ state, state_type: 1, last_state_change: now - age, plugin_output });\nreturn [\n  { fixture: 'transient', event: 'problem', check: check(2, 35, 'Connection timed out') },\n  { fixture: 'persistent', event: 'problem', check: check(2, 300, 'Connection refused') },\n  { fixture: 'duplicate', event: 'problem', check: check(2, 300, 'Connection refused') },\n  { fixture: 'recovery', event: 'recovery', check: check(0, 20, 'HTTP 200 OK') },\n].map(json => ({ json: { ...json, now, exporter: '1' } }));"
+      },
+      "position": [
+        220,
+        0
+      ],
+      "id": "841a83b0-ce12-48fe-9c75-000000000002"
+    },
+    {
+      "name": "Checkmk Event",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "tensor-ollama-enrichment",
+        "responseMode": "onReceived",
+        "options": {
+          "ipWhitelist": "172.16.11.46"
+        }
+      },
+      "position": [
+        0,
+        250
+      ],
+      "id": "841a83b0-ce12-48fe-9c75-000000000003",
+      "webhookId": "2b0dca50-19fb-4ab4-844f-6997198c9110"
+    },
+    {
+      "name": "Parse Checkmk Event",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const item = $input.first().json.body?.attachments?.[0];\nconst title = String(item?.title ?? '');\nconst event = /^Problem \\([^)]+\\): Service Ollama API$/i.test(title) ? 'problem'\n  : /^Recovery: Service Ollama API$/i.test(title) ? 'recovery' : null;\nconst host = String(item?.text ?? '').split('\\n')[0];\nif (!event || !/^Host: (?:tensor|\\[tensor\\]\\([^\\r\\n]+\\))$/.test(host)) return [];\nreturn [{ json: { event, eventTime: String(item.footer ?? '').slice(0, 160) } }];"
+      },
+      "position": [
+        220,
+        250
+      ],
+      "id": "841a83b0-ce12-48fe-9c75-000000000004"
+    },
+    {
+      "name": "Checkmk Current Service",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "url": "http://checkmk:5000/cmk/check_mk/api/v1/domain-types/service/collections/all?host_name=tensor&query=%7B%22op%22%3A%22%3D%22%2C%22left%22%3A%22description%22%2C%22right%22%3A%22Ollama%20API%22%7D&columns=host_name&columns=description&columns=state&columns=state_type&columns=last_state_change&columns=plugin_output",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 5000
+        }
+      },
+      "position": [
+        440,
+        250
+      ],
+      "id": "841a83b0-ce12-48fe-9c75-000000000005",
+      "onError": "continueRegularOutput",
+      "notes": "Before activating, bind a read-only Checkmk identity with visibility of tensor / Ollama API. The existing nexus-api account returned no visible service.",
+      "notesInFlow": true
+    },
+    {
+      "name": "Prometheus Tensor Exporter",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "url": "http://prometheus:30104/api/v1/query?query=up%7Bjob%3D%22node-exporter-tensor%22%7D",
+        "options": {
+          "timeout": 5000
+        }
+      },
+      "position": [
+        660,
+        250
+      ],
+      "id": "841a83b0-ce12-48fe-9c75-000000000006",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "name": "Join Live Evidence",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const { event, eventTime } = $('Parse Checkmk Event').first().json;\nconst services = $('Checkmk Current Service').first().json.value;\nconst check = services?.length === 1 ? services[0].extensions : undefined;\nconst samples = $input.first().json.data?.result;\nconst exporter = samples?.length === 1 ? samples[0].value?.[1] : undefined;\nreturn [{ json: { event, eventTime, check, exporter, now: Math.floor(Date.now() / 1000),\n  incidentKey: ['tensor/Ollama API', event, check?.last_state_change || eventTime || 'unavailable'].join('|') } }];"
+      },
+      "position": [
+        880,
+        250
+      ],
+      "id": "841a83b0-ce12-48fe-9c75-000000000007"
+    },
+    {
+      "name": "Suppress Repeated Live Events",
+      "type": "n8n-nodes-base.removeDuplicates",
+      "typeVersion": 2,
+      "parameters": {
+        "operation": "removeItemsSeenInPreviousExecutions",
+        "logic": "removeItemsWithAlreadySeenKeyValues",
+        "dedupeValue": "={{ $json.incidentKey }}",
+        "options": {}
+      },
+      "position": [
+        1100,
+        250
+      ],
+      "id": "841a83b0-ce12-48fe-9c75-000000000008"
+    },
+    {
+      "name": "Enrich Incident",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "return $input.all().map(({ json: { event, eventTime, check, exporter, now, fixture } }) => {\n  const state = ['OK', 'WARN', 'CRITICAL', 'UNKNOWN'][check?.state] ?? 'UNAVAILABLE';\n  const changedAt = Number(check?.last_state_change);\n  const age = changedAt > 0 && changedAt <= now ? Math.floor(now - changedAt) : null;\n  const hard = Number(check?.state_type) === 1;\n  const probe = String(check?.plugin_output ?? '').slice(0, 300) || 'No Checkmk service snapshot';\n  const exporterState = exporter === '1' ? 'UP' : exporter === '0' ? 'DOWN' : 'UNKNOWN';\n  let duration = 'undetermined';\n  let likelyCause = 'Checkmk service evidence is unavailable.';\n  let nextStep = 'Confirm Checkmk can read tensor / Ollama API.';\n  if (state === 'OK') {\n    duration = event === 'recovery' ? 'recovered' : 'transient';\n    likelyCause = 'The latest Checkmk probe succeeded. The earlier failure cause is unresolved.';\n    nextStep = 'Review the next scheduled Ollama API check for recurrence.';\n  } else if (state !== 'UNAVAILABLE') {\n    // Two one-minute check intervals provide a persistence window without changing Checkmk.\n    duration = age === null ? 'undetermined' : hard && age >= 120 ? 'persistent' : 'transient';\n    if (exporterState === 'UP' && /refused|timed? ?out|timeout/i.test(probe)) {\n      likelyCause = 'The Ollama endpoint or its network path is failing while the Tensor exporter is reachable.';\n      nextStep = 'Inspect the Tensor Ollama listener and recent service logs.';\n    } else if (exporterState === 'DOWN') {\n      likelyCause = 'The Ollama probe and Tensor exporter scrape both failed. A shared reachability issue is possible.';\n      nextStep = 'Check Tensor host reachability from Nexus.';\n    } else {\n      likelyCause = 'Checkmk reports an Ollama API failure. Available evidence does not locate the cause.';\n      nextStep = 'Inspect the Checkmk Ollama API probe output.';\n    }\n    if (duration === 'transient') nextStep = 'Recheck the next scheduled Ollama API result.';\n  }\n  return { json: { service: 'tensor / Ollama API', event, state, duration, likelyCause, nextStep,\n    evidence: { checkmk: probe, hard: check ? hard : null, stateAgeSeconds: age, tensorExporter: exporterState },\n    incidentKey: ['tensor/Ollama API', event, changedAt || eventTime || 'unavailable'].join('|'),\n    ...(fixture ? { fixture } : {}) } };\n});"
+      },
+      "position": [
+        1320,
+        90
+      ],
+      "id": "841a83b0-ce12-48fe-9c75-000000000009"
+    },
+    {
+      "name": "Emit One Report Per Key",
+      "type": "n8n-nodes-base.removeDuplicates",
+      "typeVersion": 2,
+      "parameters": {
+        "operation": "removeDuplicateInputItems",
+        "compare": "selectedFields",
+        "fieldsToCompare": "incidentKey",
+        "options": {}
+      },
+      "position": [
+        1540,
+        90
+      ],
+      "id": "841a83b0-ce12-48fe-9c75-000000000010"
+    }
+  ],
+  "connections": {
+    "Manual Replay": {
+      "main": [
+        [
+          {
+            "node": "Sanitized Cases",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sanitized Cases": {
+      "main": [
+        [
+          {
+            "node": "Enrich Incident",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enrich Incident": {
+      "main": [
+        [
+          {
+            "node": "Emit One Report Per Key",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Checkmk Event": {
+      "main": [
+        [
+          {
+            "node": "Parse Checkmk Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Checkmk Event": {
+      "main": [
+        [
+          {
+            "node": "Checkmk Current Service",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Checkmk Current Service": {
+      "main": [
+        [
+          {
+            "node": "Prometheus Tensor Exporter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prometheus Tensor Exporter": {
+      "main": [
+        [
+          {
+            "node": "Join Live Evidence",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Join Live Evidence": {
+      "main": [
+        [
+          {
+            "node": "Suppress Repeated Live Events",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Suppress Repeated Live Events": {
+      "main": [
+        [
+          {
+            "node": "Enrich Incident",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
