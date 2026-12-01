@@ -19,7 +19,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "parameters": {
-        "jsCode": "const now = 1796085000;\nconst check = (state, age, plugin_output) => ({ state, state_type: 1, last_state_change: now - age, plugin_output });\nreturn [\n  { fixture: 'transient', event: 'problem', check: check(2, 35, 'Connection timed out') },\n  { fixture: 'persistent', event: 'problem', check: check(2, 300, 'Connection refused') },\n  { fixture: 'duplicate', event: 'problem', check: check(2, 300, 'Connection refused') },\n  { fixture: 'shared-path', event: 'problem', check: check(2, 300, 'Connection timed out'), exporter: '0' },\n  { fixture: 'recent-reboot', event: 'problem', check: check(2, 75, 'Connection timed out'), bootTime: now - 50 },\n  { fixture: 'recovery', event: 'recovery', check: check(0, 20, 'HTTP 200 OK') },\n].map(json => ({ json: { exporter: '1', ...json, now } }));"
+        "jsCode": "const now = 1796085000;\nconst check = (state, age, plugin_output) => ({ state, state_type: 1, last_state_change: now - age, plugin_output });\nreturn [\n  { fixture: 'transient', event: 'problem', check: check(2, 35, 'Connection timed out') },\n  { fixture: 'persistent', event: 'problem', check: check(2, 300, 'Connection refused') },\n  { fixture: 'duplicate', event: 'problem', check: check(2, 300, 'Connection refused') },\n  { fixture: 'shared-path', event: 'problem', check: check(2, 310, 'Connection timed out'), exporter: '0' },\n  { fixture: 'recent-reboot', event: 'problem', check: check(2, 75, 'Connection timed out'), bootTime: now - 50 },\n  { fixture: 'recovery', event: 'recovery', check: check(0, 20, 'HTTP 200 OK') },\n].map(json => ({ json: { exporter: '1', ...json, now } }));"
       },
       "position": [
         220,
