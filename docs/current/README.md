@@ -33,6 +33,10 @@ Hermes `/context`.
 
 ### Runtime and providers
 
+The Nexus host's `/usr/local/bin/hermes` opens the shared TUI in `/opt/data/workspace/ops` when invoked without arguments. Use `hermes --tui --in /opt/data/workspace/homelab-context` for the preserved historical workspace. The existing client launchers require their own deployment; an older launcher can still explicitly request the historical workspace. The main gateway and open sessions are unaffected by a launcher change.
+
+Targeted launcher rollback: restore the previous `/usr/local/bin/hermes` entry point with its unchanged ownership and mode. The previous live bytes are reproduced from the launcher change in Git by replacing `/opt/data/workspace/ops` with `/opt/data/workspace/homelab-context`; confirm the result is SHA-256 `590176fedc65d8ab7cb91480ac1ee87c145197ffa51e1062706b6723f6c3ae97` before applying. No session, profile, memory, or authentication restoration is needed.
+
 As verified on 2026-11-30, Nexus Hermes defaults to `openai-codex` /
 `gpt-6-sol`. Its fallback chain is empty after removal of two rejected
 Antigravity aliases. The primary passed a one-shot inference test on

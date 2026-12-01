@@ -28,6 +28,8 @@ Public routes use Cloudflare → cloudflared → NPM → app. Local split-DNS su
 
 ## Nexus storage and services
 
+The shared Hermes container reaches Nexus using the existing pinned `hermes-mgmt` SSH connection on the Docker VLAN. Keep strict host-key checking and the dedicated identity; start with the `health` operation. The dispatcher also accepts `sudo` commands as Nexus root: the route is a privileged coordinator-only capability, not a restricted-verb security boundary. Do not expose it to autonomous workers. Do not use or expand it beyond the approved task.
+
 Preserve bulk/fast pools, existing datasets, snapshots and migration references. Never format/recreate pools or upgrade features as routine setup. Migration archive: `/mnt/bulk/debian-migration`. Maintained Compose: `/srv/containers/compose`; active fast-backed data: `/srv/containers/data`; builds: `/srv/containers/builds`; private credentials: `/etc/nexus/secrets`.
 
 NFS shares are selected shared files, not whole pool roots/live databases. UID/GID 1000 mapping and the macOS/Tensor recovery mechanisms are intentional. The bulk SMB limit belongs to its designated 1 TB share/dataset, not the whole pool. Do not recursively chmod/chown pools.

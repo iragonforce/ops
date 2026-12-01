@@ -15,9 +15,9 @@ No positional command-line interface declared; use the established integration.
 .fi
 .SS /usr/local/bin/hermes
 Source: hosts/nexus/files/usr/local/bin/hermes
-.nf
-args=[];source=iter(sys.argv[1:])
-.fi
+Without arguments, opens the shared Nexus TUI in /opt/data/workspace/ops.
+Pass an explicit --in directory to select a different workspace; for example,
+hermes --tui --in /opt/data/workspace/homelab-context opens the historical workspace.
 
 .SH DEPENDENCIES
 Use the interpreter in the source shebang and the existing host packages and services referenced in that source. Host configuration and private credentials remain on their original host.

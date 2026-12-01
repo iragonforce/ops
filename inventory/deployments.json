@@ -8809,15 +8809,15 @@
       "host": "nexus",
       "target": "/usr/local/bin/hermes",
       "source": "hosts/nexus/files/usr/local/bin/hermes",
-      "baseline_sha256": "2be1974e749eaff1e5c9c89ba55b29f1f80eae54fe461b834a57ea7d38e00a1f",
+      "baseline_sha256": "590176fedc65d8ab7cb91480ac1ee87c145197ffa51e1062706b6723f6c3ae97",
       "mode": 493,
       "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Launch the host-specific Hermes runtime, preserving its existing arguments.",
       "group": "scripts",
       "help_added": true,
-      "deployed_sha256": "076c2d3af00d3d242dade1d17bf0fbea917145c72ca65e2dbaf8372453086a71",
-      "verified_at": "2026-11-06"
+      "deployed_sha256": "04f920e427f2337a1bee2bb1383d5804d629e9a6720598af76a15be42def5518",
+      "verified_at": "2026-12-01"
     },
     {
       "host": "nexus",
