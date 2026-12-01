@@ -21,6 +21,18 @@ Global memory contains preferences and retrieval pointers, not a second infrastr
 
 For public `ops` project closeout Markdown, after the verified commit and push, safely fast-forward Nexus `~/ops` without overwriting unrelated dirty work. The existing hourly `qdrant-memory.service` then reconciles committed Markdown as `origin=ops`; verify the resulting source-linked points through Qdrant/MCP when indexing is an acceptance criterion. It does not fetch remote GitHub commits or index another host's checkout, and an uncommitted Markdown draft is skipped. See `docs/current/hermes-qdrant-memory.md` and `docs/changes/2026-11-25-qdrant-ops-project-closeout.md` for boundaries and rollback.
 
+## Supervised Tensor offloading
+
+Use Tensor for bounded, verifiable, low-risk processing when deterministic tools alone are insufficient and the handoff is smaller than the source. Keep GPT-6 Sol responsible for complex reasoning, consequential infrastructure and security decisions, implementation and final acceptance. Review original sources whenever coverage is incomplete, evidence conflicts, citations fail, or the result leaves material uncertainty.
+
+From the Nexus operator shell, prepare only approved sources with Git and shell tools. Keep a manifest on Nexus with the objective, authorization and acceptance criteria, each source path and immutable revision (or immutable ID and timestamp), exact ranges sent, and skipped sources or ranges with reasons. Keep the originals retrievable. For Git, use `git show <revision>:<path> | nl -ba` to read the pinned text. Include the scope in the request and ask for findings with exact citations, conflicts and limitations. Stream the request as JSON with `prompt`, `max_tokens` and `schema` to the existing operator command:
+
+```sh
+ssh -T -o BatchMode=yes tensor 'exec /usr/bin/python3 -B ~/.hermes/plugins/tensor-gpu-admission/__init__.py one-shot'
+```
+
+Keep the request and original result in memory or in operator-only temporary storage. Before handing results to Nexus Hermes, check JSON, citation paths and ranges against the manifest and re-read those lines from Git. Send the manifest, findings and minimal excerpts for independent fact and coverage verification. Record any corrections alongside the original references. Preserve unknowns and boundaries in the final answer. Stop on admission or request failure without retrying automatically. Keep the operator SSH route out of autonomous worker tools.
+
 ## Actual Git transports
 
 The public `iragonforce/ops` repository is the normal source on Nexus, Tensor, Qubit and main Hermes. Nexus's `~/ops` publishes to GitHub over its existing SSH identity; preserve the existing Bitwarden Secrets Manager integration. Use task branches where appropriate, and never push over a checked-out branch in another non-bare checkout or overwrite dirty work. Original history is retained separately in private `iragonforce/ops-private`; do not fetch, merge, or push it into the public repository.
