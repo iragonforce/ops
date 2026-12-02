@@ -16,6 +16,11 @@ OpenSSH, systemd, Python 3, the Tensor GPU admission plugin and its existing
 queue, lease and llama.cpp user service. The isolated Hermes client uses the
 existing HTTPX and OpenAI SDK packages and a host-key-pinned SSH connection.
 .SH RECOVERY
-Stop the socket before revoking the worker key. Let a running admitted request
-finish cleanup. If the llama.cpp unit cannot be stopped, the admission logic
+To revoke the dedicated Tensor credential, stop the unit
+.B hermes-tensor-inference.socket
+first so the socket refuses new connections. Wait for the admitted request to
+finish normal cleanup. Then remove the dedicated key from
+.I /var/lib/hermes-infer/.ssh/authorized_keys
+with no other changes. The separate operator account and its keys are
+unaffected. If the llama.cpp unit cannot be stopped, the admission logic
 retains the lease for the existing GPU owner recovery procedure.
