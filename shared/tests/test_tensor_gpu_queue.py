@@ -90,7 +90,7 @@ class QueueTest(unittest.TestCase):
         first, _ = self.q.submit_typed('embedding_batch', 'v1', 'a' * 64, 'embed', now=10)
         claim = self.q.claim('idle', 'embedder', now=11, kinds=('embedding_batch',), fifo=True)
         # Recreate schema 2, whose only layout difference is the kind constraint.
-        dump = '\n'.join(self.q.db.iterdump()).replace(",'qwen_chat'", "")
+        dump = '\n'.join(self.q.db.iterdump()).replace(",'qwen_chat','tts_wav'", "")
         self.q.close()
         self.path.unlink()
         self.path.touch(mode=0o600)
