@@ -262,6 +262,8 @@ def gpu_power(action):
         print('GPU graphics clocks limited to 600-1200 MHz')
 
 def restore_standby():
+    # Preserve recovery intent while turning off background admission.
+    MARKER.write_text('recovering\n')
     # Independent recovery: one failed component cannot block another.
     steps = [
         ('GPU', lambda: gpu_power('resume')),
@@ -289,6 +291,17 @@ def restore_standby():
     (RUN / 'hypr-locked-dpms-off').unlink(missing_ok=True)
     print('Displays awake; CPU, wallpapers and RGB restored')
 
+def wake_gpu_queue():
+    worker = BASE.parent / 'tensor-gpu/tensor_gpu_embedding.py'
+    if not worker.is_file():
+        return
+    try:
+        subprocess.run(['/usr/bin/python3', '-B', str(worker), 'wake'],
+                       check=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        print('Standby entered; GPU queue wake failed', file=sys.stderr)
+
+
 def main(action):
     os.umask(0o077)
 
@@ -296,7 +309,12 @@ def main(action):
         fcntl.flock(lock, fcntl.LOCK_EX)
 
         if action == 'status':
-            print('visual standby' if MARKER.exists() else 'awake')
+            if not MARKER.exists():
+                print('awake')
+            else:
+                # An empty marker from the older implementation is valid standby.
+                print('visual standby' if MARKER.read_text().strip() in ('', 'standby')
+                      else 'standby recovery pending')
             return
 
         if action == 'resume' and not MARKER.exists():
@@ -306,7 +324,7 @@ def main(action):
             fcntl.flock(rgb_lock, fcntl.LOCK_EX)
 
             if action == 'enter':
-                MARKER.touch(mode=0o600)
+                MARKER.write_text('entering\n')
 
                 try:
                     desktop.dispatch('hl.dsp.dpms({action="off"})')
@@ -315,6 +333,7 @@ def main(action):
                     freeze_wallpapers()
                     cpu_power('enter')
                     gpu_power('enter')
+                    MARKER.write_text('standby\n')
                 except BaseException:
                     print(
                         'Standby entry failed; attempting recovery',
@@ -336,5 +355,9 @@ def main(action):
 
             else:
                 raise SystemExit('Use enter, resume, or status')
+
+    # The worker queries hibernate status, which takes the same standby lock.
+    if action == 'enter':
+        wake_gpu_queue()
 
 if __name__=='__main__':main(sys.argv[1] if len(sys.argv)>1 else 'enter')

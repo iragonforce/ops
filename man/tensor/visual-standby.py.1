@@ -6,7 +6,10 @@ visual-standby.py \- Control visual standby while retaining live processes, netw
 [arguments]
 .SH DESCRIPTION
 Control visual standby while retaining live processes, network and SSH.
-Established names and consumer paths are preserved. No hardware or service action was executed for documentation verification.
+After successful entry, the standby transition wakes the existing transient
+GPU FIFO worker if a typed request is waiting. The worker checks standby
+before admission and exits when the desktop is awake. A failed desktop
+recovery retains its marker and denies queue admission.
 .SH INTERFACE
 .SS /home/iragonforce/.local/share/tensor-control/visual-standby.py
 Source: hosts/tensor/files/.local/share/tensor-control/visual-standby.py

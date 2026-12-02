@@ -255,10 +255,10 @@ def worker(db):
             with queue_module.worker_lock(db.parent, wait=True):
                 queue.recover_stale()
                 row = queue.fifo_head()
-                if row is None:
+                if row is None or not _idle():
                     return
                 if (row['state'] != 'running' and row['available_at'] <= time.time()
-                        and not queue.paused() and _idle()):
+                        and not queue.paused()):
                     if row['kind'] == 'qwen_chat':
                         # The extensionless broker owns the bounded chat protocol and model lifecycle.
                         loader = SourceFileLoader('tensor_gpu_chat_broker', str(QWEN_BROKER))
@@ -353,6 +353,7 @@ def main():
     sub.add_parser('submit')
     sub.add_parser('result')
     sub.add_parser('worker')
+    sub.add_parser('wake', help='Start the existing worker if the queue has eligible work')
     args = ap.parse_args()
     try:
         if args.action == 'submit':
@@ -370,6 +371,11 @@ def main():
             print(json.dumps({'job_id': job_id}))
         elif args.action == 'worker':
             worker(args.db)
+        elif args.action == 'wake':
+            with Queue(args.db) as queue:
+                pending = not queue.paused() and queue.fifo_head() is not None
+            if pending:
+                _start_worker(args.db)
         else:
             job_id = sys.stdin.buffer.read(80).decode().strip()
             try:
