@@ -1,0 +1,34 @@
+.TH TTS 1 "December 2026" "Tensor" "User Commands"
+.SH NAME
+tts \- generate VoxCPM2 narration in the foreground or on the shared GPU queue
+.SH SYNOPSIS
+.B tts
+.RI [ --text | --dry-run ] " INPUT ..."
+.br
+.B tts --queue
+.I FILE
+.br
+.B tts --queue-result
+.I JOB_ID
+.SH DESCRIPTION
+Foreground mode accepts the existing text, text file, Markdown and PDF
+arguments. It can run while the desktop is awake if GPU ownership checks
+pass. Output naming and collision handling remain in the native synthesizer.
+.PP
+Background mode snapshots a regular UTF-8 text file of at most 1200 bytes
+and returns an opaque job ID. Equal content and synthesizer revision reuse
+the original job. The existing FIFO worker admits background jobs in visual
+standby. Query the job ID for state and, on completion, a verified private WAV
+path, frame count and sample rate. Result lookup does not wake the worker.
+.PP
+Both modes use the shared worker lock, then the VoxCPM2 inference lock, then
+the existing GPU lease. The lease controls Wallpaper Engine and is only
+released after the child exits and the GPU check passes. A background result
+is linked without replacement and recorded after cleanup.
+.SH DEPENDENCIES
+Existing VoxCPM2 environment under
+.IR ~/.local/share/voxcpm2 ,
+its local model and voice assets, the Tensor GPU FIFO worker, the existing
+NVIDIA probe and GPU lease adapter, Python 3 and systemd user services.
+The executable synthesizer source is
+.IR ~/.local/share/voxcpm2/tts.py .

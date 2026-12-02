@@ -23,12 +23,12 @@ import sys
 import time
 import uuid
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 DEFAULT_DIR = Path(os.environ.get("XDG_STATE_HOME", str(Path.home() / ".local/state"))) / "tensor-gpu-queue"
 RETRY_BASE_SECONDS = 60
 MAX_UNFINISHED_QWEN = 8
 MAX_SOURCE_LEN = 256
-TYPED_KINDS = ("embedding_batch", "mineru_pdf", "qwen_chat")
+TYPED_KINDS = ("embedding_batch", "mineru_pdf", "qwen_chat", "tts_wav")
 TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\Z")
 DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 
@@ -111,15 +111,15 @@ class Queue:
             return
         with self.transaction():
             version = self.db.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (0, 1, 2, SCHEMA_VERSION):
+            if version not in (0, 1, 2, 3, SCHEMA_VERSION):
                 raise QueueError(f"Unsupported database schema version: {version}")
-            if version in (1, 2):
+            if version in (1, 2, 3):
                 self.db.execute("ALTER TABLE jobs RENAME TO jobs_previous")
             self.db.execute("""
                 CREATE TABLE IF NOT EXISTS jobs (
                     seq INTEGER PRIMARY KEY AUTOINCREMENT,
                     id TEXT NOT NULL UNIQUE,
-                    kind TEXT NOT NULL CHECK(kind IN ('synthetic','embedding_batch','mineru_pdf','qwen_chat')),
+                    kind TEXT NOT NULL CHECK(kind IN ('synthetic','embedding_batch','mineru_pdf','qwen_chat','tts_wav')),
                     source TEXT NOT NULL,
                     operation_revision TEXT,
                     input_digest TEXT,
@@ -149,9 +149,9 @@ class Queue:
                         created_at,updated_at,available_at,lease_owner,lease_until,last_error,result_ref
                     FROM jobs_previous
                 """)
-            if version == 2:
+            if version in (2, 3):
                 self.db.execute("INSERT INTO jobs SELECT * FROM jobs_previous")
-            if version in (1, 2):
+            if version in (1, 2, 3):
                 self.db.execute("DROP TABLE jobs_previous")
             self.db.execute("""
                 CREATE INDEX IF NOT EXISTS jobs_ready

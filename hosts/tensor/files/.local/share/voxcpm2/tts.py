@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+"""Generate VoxCPM2 narration to non-overwriting WAV files. See tts(1)."""
 import argparse
 import os
 from pathlib import Path

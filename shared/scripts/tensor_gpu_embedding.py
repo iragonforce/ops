@@ -9,16 +9,21 @@ The submit/result CLI is intended for a pinned SSH command, never a public HTTP
 listener. Private payloads and vectors stay outside Git and the queue database.
 """
 import argparse
+from contextlib import contextmanager
+import fcntl
 import hashlib
 import importlib.util
 from importlib.machinery import SourceFileLoader
 import json
 import os
 from pathlib import Path
+import stat
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
+import wave
 from urllib.request import ProxyHandler, Request, build_opener
 
 MODULE = Path(__file__).with_name('tensor-gpu-queue.py')
@@ -38,6 +43,11 @@ WORKER_UNIT = 'tensor-gpu-embedding-worker'
 QWEN_BROKER = Path('/usr/local/libexec/hermes-tensor-inference')
 STANDBY_COMMAND = Path.home() / '.local/bin/hibernate'
 DB = Path(os.environ.get('TENSOR_GPU_EMBED_DB', str(queue_module.DEFAULT_DIR / 'queue.sqlite3')))
+
+TTS = Path.home() / '.local/share/voxcpm2'
+TTS_REVISION = 'voxcpm2-female-01-wav-v1'
+TTS_MAX_INPUT = 1200
+TTS_MAX_WAV = 24 * 1024 * 1024
 
 
 class HandoffError(RuntimeError):
@@ -144,6 +154,158 @@ def validate_vectors(vectors, expected=None):
                    or any(type(x) not in (int, float) or not __import__('math').isfinite(x) for x in v)
                    for v in vectors)):
         raise HandoffError('Invalid embedding vectors')
+
+
+def submit_tts(db, path):
+    """Stage a bounded text file without following links or reading special files."""
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as source:
+        if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+            raise HandoffError('Expected a regular narration text file')
+        data = source.read(TTS_MAX_INPUT + 1)
+    if len(data) > TTS_MAX_INPUT or not data.decode('utf-8-sig').strip():
+        raise HandoffError('Expected nonempty UTF-8 narration of at most 1200 bytes')
+    digest = hashlib.sha256(data).hexdigest()
+    with Queue(db) as queue:
+        ref = 'tts-input-' + uuid.uuid4().hex
+        staged = private_file(db.parent, ref, data)
+        try:
+            job_id, created = queue.submit_typed('tts_wav', TTS_REVISION, digest, ref)
+        except Exception:
+            staged.unlink()
+            raise
+        if not created:
+            staged.unlink()
+    return job_id
+
+
+def verify_wav(path):
+    """Validate the finished owner-only, mono PCM16 WAV, including frame bytes."""
+    try:
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as source:
+            meta = os.fstat(source.fileno())
+            if (not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.geteuid()
+                    or meta.st_mode & 0o077 or not 44 < meta.st_size <= TTS_MAX_WAV):
+                raise HandoffError('Invalid protected WAV file')
+            with wave.open(source) as wav:
+                frames = wav.getnframes()
+                rate = wav.getframerate()
+                if (wav.getnchannels() != 1 or wav.getsampwidth() != 2
+                        or not 8000 <= rate <= 192000 or not 0 < frames <= TTS_MAX_WAV // 2):
+                    raise HandoffError('Invalid WAV format')
+                audio = wav.readframes(frames)
+                if len(audio) != 2 * frames or not any(audio):
+                    raise HandoffError('Empty or truncated WAV audio')
+                return {'frames': frames, 'sample_rate': rate}
+    except (OSError, EOFError, wave.Error) as exc:
+        raise HandoffError('Invalid WAV output') from exc
+
+
+def tts_result(db, job_id):
+    if str(uuid.UUID(job_id)) != job_id:
+        raise HandoffError('Invalid narration job ID')
+    with Queue(db) as queue:
+        row = queue.db.execute(
+            "SELECT state,result_ref FROM jobs WHERE id=? AND kind='tts_wav'", (job_id,)).fetchone()
+    if row is None:
+        raise HandoffError('Unknown narration job')
+    result = {'job_id': job_id, 'state': row['state']}
+    if row['state'] == 'completed':
+        ref = 'tts-result-' + job_id + '.wav'
+        if row['result_ref'] != ref:
+            raise HandoffError('Invalid narration result reference')
+        path = db.parent / ref
+        result.update(path=str(path), **verify_wav(path))
+    return result
+
+
+@contextmanager
+def tts_admission(db, lease, desktop, *, foreground):
+    """Call with worker.lock held. Retain the historical engine lock inside it."""
+    lock = TTS / '.inference.lock'
+    fd = os.open(lock, os.O_RDONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        meta = os.fstat(fd)
+        if not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.geteuid() or meta.st_mode & 0o022:
+            raise HandoffError('Unsafe VoxCPM2 inference lock')
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise lease.LeaseError('VoxCPM2 already in use') from exc
+        with lease.LeaseManager(db.parent.parent / 'tensor-gpu-lease/queue.sqlite3',
+                                desktop.TensorSleepAwareBackend(), require_identity=True) as manager:
+            token = manager.acquire('tts-foreground' if foreground else 'tts-background',
+                                    'voxcpm2', activity='active' if foreground else 'idle',
+                                    foreground=foreground, identity=_identity(lease))
+            try:
+                yield fd
+            finally:
+                if manager.release(token) != 'normal':
+                    raise HandoffError('VoxCPM2 cleanup requires GPU owner recovery')
+    finally:
+        os.close(fd)
+
+
+def tts_command(args):
+    return [str(TTS / '.venv/bin/python'), str(TTS / 'tts.py'), *args]
+
+
+def foreground_tts(db, args):
+    lease = _module('tensor_gpu_tts_lease', 'tensor-gpu-lease.py')
+    desktop = _module('tensor_gpu_tts_desktop', 'tensor-gpu-systemd-adapter.py')
+    queue_module.ensure_private_state(db)
+    try:
+        with queue_module.worker_lock(db.parent):
+            with tts_admission(db, lease, desktop, foreground=True) as lock:
+                return subprocess.run(tts_command(args), pass_fds=(lock,)).returncode
+    except lease.LeaseError as exc:
+        raise HandoffError('GPU is unavailable for foreground VoxCPM2') from exc
+
+
+def run_queued_tts(db, queue, lease, desktop):
+    """Synthesize one claimed FIFO head and publish only after GPU cleanup."""
+    worker = 'tts-background'
+    claim = None
+    with tempfile.TemporaryDirectory(prefix='tts-attempt-', dir=db.parent) as directory:
+        try:
+            with tts_admission(db, lease, desktop, foreground=False) as lock:
+                claim = queue.claim('idle' if _idle() else 'active', worker,
+                                    kinds=('tts_wav',), fifo=True, lease_seconds=600)
+                if claim is None:
+                    return False
+                raw = read_private(db.parent, claim['payload_ref'])
+                if (claim['operation_revision'] != TTS_REVISION
+                        or hashlib.sha256(raw).hexdigest() != claim['input_digest']):
+                    raise HandoffError('Narration input integrity mismatch')
+                path = private_file(Path(directory), 'narration.txt', raw)
+                ref = 'tts-result-' + claim['id'] + '.wav'
+                result = db.parent / ref
+                audio = path.with_suffix('.wav')
+                if not result.exists():
+                    subprocess.run(tts_command([str(path)]), check=True, timeout=480,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                   pass_fds=(lock,))
+                    verify_wav(audio)
+            if audio.exists():
+                # Link only after cleanup. The destination must never overwrite.
+                os.link(audio, result, follow_symlinks=False)
+            verify_wav(result)
+            with os.fdopen(os.open(result, os.O_RDONLY | os.O_NOFOLLOW), 'rb') as persisted:
+                os.fsync(persisted.fileno())
+            dirfd = os.open(db.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(dirfd)
+            finally:
+                os.close(dirfd)
+            queue.finish(claim['id'], worker, attempt=claim['attempt'],
+                         lease_token=claim['lease_token'], result_ref=ref)
+        except (lease.LeaseError, HandoffError, OSError, subprocess.SubprocessError) as exc:
+            if claim is None:
+                if isinstance(exc, lease.LeaseError):
+                    return False
+                raise
+            queue.finish(claim['id'], worker, attempt=claim['attempt'],
+                         lease_token=claim['lease_token'], error='tts_failed')
+    return True
 
 
 def run_admitted(db, claim, embed):
@@ -267,6 +429,9 @@ def worker(db):
                         loader.exec_module(broker)
                         if broker.run_queued_chat(db, queue, _idle, private_file, read_private):
                             continue
+                    elif row['kind'] == 'tts_wav':
+                        if run_queued_tts(db, queue, lease, desktop):
+                            continue
                     elif row['kind'] != 'embedding_batch':
                         raise HandoffError('Earlier PDF job blocks the FIFO until its native worker is installed')
                     else:
@@ -354,6 +519,12 @@ def main():
     sub.add_parser('result')
     sub.add_parser('worker')
     sub.add_parser('wake', help='Start the existing worker if the queue has eligible work')
+    submit_narration = sub.add_parser('tts-submit', help='Queue a protected UTF-8 narration file')
+    submit_narration.add_argument('path', type=Path)
+    get_narration = sub.add_parser('tts-result', help='Inspect narration state and verified WAV path')
+    get_narration.add_argument('job_id')
+    foreground_narration = sub.add_parser('tts-foreground', help='Run foreground VoxCPM2 with GPU ownership')
+    foreground_narration.add_argument('args', nargs=argparse.REMAINDER)
     args = ap.parse_args()
     try:
         if args.action == 'submit':
@@ -376,6 +547,15 @@ def main():
                 pending = not queue.paused() and queue.fifo_head() is not None
             if pending:
                 _start_worker(args.db)
+        elif args.action == 'tts-submit':
+            job_id = submit_tts(args.db, args.path)
+            print(json.dumps(tts_result(args.db, job_id)))
+            if _idle():
+                _start_worker(args.db)
+        elif args.action == 'tts-result':
+            print(json.dumps(tts_result(args.db, args.job_id)))
+        elif args.action == 'tts-foreground':
+            return foreground_tts(args.db, args.args[1:] if args.args[:1] == ['--'] else args.args)
         else:
             job_id = sys.stdin.buffer.read(80).decode().strip()
             try:
@@ -386,7 +566,7 @@ def main():
                 print('{"state":"pending"}')
         return 0
     except (HandoffError, QueueError, OSError, ValueError, KeyError):
-        print('STOP: embedding handoff unavailable', file=sys.stderr)
+        print('STOP: Tensor GPU handoff unavailable', file=sys.stderr)
         return 1
 
 
