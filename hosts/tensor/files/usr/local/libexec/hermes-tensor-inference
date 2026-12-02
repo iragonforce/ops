@@ -19,6 +19,8 @@ WORKER_UID = 28082
 MODEL = 'qwen3.8-27b-iq3'
 MAX_WIRE = 128 * 1024
 MAX_TOKENS = 1024
+# The socket service bounds the broker at 540 s plus a 100 s stop window.
+RELAY_TIMEOUT = 645
 REQUEST_FIELDS = {'model', 'messages', 'tools', 'tool_choice', 'max_tokens'}
 NAME = re.compile(r'[A-Za-z0-9_-]{1,64}')
 
@@ -156,6 +158,32 @@ def post(body):
     return json_bytes(reply)
 
 
+def admission_module():
+    src = Path.home() / '.hermes/plugins/tensor-gpu-admission/__init__.py'
+    spec = importlib.util.spec_from_file_location('admission', src)
+    admission = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(admission)
+    return admission
+
+
+def ready(admission):
+    """Confirm the prior broker and GPU lifecycle have drained without admission."""
+    queue = admission._module('tensor_gpu_queue_runtime', 'tensor-gpu-queue.py')
+    lease = admission._module('tensor_gpu_lease_runtime', 'tensor-gpu-lease.py')
+    desktop = admission._module('tensor_gpu_systemd_runtime', 'tensor-gpu-systemd-adapter.py')
+    try:
+        with queue.worker_lock(admission.STATE):
+            with lease.LeaseManager(admission.LEASE_DB, desktop.TensorSleepAwareBackend(),
+                                    require_identity=True) as manager:
+                status = manager.status()
+                return (status['mode'] == 'normal' and not status['leases']
+                        and admission._llama_stopped(admission._llama_state()))
+    except queue.QueueError as exc:
+        if isinstance(exc.__cause__, BlockingIOError):
+            return False
+        raise
+
+
 def serve():
     with socket.socket(fileno=os.dup(0)) as conn:
         _, uid, _ = struct.unpack('3i', conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
@@ -163,19 +191,33 @@ def serve():
             if uid != WORKER_UID:
                 raise Rejected('worker peer identity required')
             with deadline(8), conn.makefile('rb') as source:
-                body = request_body(read_frame(source))
-            src = Path.home() / '.hermes/plugins/tensor-gpu-admission/__init__.py'
-            spec = importlib.util.spec_from_file_location('admission', src)
-            admission = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(admission)
-            # This takes the shared queue lock, checks visual standby, requires a
-            # fresh invocation and stops it before releasing its durable lease.
-            answer = admission._admitted_call(body, post, platform='worker', operator=True)
+                frame = read_frame(source)
+                probe = json.loads(frame) == {'status': 'ready'}
+                if not probe:
+                    body = request_body(frame)
+            admission = admission_module()
+            if probe:
+                with deadline(8):
+                    answer = json_bytes({'ready': ready(admission)})
+            else:
+                # Recheck admission under the shared lock even after a ready probe.
+                answer = admission._admitted_call(body, post, platform='worker', operator=True)
         except Rejected as exc:
             answer = json_bytes({'error': str(exc)})
+        except (json.JSONDecodeError, UnicodeError):
+            answer = json_bytes({'error': 'invalid request JSON'})
         except Exception as exc:
-            print('Admitted chat failed:', type(exc).__name__, file=sys.stderr)
-            answer = json_bytes({'error': 'admitted chat failed'})
+            busy = (isinstance(exc.__cause__, BlockingIOError)
+                    or (type(exc).__name__ == 'OperatorError' and str(exc) in {
+                        'Tensor is outside visual standby',
+                        'GPU queue paused or has unfinished work',
+                        'Existing GPU owner or llama service activity',
+                    }))
+            if busy:
+                answer = json_bytes({'error': 'Tensor GPU admission busy', 'retryable': True})
+            else:
+                print('Admitted chat failed:', type(exc).__name__, file=sys.stderr)
+                answer = json_bytes({'error': 'admitted chat failed'})
         conn.settimeout(5)
         conn.sendall(answer)
 
@@ -187,7 +229,7 @@ def relay():
     with deadline(8):
         raw = read_frame(sys.stdin.buffer)
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
-        conn.settimeout(445)
+        conn.settimeout(RELAY_TIMEOUT)
         conn.connect(SOCKET)
         conn.sendall(raw)
         conn.shutdown(socket.SHUT_WR)

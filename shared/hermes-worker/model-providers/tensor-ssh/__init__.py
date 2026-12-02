@@ -2,6 +2,7 @@
 
 import json
 import subprocess
+import time
 
 import httpx
 from openai import OpenAI
@@ -11,6 +12,9 @@ from providers.base import ProviderProfile
 MODEL = 'qwen3.8-27b-iq3'
 MAX_WIRE = 128 * 1024
 COMMAND = 'hermes-tensor-inference'
+DRAIN_WAIT = 45
+# Allow the relay's 645 s socket deadline plus the pinned SSH handshake.
+CHAT_TIMEOUT = 655
 SSH = ['/usr/bin/ssh', '-F', '/dev/null', '-T', '-o', 'BatchMode=yes',
        '-o', 'IdentitiesOnly=yes', '-o', 'IdentityAgent=none',
        '-o', 'StrictHostKeyChecking=yes', '-o', 'UserKnownHostsFile=/run/worker-ssh/known_hosts',
@@ -20,6 +24,33 @@ SSH = ['/usr/bin/ssh', '-F', '/dev/null', '-T', '-o', 'BatchMode=yes',
 
 def response(code, value):
     return httpx.Response(code, json=value)
+
+
+def exchange(wire, *, timeout):
+    result = subprocess.run(SSH, input=wire, capture_output=True, timeout=timeout, check=True)
+    if len(result.stdout) > MAX_WIRE:
+        raise ValueError('oversized reply')
+    reply = json.loads(result.stdout)
+    if not isinstance(reply, dict):
+        raise ValueError('invalid reply')
+    return reply
+
+
+def wait_for_drain():
+    until = time.monotonic() + DRAIN_WAIT
+    while (remaining := until - time.monotonic()) > 0:
+        try:
+            reply = exchange(b'{"status":"ready"}\n', timeout=min(10, remaining))
+            if reply == {'ready': True}:
+                return True
+            if reply.get('error'):
+                return False
+        except (OSError, ValueError, subprocess.SubprocessError):
+            # systemd refuses a new connection until the previous broker exits.
+            # These retries carry only the status probe, never the model request.
+            pass
+        time.sleep(max(0, min(3, until - time.monotonic())))
+    return False
 
 
 def handle(req):
@@ -32,15 +63,15 @@ def handle(req):
     wire = json.dumps(request, separators=(',', ':'), allow_nan=False).encode() + b'\n'
     if len(wire) > MAX_WIRE:
         return response(400, {'error': {'message': 'worker request exceeds wire limit'}})
+    if not wait_for_drain():
+        return response(429, {'error': {'message': 'Tensor broker or GPU cleanup is still busy'}})
     try:
-        result = subprocess.run(SSH, input=wire, capture_output=True, timeout=455, check=True)
-        if len(result.stdout) > MAX_WIRE:
-            raise ValueError('oversized reply')
-        reply = json.loads(result.stdout)
+        reply = exchange(wire, timeout=CHAT_TIMEOUT)
     except (OSError, ValueError, subprocess.SubprocessError):
-        return response(400, {'error': {'message': 'restricted Tensor transport failed'}})
+        return response(429, {'error': {'message': 'Tensor transport interrupted; wait for broker cleanup'}})
     if 'error' in reply:
-        return response(400, {'error': {'message': reply['error']}})
+        code = 429 if reply.get('retryable') is True else 400
+        return response(code, {'error': {'message': reply['error']}})
     usage = reply['usage']
     print('Tensor broker usage:', json.dumps(usage), flush=True)
     if not original.get('stream'):
