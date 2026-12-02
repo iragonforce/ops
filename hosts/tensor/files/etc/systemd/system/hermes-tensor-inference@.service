@@ -1,0 +1,34 @@
+[Unit]
+Description=One admitted Tensor Hermes inference request
+
+[Service]
+User=iragonforce
+Group=iragonforce
+Environment=HOME=/home/iragonforce
+Environment=XDG_RUNTIME_DIR=/run/user/1000
+Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus
+ExecStart=/usr/local/libexec/hermes-tensor-inference --broker
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindReadOnlyPaths=/home/iragonforce/.hermes/plugins/tensor-gpu-admission
+BindReadOnlyPaths=/home/iragonforce/.local/share/tensor-gpu
+BindReadOnlyPaths=/home/iragonforce/.local/bin/hibernate
+BindReadOnlyPaths=/home/iragonforce/.local/share/tensor-control/visual-standby.py
+BindReadOnlyPaths=/home/iragonforce/.local/share/tensor-control/tensor-rgb.py
+BindReadOnlyPaths=/home/iragonforce/.local/share/tensor-control/desktop.py
+BindReadOnlyPaths=/home/iragonforce/.local/share/tensor-control/venv
+BindReadOnlyPaths=/run/user/1000/bus /run/user/1000/systemd/private
+BindReadOnlyPaths=-/run/user/1000/tensor-visual-standby.json
+BindPaths=/home/iragonforce/.local/state/tensor-gpu-queue /home/iragonforce/.local/state/tensor-gpu-lease
+BindPaths=/run/user/1000/tensor-visual-standby.lock
+TemporaryFileSystem=/home/iragonforce/.local/state/tensor-control:ro
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_NETLINK
+IPAddressDeny=any
+IPAddressAllow=127.0.0.1/32
+RuntimeMaxSec=540
+TimeoutStopSec=100

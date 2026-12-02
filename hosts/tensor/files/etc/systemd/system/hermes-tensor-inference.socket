@@ -1,0 +1,12 @@
+[Unit]
+Description=Restricted local socket for admitted Tensor Hermes inference
+
+[Socket]
+ListenStream=/run/hermes-tensor-inference.sock
+SocketUser=iragonforce
+SocketGroup=hermes-infer
+SocketMode=0660
+Accept=yes
+MaxConnections=1
+Backlog=2
+RemoveOnStop=yes

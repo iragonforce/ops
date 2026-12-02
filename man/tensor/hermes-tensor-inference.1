@@ -1,0 +1,21 @@
+.TH HERMES-TENSOR-INFERENCE 1
+.SH NAME
+hermes-tensor-inference \- relay bounded worker chat through Tensor GPU admission
+.SH SYNOPSIS
+.B ssh \-T hermes-infer@192.168.1.3 hermes-tensor-inference
+.SH DESCRIPTION
+The dedicated SSH account accepts a single JSON line on standard input followed
+by EOF. Its root-owned login command relays only to the local systemd socket.
+The socket activates one broker process under the Tensor GPU owner. The broker
+checks the peer UID, validates text messages and function tool data, and invokes
+the existing GPU admission function before calling llama.cpp on loopback.
+The broker does not execute tools. The worker receives the completion and usage
+on standard output. The wire limit is 128 KiB, and output is capped at 1024 tokens.
+.SH DEPENDENCIES
+OpenSSH, systemd, Python 3, the Tensor GPU admission plugin and its existing
+queue, lease and llama.cpp user service. The isolated Hermes client uses the
+existing HTTPX and OpenAI SDK packages and a host-key-pinned SSH connection.
+.SH RECOVERY
+Stop the socket before revoking the worker key. Let a running admitted request
+finish cleanup. If the llama.cpp unit cannot be stopped, the admission logic
+retains the lease for the existing GPU owner recovery procedure.

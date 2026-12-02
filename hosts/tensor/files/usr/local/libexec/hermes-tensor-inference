@@ -1,0 +1,206 @@
+#!/usr/bin/python3 -B
+"""Relay bounded Hermes chat over the admitted Tensor socket. See hermes-tensor-inference(1)."""
+
+import contextlib
+import http.client
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import socket
+import struct
+import sys
+
+COMMAND = 'hermes-tensor-inference'
+SOCKET = '/run/hermes-tensor-inference.sock'
+WORKER_UID = 28082
+MODEL = 'qwen3.8-27b-iq3'
+MAX_WIRE = 128 * 1024
+MAX_TOKENS = 1024
+REQUEST_FIELDS = {'model', 'messages', 'tools', 'tool_choice', 'max_tokens'}
+NAME = re.compile(r'[A-Za-z0-9_-]{1,64}')
+
+
+class Rejected(ValueError):
+    """A reason safe to return without quoting the request."""
+
+
+@contextlib.contextmanager
+def deadline(seconds):
+    def expired(_sig, _frame):
+        raise TimeoutError('request deadline exceeded')
+
+    previous = signal.signal(signal.SIGALRM, expired)
+    signal.alarm(seconds)
+    try:
+        yield
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+def read_frame(stream):
+    raw = stream.readline(MAX_WIRE + 1)
+    if not raw.endswith(b'\n') or len(raw) > MAX_WIRE or stream.read(1):
+        raise Rejected('expected one bounded JSON line followed by EOF')
+    return raw
+
+
+def json_bytes(value):
+    raw = json.dumps(value, separators=(',', ':'), allow_nan=False).encode() + b'\n'
+    if len(raw) > MAX_WIRE:
+        raise Rejected('JSON wire limit exceeded')
+    return raw
+
+
+def message(item):
+    if not isinstance(item, dict) or item.get('role') not in ('system', 'user', 'assistant', 'tool'):
+        raise Rejected('unsupported message')
+    role = item['role']
+    extra = {'tool_calls'} if role == 'assistant' else {'tool_call_id'} if role == 'tool' else set()
+    if set(item) - ({'role', 'content'} | extra):
+        raise Rejected('unsupported message fields')
+    if not isinstance(item.get('content'), str) and not (
+            role == 'assistant' and item.get('content') is None and item.get('tool_calls')):
+        raise Rejected('only text message content is supported')
+    if role == 'tool' and (not isinstance(item.get('tool_call_id'), str)
+                           or not NAME.fullmatch(item['tool_call_id'])):
+        raise Rejected('invalid tool result ID')
+    if 'tool_calls' in item:
+        calls = item['tool_calls']
+        if not isinstance(calls, list) or not 1 <= len(calls) <= 8:
+            raise Rejected('invalid tool call list')
+        for call in calls:
+            if not isinstance(call, dict) or set(call) != {'id', 'type', 'function'}:
+                raise Rejected('invalid tool call')
+            fn = call['function']
+            if (call['type'] != 'function' or not isinstance(call['id'], str)
+                    or not NAME.fullmatch(call['id']) or not isinstance(fn, dict)
+                    or set(fn) != {'name', 'arguments'} or not isinstance(fn['name'], str)
+                    or not NAME.fullmatch(fn['name']) or not isinstance(fn['arguments'], str)):
+                raise Rejected('invalid tool call function')
+
+
+def tool_schema(value, depth=0):
+    if depth > 12:
+        raise Rejected('tool schema nesting limit exceeded')
+    if isinstance(value, dict):
+        if any(k in value for k in ('$ref', '$dynamicRef', '$recursiveRef')):
+            raise Rejected('tool schema references are unsupported')
+        for child in value.values():
+            tool_schema(child, depth + 1)
+    elif isinstance(value, list):
+        for child in value:
+            tool_schema(child, depth + 1)
+
+
+def request_body(raw):
+    req = json.loads(raw)
+    if not isinstance(req, dict) or set(req) - REQUEST_FIELDS or req.get('model') != MODEL:
+        raise Rejected('unexpected model or chat fields')
+    tokens = req.get('max_tokens', MAX_TOKENS)
+    if type(tokens) is not int or not 1 <= tokens <= MAX_TOKENS:
+        raise Rejected('generation limit out of range')
+    messages = req.get('messages')
+    if not isinstance(messages, list) or not 1 <= len(messages) <= 32:
+        raise Rejected('message count out of range')
+    for item in messages:
+        message(item)
+    tools = req.get('tools', [])
+    if not isinstance(tools, list) or len(tools) > 24:
+        raise Rejected('tool count out of range')
+    for tool in tools:
+        if not isinstance(tool, dict) or set(tool) != {'type', 'function'} or tool['type'] != 'function':
+            raise Rejected('only function tool definitions are supported')
+        fn = tool['function']
+        if (not isinstance(fn, dict) or set(fn) - {'name', 'description', 'parameters'}
+                or not isinstance(fn.get('name'), str) or not NAME.fullmatch(fn['name'])
+                or not isinstance(fn.get('parameters'), dict)):
+            raise Rejected('invalid tool definition')
+        tool_schema(fn['parameters'])
+    if req.get('tool_choice', 'auto') not in ('auto', 'none', 'required'):
+        raise Rejected('unsupported tool choice')
+    return json_bytes(req | {'max_tokens': tokens, 'stream': False,
+                             'chat_template_kwargs': {'enable_thinking': False}})
+
+
+def post(body):
+    conn = http.client.HTTPConnection('127.0.0.1', 8080, timeout=150)
+    try:
+        with deadline(150):
+            conn.request('POST', '/v1/chat/completions', body=body,
+                         headers={'Content-Type': 'application/json'})
+            with conn.getresponse() as response:
+                if response.status != 200:
+                    raise Rejected('llama.cpp rejected the completion')
+                raw = response.read(MAX_WIRE + 1)
+    finally:
+        conn.close()
+    if len(raw) > MAX_WIRE:
+        raise Rejected('upstream reply exceeded its wire limit')
+    reply = json.loads(raw)
+    choices = reply.get('choices') if isinstance(reply, dict) else None
+    if not isinstance(choices, list) or len(choices) != 1 or reply.get('model') != MODEL:
+        raise Rejected('invalid upstream completion')
+    choice = choices[0]
+    if choice.get('finish_reason') not in ('stop', 'tool_calls'):
+        raise Rejected('completion stopped without a complete answer or tool call')
+    usage = reply.get('usage', {})
+    fields = ('prompt_tokens', 'completion_tokens', 'total_tokens')
+    if (any(type(usage.get(k)) is not int or usage[k] < 0 for k in fields)
+            or not 1 <= usage['completion_tokens'] <= MAX_TOKENS
+            or usage['total_tokens'] != usage['prompt_tokens'] + usage['completion_tokens']):
+        raise Rejected('invalid upstream token usage')
+    return json_bytes(reply)
+
+
+def serve():
+    with socket.socket(fileno=os.dup(0)) as conn:
+        _, uid, _ = struct.unpack('3i', conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+        try:
+            if uid != WORKER_UID:
+                raise Rejected('worker peer identity required')
+            with deadline(8), conn.makefile('rb') as source:
+                body = request_body(read_frame(source))
+            src = Path.home() / '.hermes/plugins/tensor-gpu-admission/__init__.py'
+            spec = importlib.util.spec_from_file_location('admission', src)
+            admission = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(admission)
+            # This takes the shared queue lock, checks visual standby, requires a
+            # fresh invocation and stops it before releasing its durable lease.
+            answer = admission._admitted_call(body, post, platform='worker', operator=True)
+        except Rejected as exc:
+            answer = json_bytes({'error': str(exc)})
+        except Exception as exc:
+            print('Admitted chat failed:', type(exc).__name__, file=sys.stderr)
+            answer = json_bytes({'error': 'admitted chat failed'})
+        conn.settimeout(5)
+        conn.sendall(answer)
+
+
+def relay():
+    if (os.getuid() != WORKER_UID or sys.argv[1:] != ['-c', COMMAND]
+            or os.environ.get('SSH_ORIGINAL_COMMAND') != COMMAND):
+        raise Rejected('only the exact inference command is allowed')
+    with deadline(8):
+        raw = read_frame(sys.stdin.buffer)
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+        conn.settimeout(445)
+        conn.connect(SOCKET)
+        conn.sendall(raw)
+        conn.shutdown(socket.SHUT_WR)
+        with conn.makefile('rb') as response:
+            sys.stdout.buffer.write(read_frame(response))
+
+
+if __name__ == '__main__':
+    try:
+        if sys.argv[1:] == ['--broker'] and os.getuid() == 1000:
+            serve()
+        else:
+            relay()
+    except (OSError, ValueError) as exc:
+        print(str(exc) if isinstance(exc, Rejected) else type(exc).__name__, file=sys.stderr)
+        sys.exit(1)

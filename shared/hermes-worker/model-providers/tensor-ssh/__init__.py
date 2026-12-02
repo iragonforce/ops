@@ -1,0 +1,75 @@
+"""Worker-only Hermes chat client for the admitted Tensor SSH command."""
+
+import json
+import subprocess
+
+import httpx
+from openai import OpenAI
+from providers import register_provider
+from providers.base import ProviderProfile
+
+MODEL = 'qwen3.8-27b-iq3'
+MAX_WIRE = 128 * 1024
+COMMAND = 'hermes-tensor-inference'
+SSH = ['/usr/bin/ssh', '-F', '/dev/null', '-T', '-o', 'BatchMode=yes',
+       '-o', 'IdentitiesOnly=yes', '-o', 'IdentityAgent=none',
+       '-o', 'StrictHostKeyChecking=yes', '-o', 'UserKnownHostsFile=/run/worker-ssh/known_hosts',
+       '-o', 'GlobalKnownHostsFile=/dev/null', '-o', 'ClearAllForwardings=yes',
+       '-o', 'ConnectTimeout=5', '-i', '/run/worker-ssh/key', 'hermes-infer@192.168.1.3', COMMAND]
+
+
+def response(code, value):
+    return httpx.Response(code, json=value)
+
+
+def handle(req):
+    if req.method != 'POST' or req.url.path != '/v1/chat/completions':
+        return response(404, {'error': {'message': 'only chat completions are supported'}})
+    original = json.loads(req.content)
+    request = {k: original[k] for k in ('model', 'messages', 'tools', 'tool_choice') if k in original}
+    limit = original.get('max_completion_tokens') or original.get('max_tokens') or 1024
+    request['max_tokens'] = min(limit, 1024)
+    wire = json.dumps(request, separators=(',', ':'), allow_nan=False).encode() + b'\n'
+    if len(wire) > MAX_WIRE:
+        return response(400, {'error': {'message': 'worker request exceeds wire limit'}})
+    try:
+        result = subprocess.run(SSH, input=wire, capture_output=True, timeout=455, check=True)
+        if len(result.stdout) > MAX_WIRE:
+            raise ValueError('oversized reply')
+        reply = json.loads(result.stdout)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return response(400, {'error': {'message': 'restricted Tensor transport failed'}})
+    if 'error' in reply:
+        return response(400, {'error': {'message': reply['error']}})
+    usage = reply['usage']
+    print('Tensor broker usage:', json.dumps(usage), flush=True)
+    if not original.get('stream'):
+        return response(200, reply)
+
+    # The admitted call returns a complete bounded reply. Expose its ordinary
+    # OpenAI delta and usage records to Hermes when it requests streaming mode.
+    choice = reply['choices'][0]
+    delta = dict(choice['message'])
+    if 'tool_calls' in delta:
+        delta['tool_calls'] = [call | {'index': i} for i, call in enumerate(delta['tool_calls'])]
+    meta = {k: reply[k] for k in ('id', 'model', 'created')}
+    chunk = meta | {'object': 'chat.completion.chunk',
+                    'choices': [{'index': 0, 'delta': delta, 'finish_reason': choice['finish_reason']}]}
+    last = meta | {'object': 'chat.completion.chunk', 'choices': [], 'usage': usage}
+    return httpx.Response(200, headers={'Content-Type': 'text/event-stream'},
+                          content=f'data: {json.dumps(chunk)}\n\ndata: {json.dumps(last)}\n\ndata: [DONE]\n\n')
+
+
+class TensorSSHProfile(ProviderProfile):
+    def create_client(self, **_):
+        return OpenAI(base_url='http://tensor-broker.invalid/v1', api_key='ssh-transport',
+                      http_client=httpx.Client(transport=httpx.MockTransport(handle), trust_env=False),
+                      max_retries=0)
+
+    def fetch_models(self, **_):
+        return [MODEL]
+
+
+register_provider(TensorSSHProfile(name='tensor-ssh', api_mode='chat_completions',
+                                  base_url='http://tensor-broker.invalid/v1',
+                                  env_vars=('TENSOR_SSH_ROUTE',)))
