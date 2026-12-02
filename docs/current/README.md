@@ -128,7 +128,9 @@ broker. The native visual standby transition wakes the existing worker when
 typed work is waiting. The worker exits while the desktop is awake and
 checks GPU ownership before claiming the oldest unfinished typed job.
 It holds the GPU lease through model shutdown. An active or retry-delayed
-head keeps its place. The direct Tensor and synchronous Hermes worker paths
+head keeps its place. Physical acceptance confirmed Qwen and embedding FIFO,
+automatic standby admission, and clean deferral on return to the desktop.
+The direct Tensor and synchronous Hermes worker paths
 continue to use their existing admission behavior. MinerU has no deployed
 durable conversion consumer. Desktop TTS uses its foreground lock and has no
 background queue entry point. See the [December 2 deployment record](../changes/2026-12-02-tensor-durable-qwen.md)
