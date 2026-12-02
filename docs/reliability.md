@@ -15,21 +15,21 @@ Acceptance for the ten-task cohort:
 
 Immediate recall checks cover: each host's role/runtime; Nexus Hermes state location; Git source location; legacy sync hazards; backup restoration path; native imported-session provenance; native search availability; MCP duplication policy; and the newest change record. Verify exact paths and source IDs, without sending an LLM task that could execute old instructions.
 
-## Redesign acceptance gate — 2026-12-01
+## Redesign closeout — 2026-12-02
 
-Parent `t_61ee3491` remains open on `hermes-reliability-closeout`. Independent acceptance continued after the worker blocked. The statuses below describe this closeout, not a completed ten-task cohort.
+Acceptance for parent `t_61ee3491` on `hermes-reliability-closeout` is based on the scoped checks below. The isolated three-card run used the existing Tensor broker and a predeclared Git ref and read-only fixture. Each card completed once in a fresh native worker session. The coordinator verified each predecessor before the next dispatch. The worker checkout and production board stayed separate. See [native worker acceptance](current/specialists.md).
 
-| Original requirement | Status | Evidence or remaining gate |
+| Original requirement | Functional acceptance | Evidence and deferred work |
 | --- | --- | --- |
-| Project completion and blocker handling | BLOCKED — OWNER DECISION | Native dependencies and typed `NEED INPUT` persisted; no real worker launched. Authorize an isolation design review or explicitly defer native autonomy. |
-| Backups and testing | VERIFIED COMPLETE | Targeted rollback reconstructed and hash-checked from Git; guarded launcher deploy and one scoped monitoring replay; no redundant persistent backups. |
-| Context compaction and delegated milestones | PARTIALLY COMPLETE | Fresh launch and rendered context verified; safe cross-worker continuation not exercised. |
-| Concise reporting | VERIFIED COMPLETE | Bounded receipts and durable Kanban/Git references; no stage-by-stage report files. |
-| Plugins, skills and instructions | PARTIALLY COMPLETE | Default Nexus instructions shortened and verified; closed-chat provider adapter rejects the redundant effort flag. No new plugins or skills. |
-| Local and lower-cost inference | BLOCKED — OWNER DECISION | Operator one-shot passed; safe standalone worker transport not available. No comparative token-savings claim. |
-| Historical Codex knowledge | PARTIALLY COMPLETE | Three existing imports resolve and match native keyword queries; broad semantic historical recall remains weak. No new unsupported history promoted or archived chats bulk imported. |
-| Script, directory and repo conventions | VERIFIED COMPLETE | Scoped worktree, pre-commit/pre-push guards, exact launcher deployment, preserved unrelated Nexus SSH diff and private checkout. Client-side rollout is separate. |
-| Checkmk and scheduled-job diagnosis | PARTIALLY COMPLETE | Dependency simulation passed; real Qdrant failed step isolated; enhanced production execution not verified. |
-| n8n and Git-managed outcomes | PARTIALLY COMPLETE | Git outcome indexed and retrieved; updated n8n draft source replayed, but existing workflow still runs its previous published version. |
+| Multi-stage project completion and blocker handling | Passed | A, B and C completed in dependency order without worker corrections. B recovered from a real Git exit 128 at the missing checkout and completed its verification. |
+| Reduced backups and testing | Passed | Reconstructed and hash-checked the targeted rollback from Git. Scoped launcher, monitoring and worker checks reused existing tooling. No persistent backup or test harness was added for this run. |
+| Context compaction, recovery and durable handoffs | Passed | Earlier compaction and rendered context checks passed. The clean run used three distinct sessions and recovered the result through native Kanban and the pinned Git ref. |
+| Concise reporting and owner escalation | Passed | Native typed `NEED INPUT` recorded genuine authorization gates. Verified outcomes, blockers and revisions are tied to existing cards and documentation. |
+| Relevant instructions, skills and plugins | Passed | The scoped Ops launcher and context measurements verified the shorter effective instructions. Existing plugin and skill boundaries held. The closed-chat provider path passed on Hydrogen. |
+| Local model usage and token efficiency | Passed for local execution | Tensor one-shot delegation and isolated native tool calling passed with shared GPU admission. Compact verification used 52.42% fewer Nexus tokens in the measured comparison. End-to-end savings remain unestablished. |
+| Historical Codex knowledge | Passed within the approved sample | Three existing imports resolved in native search. The verified Tensor outcome was reconciled in Git where needed. Broad recall improvements and bulk archive import are deferred. |
+| Repository structure and Git conventions | Passed | Guarded publication, task-specific checkout, targeted rollback and Git handoff checks passed. Private history and the unrelated Nexus SSH edit were preserved. |
+| Checkmk incident enrichment | Passed for the live base integration | Checkmk monitored Tensor Ollama and the internal enrichment workflow handled separate problem, duplicate and recovery deliveries. A real outage and recovery remain outside the synthetic acceptance evidence. |
+| n8n integration and Git-backed outcomes | Passed for the published workflow and Git retrieval | Existing workflow delivery and source-linked Qdrant retrieval passed. The enhanced diagnostic workflow passed isolated replay and remains unpublished. |
 
-Next: use the existing [specialist approval gate](current/specialists.md) for the worker trust boundary. Independently, an authenticated n8n editor can publish the tested update; see the [workflow and Qdrant evidence](current/hermes-qdrant-memory.md). The ten-task trend cohort and broader archive ingestion are explicitly deferred; neither justifies keeping completed independent changes undeployed.
+The authenticated n8n editor must publish the reviewed enhancement to the existing workflow `Q6fOllamaEnrich01`, preserving its credential and webhook. Leave its separate publication card pending. See [the workflow and rollback evidence](current/hermes-qdrant-memory.md#tensor-ollama-availability). The ten-task trend cohort, broader historical recall and additional token-savings measurements are optional follow-up. Unattended production dispatch, inference changes and GPU scheduler redesign are outside this acceptance.
