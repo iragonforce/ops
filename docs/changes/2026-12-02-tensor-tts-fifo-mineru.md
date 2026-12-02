@@ -34,7 +34,10 @@ deduplication, awake claim denial and malformed WAV rejection.
 - Tensor finished awake with zero leases and CUDA compute processes,
   Wallpaper Engine active, and llama.cpp and the transient worker inactive.
 
-## MinerU is blocked at the existing worker lifetime
+## MinerU finding before the maintenance-window acceptance
+
+The later [native MinerU maintenance acceptance](2026-12-02-mineru-maintenance-fifo.md)
+resolved the queued path without using the interactive router.
 
 The source-only adapter at `d5ba5e5` already stages PDFs and fences ambiguous
 native dispatch before submission. The installed WebUI runs the existing

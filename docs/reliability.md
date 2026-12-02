@@ -33,3 +33,25 @@ Acceptance for parent `t_61ee3491` on `hermes-reliability-closeout` is based on 
 | n8n integration and Git-backed outcomes | Passed for the published workflow and Git retrieval | Existing workflow delivery and source-linked Qdrant retrieval passed. The enhanced diagnostic workflow passed isolated replay and remains unpublished. |
 
 The authenticated n8n editor must publish the reviewed enhancement to the existing workflow `Q6fOllamaEnrich01`, preserving its credential and webhook. Leave its separate publication card pending. See [the workflow and rollback evidence](current/hermes-qdrant-memory.md#tensor-ollama-availability). The ten-task trend cohort, broader historical recall and additional token-savings measurements are optional follow-up. Unattended production dispatch, inference changes and GPU scheduler redesign are outside this acceptance.
+
+## Bounded readiness recall sample — 2026-12-02
+
+The three existing Codex import-ledger entries resolved by exact link in
+native Hermes session search. The ledger retained original-source digests and
+the matching native session IDs. No transcript was exposed or reimported.
+
+The active knowledge bridge returned the completed Git-backed indexing record
+from exact point `74495fed-479e-5cc3-a874-02bafe513c12`. Its passage is
+labelled as an indexed copy, and the cited change record exists in Git.
+The sampled historical summary returned its parent and compaction lineage with
+historical-unverified authority. The bridge's Git verifier accepted a current
+START-HERE excerpt at its local published ref `287ed8c`. That file was identical
+at the reviewed public revision `0566dd3`. An exact historical read and a
+current Git-verified passage carry different authority. This sample used no
+reindexing or archive-wide recall audit.
+
+Readiness cohort `t_7ffb06a7` still depends on authenticated n8n publication
+`t_855f7c62`. The existing editor remains behind Authentik. Its reviewed
+workflow source is unchanged at `0566dd3` relative to `8e04b09`.
+No cohort task or comparable end-to-end token measurement was recorded before
+that gate cleared.

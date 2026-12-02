@@ -10524,7 +10524,7 @@
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Tensor transient shared FIFO worker and protected workload handoff.",
       "group": "scripts-extra",
-      "deployed_sha256": "e04d42b86d767acf0b01ce91051ec0871f2d750885210fd61006fcd50ba3886c",
+      "deployed_sha256": "7fab173b6226a5db4cf7543a86f2b04de8ef5f517610921103386cedadf46e59",
       "verified_at": "2026-12-02"
     },
     {
@@ -10538,6 +10538,32 @@
       "purpose": "Foreground and queued VoxCPM2 narration manual.",
       "group": "scripts-extra",
       "deployed_sha256": "82b17c1e7dd419d6fac415b5c667497b6650435e5903e77a2f026628b09ee753",
+      "verified_at": "2026-12-02"
+    },
+    {
+      "host": "tensor",
+      "target": "/home/iragonforce/.local/share/tensor-gpu/tensor-mineru-adapter.py",
+      "source": "shared/scripts/tensor-mineru-adapter.py",
+      "baseline_sha256": null,
+      "mode": 493,
+      "deployed": true,
+      "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
+      "purpose": "Guarded one-shot MinerU PDF adapter for the shared Tensor worker.",
+      "group": "scripts-extra",
+      "deployed_sha256": "cabb11f7c803467c9f58a9f66c17b4b8802aa1eedd6c1632a598593a21d93ee7",
+      "verified_at": "2026-12-02"
+    },
+    {
+      "host": "tensor",
+      "target": "/home/iragonforce/.local/share/man/man1/tensor-mineru-adapter.1",
+      "source": "man/tensor/tensor-mineru-adapter.1",
+      "baseline_sha256": null,
+      "mode": 420,
+      "deployed": true,
+      "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
+      "purpose": "Native MinerU queue maintenance and recovery manual.",
+      "group": "scripts-extra",
+      "deployed_sha256": "96ae8af9e6ec9c2f79a2894c5018caebf89b4baed9f2a8f0b3c95e2dca7bf7d8",
       "verified_at": "2026-12-02"
     },
     {
