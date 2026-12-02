@@ -1,14 +1,15 @@
-.TH TENSOR-GPU-QUEUE 1 "November 2026" "Tensor GPU Queue Stage 1" "User Commands"
+.TH TENSOR-GPU-QUEUE 1 "December 2026" "Tensor GPU Queue" "User Commands"
 .SH NAME
-tensor-gpu-queue \- simulate persistent GPU job admission without executing inference
+tensor-gpu-queue \- inspect GPU jobs and exercise synthetic queue admission
 .SH SYNOPSIS
 .B python3 ~/ops/shared/scripts/tensor-gpu-queue.py
 .RI [ --db " FILE" ] " COMMAND " [ OPTIONS ]
 .SH DESCRIPTION
-Stage 1 of the Tensor GPU inference lifecycle. Maintains a private, SQLite-backed
-queue for synthetic fixture jobs. Does not execute arbitrary commands, GPUs,
-Hermes, MinerU, Ollama, Qdrant, systemd, or Wallpaper Engine operations.
-All job activity checks are SIMULATED and manually supplied by the operator.
+Maintains the private SQLite GPU queue. The command line executes only synthetic
+fixture jobs, with activity supplied by the operator. Production adapters
+perform their own verified standby and GPU ownership checks before inference.
+The embedding adapter claims the oldest unfinished typed job under the shared
+worker lock. An active, delayed or unsupported head is left in place.
 .SH COMMANDS
 .TP
 .B status

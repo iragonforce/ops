@@ -57,6 +57,34 @@ class QueueTest(unittest.TestCase):
         self.assertEqual(self.q.summary()['counts']['pending'], 1)
         self.assertEqual('one', self.q.claim('idle','w',now=11)['source'])
 
+    def test_production_fifo_preserves_running_delayed_and_unsupported_head(self):
+        first, _ = self.q.submit_typed('embedding_batch', 'v1', 'a' * 64, 'first',
+                                       priority=-1, now=10)
+        pdf, _ = self.q.submit_typed('mineru_pdf', 'v1', 'b' * 64, 'pdf', now=11)
+        last, _ = self.q.submit_typed('embedding_batch', 'v1', 'c' * 64, 'last',
+                                      priority=20, now=12)
+
+        def claim(activity):
+            return self.q.claim(activity, 'worker', now=15,
+                                kinds=('embedding_batch',), fifo=True)
+
+        self.assertIsNone(claim('active'))
+        active = claim('idle')
+        self.assertEqual(first, active['id'])
+        self.assertIsNone(claim('idle'))
+        self.assertEqual('retry', self.q.finish(first, 'worker', now=16, error='retry',
+                                                attempt=active['attempt'],
+                                                lease_token=active['lease_token']))
+        self.assertIsNone(self.q.claim('idle', 'worker', now=17,
+                                       kinds=('embedding_batch',), fifo=True))
+        self.assertEqual('cancelled', self.q.transition(first, 'cancel', now=17))
+        self.assertIsNone(self.q.claim('idle', 'worker', now=17,
+                                       kinds=('embedding_batch',), fifo=True))
+        self.assertEqual(pdf, self.q.fifo_head()['id'])
+        self.assertEqual('cancelled', self.q.transition(pdf, 'cancel', now=17))
+        self.assertEqual(last, self.q.claim('idle', 'worker', now=17,
+                                           kinds=('embedding_batch',), fifo=True)['id'])
+
     def test_pause_prevents_new_jobs_and_does_not_abort_running(self):
         self.q.submit('one', now=10)
         self.q.submit('two', now=10)
