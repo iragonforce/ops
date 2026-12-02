@@ -408,6 +408,37 @@ def _start_worker(db):
         raise HandoffError('Embedding worker could not be started; queued job retained')
 
 
+def mineru_adapter(db, queue):
+    pdf = _module('tensor_gpu_mineru', 'tensor-mineru-adapter.py')
+    return pdf, pdf.PDFAdapter(queue, db.parent / 'mineru', pdf.OUTPUT_ROOT)
+
+
+def run_queued_mineru(db, queue, lease, desktop):
+    pdf, adapter = mineru_adapter(db, queue)
+    if not pdf.maintenance_active():
+        raise HandoffError('Pending MinerU requires the WebUI maintenance gate')
+
+    @contextmanager
+    def admit():
+        with lease.LeaseManager(db.parent.parent / 'tensor-gpu-lease/queue.sqlite3',
+                                desktop.TensorSleepAwareBackend(), require_identity=True) as manager:
+            token = manager.acquire('mineru-background', 'mineru-standard', activity='idle',
+                                    identity=_identity(lease))
+            try:
+                yield
+            finally:
+                if manager.release(token) != 'normal':
+                    raise HandoffError('MinerU GPU cleanup requires owner recovery')
+
+    try:
+        return adapter.run_one(admit=admit, activity=lambda: 'idle' if _idle() else 'active',
+                               convert=lambda path, job: pdf.parse_native(path, job, pdf.OUTPUT_ROOT))
+    except lease.LeaseError:
+        return None
+    except (pdf.QueueError, QueueError, OSError, ValueError, subprocess.SubprocessError):
+        raise HandoffError('MinerU attempt fenced; inspect its private result before reconciliation') from None
+
+
 def worker(db):
     """Drain eligible FIFO jobs only in verified visual standby under the shared GPU lease."""
     lease = _module('tensor_gpu_embedding_lease', 'tensor-gpu-lease.py')
@@ -432,8 +463,9 @@ def worker(db):
                     elif row['kind'] == 'tts_wav':
                         if run_queued_tts(db, queue, lease, desktop):
                             continue
-                    elif row['kind'] != 'embedding_batch':
-                        raise HandoffError('Earlier PDF job blocks the FIFO until its native worker is installed')
+                    elif row['kind'] == 'mineru_pdf':
+                        if run_queued_mineru(db, queue, lease, desktop):
+                            continue
                     else:
                         with lease.LeaseManager(db.parent.parent / 'tensor-gpu-lease/queue.sqlite3',
                                                 desktop.TensorSleepAwareBackend(),
@@ -525,6 +557,10 @@ def main():
     get_narration.add_argument('job_id')
     foreground_narration = sub.add_parser('tts-foreground', help='Run foreground VoxCPM2 with GPU ownership')
     foreground_narration.add_argument('args', nargs=argparse.REMAINDER)
+    submit_pdf = sub.add_parser('mineru-submit', help='Stage a PDF during guarded WebUI maintenance')
+    submit_pdf.add_argument('path', type=Path)
+    get_pdf = sub.add_parser('mineru-result', help='Inspect PDF state and verify native artifacts')
+    get_pdf.add_argument('job_id')
     args = ap.parse_args()
     try:
         if args.action == 'submit':
@@ -556,6 +592,22 @@ def main():
             print(json.dumps(tts_result(args.db, args.job_id)))
         elif args.action == 'tts-foreground':
             return foreground_tts(args.db, args.args[1:] if args.args[:1] == ['--'] else args.args)
+        elif args.action in ('mineru-submit', 'mineru-result'):
+            with Queue(args.db) as queue:
+                pdf, adapter = mineru_adapter(args.db, queue)
+                try:
+                    if args.action == 'mineru-submit':
+                        if not pdf.maintenance_active():
+                            raise HandoffError('MinerU WebUI maintenance gate is required')
+                        job_id, _ = adapter.submit_files([args.path], pdf.REVISION)[0]
+                    else:
+                        job_id = args.job_id
+                    outcome = adapter.result(job_id)
+                except pdf.QueueError as exc:
+                    raise HandoffError('MinerU handoff refused') from exc
+            print(json.dumps(outcome))
+            if args.action == 'mineru-submit' and outcome['state'] == 'pending':
+                _start_worker(args.db)
         else:
             job_id = sys.stdin.buffer.read(80).decode().strip()
             try:

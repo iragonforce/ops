@@ -1,0 +1,33 @@
+.TH TENSOR-MINERU-ADAPTER 1 "December 2026" "Tensor GPU queue" "User Commands"
+.SH NAME
+tensor-mineru-adapter.py \- admit native MinerU PDF conversion in the shared Tensor FIFO
+.SH SYNOPSIS
+.B python3 ~/.local/share/tensor-gpu/tensor_gpu_embedding.py mineru-submit
+.I FILE.pdf
+.br
+.B python3 ~/.local/share/tensor-gpu/tensor_gpu_embedding.py mineru-result
+.I JOB_ID
+.SH DESCRIPTION
+Submission stages a protected PDF, deduplicated by digest and operation
+revision. The shared worker claims the FIFO head under the existing lock
+and GPU lease in visual standby. A one-shot child uses the installed local
+MinerU standard parser with automatic OCR and the WebUI artifact writer.
+It does not start a router or send a remote task. Its native identity is
+the queue job UUID. Result lookup verifies the three native artifact hashes.
+.SH MAINTENANCE
+An operator must drain and stop mineru-webui.service before submission.
+Use a runtime unit drop-in with RefuseManualStart=yes and
+ConditionPathExists=!/run/user/UID/mineru-fifo-maintenance, using the real UID.
+Create that marker and reload the user manager. Verify the service is inactive
+and cannot start. The adapter will not automatically change service state.
+After the PDF exits, check for a normal, empty GPU lease before removing the
+marker and drop-in and restarting the WebUI according to its prior state.
+.SH RECOVERY
+The adapter records private dispatch intent before starting the child. A failed
+or expired PDF stays failed and cannot be automatically retried. An output with
+no verified manifest is an ambiguous attempt and must be reconciled by an
+operator. Preserve the staged input, native result marker and artifact root.
+.SH DEPENDENCIES
+Existing MinerU 4.2.3 virtual environment and model cache, existing Tensor
+GPU queue, NVIDIA ownership probe and lease adapter, and the native systemd
+user manager. Protected inputs stay in the existing queue directory.
