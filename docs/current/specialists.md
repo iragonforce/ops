@@ -20,6 +20,12 @@ Use a 900-second card limit for the bounded worker profile's eight-turn tool loo
 
 On December 2, 2026, the interrupted worker recovered its original documentation edit into `bb063c2`. The coordinator verified that commit independently. The original card reached its iteration limit after committing and before acknowledging completion. The separate clean board `tensor-production-timing-acceptance` completed `t_8749a019` → `t_d5e08c6d` → `t_1d4a6fe6` in three distinct worker sessions without mid-run coordinator changes. A committed the revocation procedure at `69f3151d56112835742b7b168fafa97c51404afb`. B recovered the SHA from the pinned checkout because A's summary omitted it. B and C recorded the verified SHA. The coordinator checked the commit and the 15 serial llama.cpp lifecycles, then confirmed the model stopped and zero leases remained. Production dispatch stays limited to approved isolated boards.
 
+The restricted broker also accepts opt-in durable Qwen requests on the same
+socket and through the same dedicated identity. It stages bounded requests for
+the existing Tensor FIFO worker. The isolated Hermes adapter continues its
+synchronous flow. See the [Tensor GPU deployment record](../changes/2026-12-02-tensor-durable-qwen.md)
+for the durable protocol and acceptance.
+
 ## Current deployment status — 2026-11-08
 
 The owner subsequently selected Nexus Hermes native Kanban
