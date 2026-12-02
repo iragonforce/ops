@@ -10,8 +10,9 @@ standard input. It stores private input bytes beside the existing queue and
 returns an opaque job ID. The result command accepts a job ID on standard
 input; it returns a completed, validated vector batch or a pending status.
 Submit starts a transient Tensor systemd user worker when the job needs work.
-The worker executes only embedding batches via local Ollama after the existing
-GPU owner/idle veto and lease. A queued PDF ahead of an embedding waits for
+The worker serves local Ollama embedding batches and durable broker Qwen chat
+after the existing GPU owner and visual standby checks. The restricted broker
+provides the Qwen submission and result interface. A queued PDF ahead of an embedding waits for
 the separate MinerU integration instead of being skipped.
 An older running or retry-delayed job holds its FIFO position. The worker
 rechecks visual standby after GPU lease acquisition, before claiming the job.

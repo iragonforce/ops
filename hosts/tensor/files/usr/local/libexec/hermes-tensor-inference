@@ -2,6 +2,7 @@
 """Relay bounded Hermes chat over the admitted Tensor socket. See hermes-tensor-inference(1)."""
 
 import contextlib
+import hashlib
 import http.client
 import importlib.util
 import json
@@ -12,11 +13,15 @@ import signal
 import socket
 import struct
 import sys
+import uuid
 
 COMMAND = 'hermes-tensor-inference'
 SOCKET = '/run/hermes-tensor-inference.sock'
 WORKER_UID = 28082
 MODEL = 'qwen3.8-27b-iq3'
+CHAT_KIND = 'qwen_chat'
+CHAT_REVISION = 'qwen3.8-27b-iq3-chat-v1'
+QUEUE_WORKER = 'qwen-chat'
 MAX_WIRE = 128 * 1024
 MAX_TOKENS = 1024
 # The socket service bounds the broker at 540 s plus a 100 s stop window.
@@ -184,6 +189,104 @@ def ready(admission):
         raise
 
 
+def uuid_text(value):
+    if not isinstance(value, str):
+        raise Rejected('expected a canonical UUID')
+    try:
+        if str(uuid.UUID(value)) == value:
+            return value
+    except ValueError:
+        pass
+    raise Rejected('expected a canonical UUID')
+
+
+def chat_digest(request_id, body):
+    return hashlib.sha256(request_id.encode('ascii') + b'\0' + body).hexdigest()
+
+
+def submit_chat(db, handoff, request_id, request):
+    request_id = uuid_text(request_id)
+    body = request_body(json_bytes(request))
+    digest = chat_digest(request_id, body)
+    payload = request_id.encode('ascii') + b'\n' + body
+    with handoff.Queue(db) as queue:
+        ref = 'chat-payload-' + uuid.uuid4().hex
+        path = handoff.private_file(db.parent, ref, payload)
+        try:
+            job_id, created = queue.submit_typed(CHAT_KIND, CHAT_REVISION, digest, ref)
+        except handoff.QueueError as exc:
+            path.unlink()
+            if str(exc) == 'Qwen queue is full':
+                return json_bytes({'error': str(exc), 'retryable': True})
+            raise
+        except Exception:
+            path.unlink()
+            raise
+        if not created:
+            path.unlink()
+        state = queue.db.execute('SELECT state FROM jobs WHERE id=?', (job_id,)).fetchone()['state']
+    if state in ('pending', 'retry', 'running'):
+        handoff._start_worker(db)
+    return json_bytes({'job_id': job_id, 'state': state})
+
+
+def chat_result(db, handoff, job_id):
+    job_id = uuid_text(job_id)
+    with handoff.Queue(db) as queue:
+        row = queue.db.execute("""
+            SELECT state,result_ref FROM jobs WHERE id=? AND kind=? AND operation_revision=?
+        """, (job_id, CHAT_KIND, CHAT_REVISION)).fetchone()
+    if row is None:
+        raise Rejected('unknown Qwen job')
+    if row['state'] == 'completed':
+        return handoff.read_private(db.parent, row['result_ref'])
+    if row['state'] in ('pending', 'retry', 'running'):
+        handoff._start_worker(db)
+    return json_bytes({'job_id': job_id, 'state': row['state']})
+
+
+def run_queued_chat(db, queue, idle, private_file, read_private):
+    """Execute the FIFO head with the caller holding the existing worker lock."""
+    admission = admission_module()
+    claim = None
+
+    def prepare():
+        nonlocal claim
+        activity = 'idle' if idle() else 'active'
+        claim = queue.claim(activity, QUEUE_WORKER, lease_seconds=600, kinds=(CHAT_KIND,), fifo=True)
+        return claim is not None
+
+    def complete(_request):
+        payload = read_private(db.parent, claim['payload_ref'])
+        request_id, body = payload.split(b'\n', 1)
+        if (claim['operation_revision'] != CHAT_REVISION
+                or chat_digest(uuid_text(request_id.decode('ascii')), body) != claim['input_digest']):
+            raise Rejected('queued request integrity mismatch')
+        return post(body)
+
+    path = None
+    try:
+        result = admission._admitted_call(None, complete, platform='worker', operator=True,
+                                          queued_jobs=queue, prepare=prepare)
+        if claim is None:
+            return False
+        ref = 'chat-result-' + uuid.uuid4().hex
+        path = private_file(db.parent, ref, result)
+        queue.finish(claim['id'], QUEUE_WORKER, attempt=claim['attempt'],
+                     lease_token=claim['lease_token'], result_ref=ref)
+    except Exception as exc:
+        if claim is None:
+            if (isinstance(exc, admission.OperatorError)
+                    or type(exc).__name__ == 'LeaseError'):
+                return False
+            raise
+        if path is not None:
+            path.unlink(missing_ok=True)
+        queue.finish(claim['id'], QUEUE_WORKER, attempt=claim['attempt'],
+                     lease_token=claim['lease_token'], error='qwen_chat_failed')
+    return True
+
+
 def serve():
     with socket.socket(fileno=os.dup(0)) as conn:
         _, uid, _ = struct.unpack('3i', conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
@@ -192,16 +295,22 @@ def serve():
                 raise Rejected('worker peer identity required')
             with deadline(8), conn.makefile('rb') as source:
                 frame = read_frame(source)
-                probe = json.loads(frame) == {'status': 'ready'}
-                if not probe:
-                    body = request_body(frame)
+                request = json.loads(frame)
+                fields = set(request) if isinstance(request, dict) else set()
             admission = admission_module()
-            if probe:
+            if fields in ({'request_id', 'request'}, {'job_id'}):
+                handoff = admission._module('tensor_gpu_fifo_worker', 'tensor_gpu_embedding.py')
+                db = admission.STATE / 'queue.sqlite3'
+                if fields == {'job_id'}:
+                    answer = chat_result(db, handoff, request['job_id'])
+                else:
+                    answer = submit_chat(db, handoff, request['request_id'], request['request'])
+            elif request == {'status': 'ready'}:
                 with deadline(8):
                     answer = json_bytes({'ready': ready(admission)})
             else:
                 # Recheck admission under the shared lock even after a ready probe.
-                answer = admission._admitted_call(body, post, platform='worker', operator=True)
+                answer = admission._admitted_call(request_body(frame), post, platform='worker', operator=True)
         except Rejected as exc:
             answer = json_bytes({'error': str(exc)})
         except (json.JSONDecodeError, UnicodeError):
@@ -219,7 +328,11 @@ def serve():
                 print('Admitted chat failed:', type(exc).__name__, file=sys.stderr)
                 answer = json_bytes({'error': 'admitted chat failed'})
         conn.settimeout(5)
-        conn.sendall(answer)
+        try:
+            conn.sendall(answer)
+        except (BrokenPipeError, ConnectionResetError):
+            # Chat has already returned through cleanup or committed its queue entry.
+            return
 
 
 def relay():

@@ -11,15 +11,41 @@ checks the peer UID, validates text messages and function tool data, and invokes
 the existing GPU admission function before calling llama.cpp on loopback.
 The broker does not execute tools. The worker receives the completion and usage
 on standard output. The wire limit is 128 KiB, and output is capped at 1024 tokens.
+.SH DURABLE REQUESTS
+For background chat, send an object with exactly
+.B request_id
+(a canonical client-generated UUID) and
+.B request
+(the same bounded chat object as direct mode). The broker returns
+.B job_id
+and
+.B state
+after persisting the validated request. Reuse the same request ID and chat
+object, including field order, after an interrupted submission. Use a new
+request ID for an intentional repeat. At most eight Qwen jobs can be unfinished.
+Poll with an object containing only
+.B job_id
+to retrieve the state or the completed chat response. Submit and poll can
+wake the existing worker after an interruption. Neither call acquires the GPU.
+The worker claims the oldest available typed job in verified visual standby,
+holds the existing lease through llama.cpp shutdown, and publishes the reply
+after cleanup. Inference can run again after an interrupted attempt; the
+broker never executes tool calls.
+.PP
+Keep the job ID private. Chat payloads and results are stored in owner-only
+files in the existing Tensor queue directory. They persist after completion.
+Use tensor-gpu-queue cancel for a pending or retrying request. A running
+request completes its normal cleanup.
 .SH DEPENDENCIES
 OpenSSH, systemd, Python 3, the Tensor GPU admission plugin and its existing
-queue, lease and llama.cpp user service. The isolated Hermes client uses the
+queue, lease, embedding handoff worker and llama.cpp user service. The isolated Hermes client uses the
 existing HTTPX and OpenAI SDK packages and a host-key-pinned SSH connection.
 .SH RECOVERY
 To revoke the dedicated Tensor credential, stop the unit
 .B hermes-tensor-inference.socket
 first so the socket refuses new connections. Wait for the admitted request to
-finish normal cleanup. Then remove the dedicated key from
+finish normal cleanup. Cancel any pending durable chat jobs if they must
+stop with the credential. Then remove the dedicated key from
 .I /var/lib/hermes-infer/.ssh/authorized_keys
 with no other changes. The separate operator account and its keys are
 unaffected. If the llama.cpp unit cannot be stopped, the admission logic

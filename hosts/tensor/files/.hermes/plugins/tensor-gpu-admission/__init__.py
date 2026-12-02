@@ -19,7 +19,7 @@ import sys
 import time
 from urllib.parse import urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from http.client import HTTPConnection, HTTPException
 
 SCRIPTS = Path.home() / '.local/share/tensor-gpu'
@@ -109,14 +109,19 @@ def _llama_stopped(state):
 
 
 def _admitted_call(request, next_call, *, platform: str, ollama_model: str | None = None,
-                   operator: bool = False):
+                   operator: bool = False, queued_jobs=None, prepare=None):
+    """Run inference under the GPU lease; queued callers hold worker.lock."""
+    if (queued_jobs is None) != (prepare is None) or (queued_jobs is not None and not operator):
+        raise ValueError('Queued inference requires a prepare callback and operator admission')
     queue = _module('tensor_gpu_queue_runtime', 'tensor-gpu-queue.py')
     lease = _module('tensor_gpu_lease_runtime', 'tensor-gpu-lease.py')
     desktop = _module('tensor_gpu_systemd_runtime', 'tensor-gpu-systemd-adapter.py')
     # Opening the existing queue creates its protected directory. The existing
     # worker.lock serializes interactive calls with admitted embedding/PDF work.
-    with queue.Queue(STATE / 'queue.sqlite3') as jobs:
-        with queue.worker_lock(STATE, wait=not operator):
+    jobs_context = queue.Queue(STATE / 'queue.sqlite3') if queued_jobs is None else nullcontext(queued_jobs)
+    lock = queue.worker_lock(STATE, wait=not operator) if queued_jobs is None else nullcontext()
+    with jobs_context as jobs:
+        with lock:
             with lease.LeaseManager(LEASE_DB, desktop.TensorSleepAwareBackend(),
                                     require_identity=True) as manager:
                 # A CLI request is explicit foreground use. Remote/background
@@ -132,9 +137,9 @@ def _admitted_call(request, next_call, *, platform: str, ollama_model: str | Non
                             capture_output=True, text=True, check=True, timeout=5)
                         if standby.stdout.strip() != 'visual standby' or activity != 'idle':
                             raise OperatorError('Tensor is outside visual standby')
-                        if jobs.paused() or jobs.db.execute(
+                        if jobs.paused() or (queued_jobs is None and jobs.db.execute(
                                 "SELECT 1 FROM jobs WHERE state IN ('pending','retry','running') LIMIT 1"
-                        ).fetchone():
+                        ).fetchone()):
                             raise OperatorError('GPU queue paused or has unfinished work')
                         lease_status = manager.status()
                         if (lease_status['mode'] != 'normal' or lease_status['leases']
@@ -146,6 +151,8 @@ def _admitted_call(request, next_call, *, platform: str, ollama_model: str | Non
                                             identity=_identity(lease))
                 invocation = None
                 try:
+                    if prepare is not None and not prepare():
+                        return None
                     with _stage('startup'):
                         if not ollama_model:
                             if operator:

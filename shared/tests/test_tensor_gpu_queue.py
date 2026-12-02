@@ -3,6 +3,7 @@
 
 import importlib.util
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -84,6 +85,31 @@ class QueueTest(unittest.TestCase):
         self.assertEqual('cancelled', self.q.transition(pdf, 'cancel', now=17))
         self.assertEqual(last, self.q.claim('idle', 'worker', now=17,
                                            kinds=('embedding_batch',), fifo=True)['id'])
+
+    def test_v2_migration_preserves_fenced_claim_and_admits_qwen_in_fifo(self):
+        first, _ = self.q.submit_typed('embedding_batch', 'v1', 'a' * 64, 'embed', now=10)
+        claim = self.q.claim('idle', 'embedder', now=11, kinds=('embedding_batch',), fifo=True)
+        # Recreate schema 2, whose only layout difference is the kind constraint.
+        dump = '\n'.join(self.q.db.iterdump()).replace(",'qwen_chat'", "")
+        self.q.close()
+        self.path.unlink()
+        self.path.touch(mode=0o600)
+        with sqlite3.connect(self.path) as connection:
+            connection.executescript(dump)
+            connection.execute('PRAGMA user_version=2')
+
+        self.q = mod.Queue(self.path)
+        qwen, _ = self.q.submit_typed('qwen_chat', 'v1', 'b' * 64, 'chat', now=12)
+        self.assertIsNone(self.q.claim('idle', 'chat-worker', now=12,
+                                       kinds=('qwen_chat',), fifo=True))
+        self.q.finish(first, 'embedder', now=13, attempt=claim['attempt'],
+                      lease_token=claim['lease_token'], result_ref='vectors')
+        self.assertIsNone(self.q.claim('active', 'chat-worker', now=14,
+                                       kinds=('qwen_chat',), fifo=True))
+        self.assertEqual(qwen, self.q.claim('idle', 'chat-worker', now=15,
+                                           kinds=('qwen_chat',), fifo=True)['id'])
+        with sqlite3.connect(self.path) as connection:
+            self.assertEqual('ok', connection.execute('PRAGMA integrity_check').fetchone()[0])
 
     def test_pause_prevents_new_jobs_and_does_not_abort_running(self):
         self.q.submit('one', now=10)

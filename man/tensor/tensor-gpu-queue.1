@@ -8,7 +8,7 @@ tensor-gpu-queue \- inspect GPU jobs and exercise synthetic queue admission
 Maintains the private SQLite GPU queue. The command line executes only synthetic
 fixture jobs, with activity supplied by the operator. Production adapters
 perform their own verified standby and GPU ownership checks before inference.
-The embedding adapter claims the oldest unfinished typed job under the shared
+The shared embedding and Qwen worker claims the oldest unfinished typed job under the shared
 worker lock. An active, delayed or unsupported head is left in place.
 .SH COMMANDS
 .TP
@@ -45,7 +45,6 @@ Private durable queue database; directory requires mode 0700, database mode 0600
 .B ~/.local/state/tensor-gpu-queue/worker.lock
 Advisory one-worker lock.
 .SH SAFETY
-No inference adapters or automatic idle triggers are installed in Stage 1.
 File paths, logs, and database content must not be committed to public Git.
 A lease does not prove exactly-once external effects after process failure;
 future real workload adapters must enforce idempotent output and checkpoint recovery.

@@ -11,6 +11,7 @@ listener. Private payloads and vectors stay outside Git and the queue database.
 import argparse
 import hashlib
 import importlib.util
+from importlib.machinery import SourceFileLoader
 import json
 import os
 from pathlib import Path
@@ -34,6 +35,7 @@ MAX_INPUT_CHARS = 8000
 MAX_WIRE_BYTES = 48000
 MAX_RESULT_BYTES = 1024 * 1024
 WORKER_UNIT = 'tensor-gpu-embedding-worker'
+QWEN_BROKER = Path('/usr/local/libexec/hermes-tensor-inference')
 STANDBY_COMMAND = Path.home() / '.local/bin/hibernate'
 DB = Path(os.environ.get('TENSOR_GPU_EMBED_DB', str(queue_module.DEFAULT_DIR / 'queue.sqlite3')))
 
@@ -245,7 +247,7 @@ def _start_worker(db):
 
 
 def worker(db):
-    """Drain eligible FIFO batches only in verified visual standby under the shared GPU lease."""
+    """Drain eligible FIFO jobs only in verified visual standby under the shared GPU lease."""
     lease = _module('tensor_gpu_embedding_lease', 'tensor-gpu-lease.py')
     desktop = _module('tensor_gpu_embedding_desktop', 'tensor-gpu-systemd-adapter.py')
     with Queue(db) as queue:
@@ -257,32 +259,41 @@ def worker(db):
                     return
                 if (row['state'] != 'running' and row['available_at'] <= time.time()
                         and not queue.paused() and _idle()):
-                    if row['kind'] != 'embedding_batch':
+                    if row['kind'] == 'qwen_chat':
+                        # The extensionless broker owns the bounded chat protocol and model lifecycle.
+                        loader = SourceFileLoader('tensor_gpu_chat_broker', str(QWEN_BROKER))
+                        spec = importlib.util.spec_from_loader(loader.name, loader)
+                        broker = importlib.util.module_from_spec(spec)
+                        loader.exec_module(broker)
+                        if broker.run_queued_chat(db, queue, _idle, private_file, read_private):
+                            continue
+                    elif row['kind'] != 'embedding_batch':
                         raise HandoffError('Earlier PDF job blocks the FIFO until its native worker is installed')
-                    with lease.LeaseManager(db.parent.parent / 'tensor-gpu-lease/queue.sqlite3',
-                                            desktop.TensorSleepAwareBackend(),
-                                            require_identity=True) as manager:
-                        try:
-                            token = manager.acquire('embedding-worker', 'ollama:' + MODEL,
-                                                    activity='idle', identity=_identity(lease))
-                        except lease.LeaseError:
-                            if manager.status()['mode'] != 'normal':
-                                raise HandoffError('Unresolved GPU lifecycle state; job retained') from None
-                        else:
+                    else:
+                        with lease.LeaseManager(db.parent.parent / 'tensor-gpu-lease/queue.sqlite3',
+                                                desktop.TensorSleepAwareBackend(),
+                                                require_identity=True) as manager:
                             try:
-                                # Desktop activity can resume during acquisition.
-                                activity = 'idle' if _idle() else 'active'
-                                claim = queue.claim(activity, 'embedding-worker',
-                                                    kinds=('embedding_batch',), fifo=True)
-                                if claim is not None:
-                                    try:
-                                        run_admitted(db, claim, _embed_local)
-                                    except HandoffError:
-                                        pass  # The fenced queue records retry or terminal failure.
-                                    continue
-                            finally:
-                                _unload_local_model()
-                                manager.release(token)
+                                token = manager.acquire('embedding-worker', 'ollama:' + MODEL,
+                                                        activity='idle', identity=_identity(lease))
+                            except lease.LeaseError:
+                                if manager.status()['mode'] != 'normal':
+                                    raise HandoffError('Unresolved GPU lifecycle state; job retained') from None
+                            else:
+                                try:
+                                    # Desktop activity can resume during acquisition.
+                                    activity = 'idle' if _idle() else 'active'
+                                    claim = queue.claim(activity, 'embedding-worker',
+                                                        kinds=('embedding_batch',), fifo=True)
+                                    if claim is not None:
+                                        try:
+                                            run_admitted(db, claim, _embed_local)
+                                        except HandoffError:
+                                            pass  # The fenced queue records retry or terminal failure.
+                                        continue
+                                finally:
+                                    _unload_local_model()
+                                    manager.release(token)
             time.sleep(5)
 
 
