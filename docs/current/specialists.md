@@ -10,6 +10,12 @@ The three linked cards completed on the isolated board. A committed the one-line
 
 The subsequent clean run used isolated board `clean-reliability-closeout`, cards `t_cfa94f1b` → `t_8e7decc9` → `t_ab960523`. Each card completed on its first native run in a different session. A committed the one-line help edit at `4d6d277334b1f01799e9185d6dbb14613f90a6a3` on the predeclared `acceptance-a` ref. B recovered the revision through Git and Kanban after exit 128 at the obsolete checkout, and reproduced fixture exits 0 and 2. C independently checked the matching revision, exact scope and clean checkout. No mid-run task edits, retries or handoff corrections were needed. The clean evidence commit is retained on the Nexus-local `codex/tensor-native-clean-evidence` branch. The production board records the coordinator's acceptance of that isolated result.
 
+## Restricted Tensor production worker
+
+The dedicated `hermes-infer` account on Tensor runs the broker relay as UID 28082. Its password is locked. The root-owned `/var/lib/hermes-infer/.ssh/authorized_keys` authorizes only the dedicated key from Nexus with `restrict` and the exact `hermes-tensor-inference` command. The relay checks the original command and the broker checks the peer UID on `/run/hermes-tensor-inference.sock`. Only the trusted broker uses the GPU owner's desktop bus and service controls. Revoke by removing the dedicated authorized key and stopping the socket after admitted requests finish their normal cleanup. Keep the coordinator's SSH account separate.
+
+Run approved work in a dedicated Nexus container as UID 28081 on the existing Hermes image. Mount only its own Hermes state, standalone task checkout, read-only adapter, pinned SSH identity and local UID mapping from `/var/lib/hermes-tensor-worker`. Give it a read-only root, zero capabilities, no new privileges and no restart policy. Start only an inert process until the container network namespace has a default-drop IPv4/IPv6 input and output policy. Allow outbound TCP to `192.168.1.3:22` and established replies from that exact address and port. Check the policy in the new namespace after each container start and verify the SSH route before dispatching. Never attach the coordinator's state, production Kanban database, OAuth credentials or Docker socket. Keep the approved execution board in the worker's own state and record independent acceptance on the production board.
+
 ## Current deployment status — 2026-11-08
 
 The owner subsequently selected Nexus Hermes native Kanban

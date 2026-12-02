@@ -10,3 +10,6 @@ Accept=yes
 MaxConnections=1
 Backlog=2
 RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
