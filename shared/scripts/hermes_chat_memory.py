@@ -22,7 +22,7 @@ from urllib.parse import quote
 
 ORIGIN = 'hermes_chat'
 SOURCES = ('tui', 'cli', 'photon')
-MODEL = 'gemini-3.8-flash-high'
+MODEL = 'gemini-4-hydrogen-high'
 MAX_PAIR_CHARS = 9000
 MAX_FACTS = 2
 MIN_AGE_SECONDS = 120
