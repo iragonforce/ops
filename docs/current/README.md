@@ -124,12 +124,14 @@ See `docs/changes/2026-11-11-syncthing-hermes-storage.md`.
 
 Tensor's native Hermes uses GPU leases for local inference. The existing queue
 worker serves durable Qdrant embeddings and opt-in Qwen chat from the restricted
-broker. It verifies visual standby before claiming the oldest unfinished typed
-job and holds the GPU lease through model shutdown. An active or retry-delayed
+broker. The native visual standby transition wakes the existing worker when
+typed work is waiting. The worker exits while the desktop is awake and
+checks GPU ownership before claiming the oldest unfinished typed job.
+It holds the GPU lease through model shutdown. An active or retry-delayed
 head keeps its place. The direct Tensor and synchronous Hermes worker paths
 continue to use their existing admission behavior. MinerU has no deployed
 durable conversion consumer. Desktop TTS uses its foreground lock and has no
 background queue entry point. See the [December 2 deployment record](../changes/2026-12-02-tensor-durable-qwen.md)
-for verification, installed source, and rollback.
+for verification, installed source, and rollback. [Standby verification and rollback](../changes/2026-12-02-tensor-standby-queue-resume.md)
 
 On November 27, 2026, a local Hermes run with Ollama's `qwen3.5:27b` invoked the read-only `tensor_local_models` tool and returned the installed model names. Ollama unloaded the model and released the lease afterward. That test covered Tensor-local tool calling. Direct Ollama clients can bypass admission. The later [isolated Nexus worker acceptance](specialists.md#production-acceptance--2026-12-01) used a disposable broker and credential. [November 27 acceptance record](https://github.com/iragonforce/ops/blob/df4278d42c19485823df5408d26735250d44d0b0/docs/changes/2026-11-27-tensor-gpu-live-admission.md)

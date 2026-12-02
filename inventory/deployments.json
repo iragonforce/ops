@@ -10480,14 +10480,14 @@
       "target": "/home/iragonforce/.local/share/tensor-control/visual-standby.py",
       "source": "hosts/tensor/files/.local/share/tensor-control/visual-standby.py",
       "baseline_sha256": "d3a9be0f617f0b847af140b33633b77e621f697d5d498b2db32dfe820bcf7ed7",
-      "mode": 448,
+      "mode": 493,
       "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Control visual standby while retaining live processes, network and SSH.",
       "group": "scripts-extra",
       "help_added": true,
-      "deployed_sha256": "71e181a6b7bbbbf5eb4fa3d78fa823988995bae752b37f89cb9bd097561d5176",
-      "verified_at": "2026-11-06"
+      "deployed_sha256": "03825553ca585fdb9d1eafb3e9ae7984d92b601a257e4beac6544534d42dd77b",
+      "verified_at": "2026-12-02"
     },
     {
       "host": "nexus",
