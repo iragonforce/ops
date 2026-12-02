@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Durable Tensor GPU queue; no real workload adapter or activation is installed.
+"""Durable Tensor GPU queue shared by the admitted workload adapters.
 
 Usage: tensor-gpu-queue.py --help
 Source of truth: iragonforce/ops; public snapshot target: iragonforce/tensor.
@@ -261,9 +261,19 @@ class Queue:
                       now + RETRY_BASE_SECONDS * 2 ** max(0, row["attempts"] - 1), row["id"]))
             return len(rows)
 
+    def fifo_head(self) -> sqlite3.Row | None:
+        """Oldest unfinished typed job, including running or delayed work."""
+        return self.db.execute("""
+            SELECT id,kind,source,operation_revision,input_digest,payload_ref,attempts,state,available_at
+            FROM jobs WHERE state IN ('pending','retry','running')
+                AND kind IN (""" + ",".join("?" for _ in TYPED_KINDS) + """)
+            ORDER BY seq LIMIT 1
+        """, TYPED_KINDS).fetchone()
+
     def claim(self, activity: str, worker: str, now: float | None = None,
-              lease_seconds: int = 300, kinds: tuple[str, ...] = ("synthetic",)) -> dict | None:
-        """Simulation-only gate; explicit idle does NOT prove real desktop idle."""
+              lease_seconds: int = 300, kinds: tuple[str, ...] = ("synthetic",),
+              *, fifo: bool = False) -> dict | None:
+        """Claim under a transaction. Callers must verify the real idle signal."""
         if activity not in ("active", "idle", "unknown"):
             raise QueueError("Invalid simulated activity")
         if not worker or lease_seconds < 10:
@@ -276,12 +286,18 @@ class Queue:
         with self.transaction():
             if self.paused():
                 return None
-            row = self.db.execute("""
-                SELECT id,kind,source,operation_revision,input_digest,payload_ref,attempts FROM jobs
-                WHERE state IN ('pending','retry') AND available_at<=?
-                    AND kind IN (""" + ",".join("?" for _ in kinds) + """)
-                ORDER BY priority DESC, seq ASC LIMIT 1
-            """, (now, *kinds)).fetchone()
+            if fifo:
+                row = self.fifo_head()
+                if (row is None or row["kind"] not in kinds or row["state"] == "running"
+                        or row["available_at"] > now):
+                    return None
+            else:
+                row = self.db.execute("""
+                    SELECT id,kind,source,operation_revision,input_digest,payload_ref,attempts FROM jobs
+                    WHERE state IN ('pending','retry') AND available_at<=?
+                        AND kind IN (""" + ",".join("?" for _ in kinds) + """)
+                    ORDER BY priority DESC, seq ASC LIMIT 1
+                """, (now, *kinds)).fetchone()
             if row is None:
                 return None
             token = uuid.uuid4().hex

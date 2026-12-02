@@ -13,6 +13,8 @@ Submit starts a transient Tensor systemd user worker when the job needs work.
 The worker executes only embedding batches via local Ollama after the existing
 GPU owner/idle veto and lease. A queued PDF ahead of an embedding waits for
 the separate MinerU integration instead of being skipped.
+An older running or retry-delayed job holds its FIFO position. The worker
+rechecks visual standby after GPU lease acquisition, before claiming the job.
 No raw text or vectors are passed in command-line arguments or public Git.
 .SH CLIENT MODE
 Existing Nexus Qdrant writers and the Hermes knowledge-search MCP can opt

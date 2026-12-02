@@ -248,57 +248,42 @@ def worker(db):
     """Drain eligible FIFO batches only in verified visual standby under the shared GPU lease."""
     lease = _module('tensor_gpu_embedding_lease', 'tensor-gpu-lease.py')
     desktop = _module('tensor_gpu_embedding_desktop', 'tensor-gpu-systemd-adapter.py')
-    retry_after = 0.0
     with Queue(db) as queue:
         while True:
-            queue.recover_stale()
-            if time.monotonic() < retry_after:
-                time.sleep(min(5, retry_after - time.monotonic()))
-            row = queue.db.execute("SELECT id,kind,state,available_at,lease_until FROM jobs "
-                                   "WHERE state IN ('pending','retry','running') "
-                                   "AND kind IN ('embedding_batch','mineru_pdf') "
-                                   "ORDER BY priority DESC,seq LIMIT 1").fetchone()
-            if row is None:
-                return
-            if row['state'] == 'running':
-                time.sleep(5)
-                continue
-            if queue.paused():
-                time.sleep(5)
-                continue
-            if row['kind'] != 'embedding_batch':
-                raise HandoffError('Earlier PDF job blocks the FIFO until its native worker is installed')
-            if not _idle():
-                time.sleep(5)
-                continue
-            if row['available_at'] > time.time():
-                time.sleep(min(5, max(0.1, row['available_at'] - time.time())))
-                continue
             with queue_module.worker_lock(db.parent, wait=True):
-                if not _idle():
-                    continue
-                with lease.LeaseManager(db.parent.parent / 'tensor-gpu-lease/queue.sqlite3',
-                                        desktop.TensorSleepAwareBackend(),
-                                        require_identity=True) as manager:
-                    try:
-                        token = manager.acquire('embedding-worker', 'ollama:' + MODEL,
-                                                activity='idle', identity=_identity(lease))
-                    except lease.LeaseError:
-                        if manager.status()['mode'] != 'normal':
-                            raise HandoffError('Unresolved GPU lifecycle state; job retained') from None
-                        retry_after = time.monotonic() + 5
-                        continue
-                    try:
-                        claim = queue.claim('idle', 'embedding-worker', kinds=('embedding_batch',),
-                                            lease_seconds=300)
-                        if claim is not None:
+                queue.recover_stale()
+                row = queue.fifo_head()
+                if row is None:
+                    return
+                if (row['state'] != 'running' and row['available_at'] <= time.time()
+                        and not queue.paused() and _idle()):
+                    if row['kind'] != 'embedding_batch':
+                        raise HandoffError('Earlier PDF job blocks the FIFO until its native worker is installed')
+                    with lease.LeaseManager(db.parent.parent / 'tensor-gpu-lease/queue.sqlite3',
+                                            desktop.TensorSleepAwareBackend(),
+                                            require_identity=True) as manager:
+                        try:
+                            token = manager.acquire('embedding-worker', 'ollama:' + MODEL,
+                                                    activity='idle', identity=_identity(lease))
+                        except lease.LeaseError:
+                            if manager.status()['mode'] != 'normal':
+                                raise HandoffError('Unresolved GPU lifecycle state; job retained') from None
+                        else:
                             try:
-                                run_admitted(db, claim, _embed_local)
-                            except HandoffError:
-                                pass  # The fenced queue records retry or terminal failure.
-                    finally:
-                        _unload_local_model()
-                        manager.release(token)
+                                # Desktop activity can resume during acquisition.
+                                activity = 'idle' if _idle() else 'active'
+                                claim = queue.claim(activity, 'embedding-worker',
+                                                    kinds=('embedding_batch',), fifo=True)
+                                if claim is not None:
+                                    try:
+                                        run_admitted(db, claim, _embed_local)
+                                    except HandoffError:
+                                        pass  # The fenced queue records retry or terminal failure.
+                                    continue
+                            finally:
+                                _unload_local_model()
+                                manager.release(token)
+            time.sleep(5)
 
 
 def remote_embed(inputs, command, *, timeout=30):
