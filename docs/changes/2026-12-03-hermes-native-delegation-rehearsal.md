@@ -1,6 +1,6 @@
 # Nexus Hermes v0.23.6 upgrade rehearsal
 
-The objective is a reversible coordinator upgrade followed by native, read-only specialist delegation. Production remains on `localhost/hermes-agent:v0.21.6-tools-1-quota5` with its existing Compose file and runtime state. The isolated Tensor worker and the Gemini Flash cron job keep their current configuration.
+The objective is a reversible coordinator upgrade followed by native, read-only specialist delegation. The initial rehearsal kept production on `localhost/hermes-agent:v0.21.6-tools-1-quota5`. The production cutover is recorded below. The isolated Tensor worker and the Gemini Flash cron job keep their current configuration.
 
 ## Candidate build
 
@@ -37,4 +37,14 @@ Build the same pinned v0.23.6 base with `--build-arg HERMES_COMPAT_VERSION=0.23.
 
 The compatibility checks run with `--network none` and no production authentication mounts. The tests under the Compose build context use `pytest` 8.3.5 with `pytest-asyncio` 0.25.1 for quota and `unittest` for analyst restrictions. Mount the pinned plugin checkout at both `/fixture` and `/fixture-plugins` for the analyst tests and use `/opt/hermes/.venv/bin/python` with `/opt/hermes` on `PYTHONPATH`.
 
-Production stayed on the original image with its attached TUI intact. At a safe session boundary, confirm the current Compose digest and gateway work state, then use the pinned candidate for the Hermes service alone. Keep analyst routing disabled through live compatibility checks. Real hosted model entitlement, Photon delivery, the isolated Tensor handoff, and Minecraft acceptance remain pending.
+This rehearsal left the original image and attached TUI intact until there was a safe cutover boundary.
+
+## Production cutover
+
+On December 3, the owner approved disconnecting the existing TUI. The gateway reported zero active agents. Nexus recreated only the Hermes coordinator on image `sha256:9810bc688b9c2108c17c0dc4fcbcf40fa9781cda266071028b49df37fec3a4dc`. Its Compose differs from the prior live file only in the image and removal of the obsolete quota-test environment setting. The mounts, networks, cron file digest and container IDs of Photon, the browser integration, and the restricted Tensor worker matched preflight.
+
+Live `/health` returned v0.23.6. A normal one-shot on the existing `openai-codex` / `gpt-6-sol` route returned the exact fixture response. The installed Photon and Qdrant plugins passed registration checks, and the installed quota and analyst-policy modules passed a smoke check. The coordinator policy was deployed at its existing path and kept UID 10000 and mode 0600. The existing Gemini cron configuration was preserved. Its latest pre-cutover run had returned HTTP 429, and no scheduled run was forced during cutover.
+
+The old image and protected Compose preimage remain the rollback. The ZFS checkpoint `fast/debian-live@before-hermes-v0236-native-delegation` predates the live recreation. For an image rollback, compare the live Compose against the deployed Git file, restore the protected preimage, and recreate only `hermes`. Preserve intervening writes and recover only the affected paths if a state restore becomes necessary. The protected checkpoint is not an instruction to roll back the whole dataset.
+
+Analyst routing remained disabled through live compatibility verification. Actual Photon message delivery, hosted analyst activation, the isolated Tensor handoff, and owner-supplied Minecraft acceptance remain separate gates.

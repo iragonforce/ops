@@ -8479,9 +8479,9 @@
       "source": "hosts/nexus/files/srv/containers/compose/hermes/compose.yaml",
       "baseline_sha256": "50e5f5a3be20671a893b67278c21eed115fd269b80e4c9ab8fea3a968141fccf",
       "mode": 420,
-      "deployed": false,
+      "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
-      "deployed_sha256": "1c3ea47d8c36588f772cf19b103f14ae6d8fa364195f592766951e04432ea555"
+      "deployed_sha256": "7e82c5ec7d5c337107747f0b39d85ecf7e6262d86f5d8cc8f429135cb8fb1fae"
     },
     {
       "host": "nexus",
@@ -14000,7 +14000,7 @@
       "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "allow_create": false,
-      "deployed_sha256": "e0521c4b62d3b6793697124b7cba259d0ea162706c825af183a9b86150c1c709",
+      "deployed_sha256": "0456720d08279b7208ebdf505d1516ceeabcd2ea7f74374052efa02c282ccd25",
       "verified_at": "2026-11-18"
     },
     {

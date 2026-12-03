@@ -1,5 +1,7 @@
 # Hermes specialist pilot
 
+The Nexus coordinator runs the patched Hermes v0.23.6 image as of December 3. The coordinator kept its Codex default, and the existing isolated Tensor worker remains on its verified image. Native analyst dispatch restrictions passed the offline CLI and TUI tests. Production analyst routing requires separate model and route checks. See the [upgrade and recovery record](../changes/2026-12-03-hermes-native-delegation-rehearsal.md).
+
 ## Production acceptance — 2026-12-01
 
 Native board `hermes-reliability-closeout` tracks parent `t_61ee3491`. The bounded pilot cards are `t_3e1e45ce` (implement and commit a read-only `ops-readiness` help improvement), `t_d7aa9589` (recover the Git handoff in a fresh worker and verify after one recoverable error), and `t_d60b7760` (verify the chain). The production cards track coordinator acceptance. Worker execution runs on a disposable board with equivalent dependencies. The earlier `hermes-execution-pilot` used supervised handoffs. A separate offline test exercised native dispatch, a standalone Git commit and task completion at UID 28081; it used a fixture in place of model inference.
