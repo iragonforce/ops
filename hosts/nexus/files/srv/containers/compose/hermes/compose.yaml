@@ -7,7 +7,7 @@ services:
       HERMES_DASHBOARD_PUBLIC_URL: "https://hermes.blinkwired.com"
       HERMES_DASHBOARD_OIDC_ISSUER: "https://auth.blinkwired.com/application/o/hermes/"
       HERMES_DASHBOARD_OIDC_CLIENT_ID: "hermes-dashboard"
-    image: localhost/hermes-agent:v0.21.6-tools-1
+    image: localhost/hermes-agent:v0.23.6-tools-1-native-delegation
     pull_policy: never
     container_name: hermes
     restart: always
