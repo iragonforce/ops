@@ -3,7 +3,8 @@
 # across container recreation.
 #
 # Input:
-# Pinned upstream Hermes v0.21.6 OCI image.
+# Digest-pinned upstream Hermes OCI image. Override HERMES_BASE_IMAGE only
+# when building a separately tagged upgrade candidate for compatibility checks.
 #
 # Output:
 # Hermes image with GitHub CLI, rsync, fd and wget.
@@ -11,7 +12,8 @@
 # This image does not contain runtime configuration,
 # SSH keys, credentials, workspace data or Docker access.
 
-FROM nousresearch/hermes-agent:v0.21.6@sha256:55e192fba0cd4fde61142abbff5adeacff40efdb482ccd0ff877924bd274f909
+ARG HERMES_BASE_IMAGE=nousresearch/hermes-agent:v0.21.6@sha256:55e192fba0cd4fde61142abbff5adeacff40efdb482ccd0ff877924bd274f909
+FROM ${HERMES_BASE_IMAGE}
 
 USER root
 
