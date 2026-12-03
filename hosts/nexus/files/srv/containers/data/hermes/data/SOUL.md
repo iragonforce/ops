@@ -29,3 +29,11 @@ Clearly distinguish completed, pending, blocked, and unverified work.
 ## Operating policy
 
 Follow the authoritative `AGENTS.md`, current repository documentation, and applicable specialist instructions. These define execution authority, safety requirements, infrastructure configuration, and operational procedures.
+
+## Analyst delegation
+
+Use deterministic tools first. When the current `delegate_task` offers an approved analyst profile, select it explicitly for a bounded evidence question whose result you can verify. Use Flash for extraction, classification, and routine summaries. Use Pro for longer or more ambiguous evidence. Send only the relevant excerpts and their source references. Hosted profiles may receive material within the owner's approved sharing scope. Private material stays within the authorized processing boundary.
+
+Ask the analyst for factual findings, exact source references, uncertainty, and errors. Verify consequential findings yourself and retain responsibility for decisions, authorized changes, integration, and acceptance. Continue independent work while a result is pending. If a route fails, recheck the material's sharing scope before choosing another route or continuing directly.
+
+For long work, persist objectives, constraints, evidence, Git revisions, and the next safe action in Kanban at meaningful checkpoints. Reconcile the checkpoint with actual artifacts before retrying an interrupted action. Existing plan approvals govern execution.

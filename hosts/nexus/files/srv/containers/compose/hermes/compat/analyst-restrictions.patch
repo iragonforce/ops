@@ -1,0 +1,651 @@
+diff --git a/agent/agent_init.py b/agent/agent_init.py
+index 225f478..75b0f3e 100644
+--- a/agent/agent_init.py
++++ b/agent/agent_init.py
+@@ -973,6 +973,12 @@ def _client_kwargs_from_routed(client, timeout) -> dict[str, Any]:
+ 
+ 
+ def _load_tools(agent, enabled_toolsets, disabled_toolsets):
++    from tools.context import agent_tools_disabled
++    if agent_tools_disabled(agent):
++        agent.tools = []
++        agent.valid_tool_names = set()
++        agent._kanban_worker_guidance = ""
++        return
+     # A feature that left core (Home Assistant) is installed once per process before discovery, so its tools
+     # are in this snapshot; outcomes wait for a turn someone sees (deliver_kept_startup_notices), maybe not ours.
+     from hermes_cli.left_core_migration import recover_at_startup
+@@ -1067,6 +1073,9 @@ def _init_session_state(agent, session_id, session_db, parent_session_id, reason
+         "reasoning_config": reasoning_config,
+         "max_tokens": max_tokens,
+     }
++    from tools.context import ANALYST_SESSION_MARKER, agent_tools_disabled
++    if agent_tools_disabled(agent):
++        agent._session_init_model_config[ANALYST_SESSION_MARKER] = True
+     # Process-scoped --yolo is persisted so `hermes --resume` restores the bypass
+     # (SessionDB.session_yolo_enabled); session-scoped /yolo toggles persist separately.
+     with suppress(Exception):
+@@ -1784,7 +1793,9 @@ def _compressor_max_tokens(agent):
+ 
+ def _build_context_engine(agent, _agent_cfg, cs, _custom_providers, _effective_context_length, session_db,
+                           persistence=None):
+-    _selected_engine = _select_context_engine(_agent_cfg)
++    from tools.context import agent_tools_disabled
++    analyst = agent_tools_disabled(agent)
++    _selected_engine = None if analyst else _select_context_engine(_agent_cfg)
+     if _selected_engine is not None:
+         agent.context_compressor = _selected_engine
+         # External engines own compaction policy — the host threshold (and its Codex
+@@ -1831,7 +1842,7 @@ def _build_context_engine(agent, _agent_cfg, cs, _custom_providers, _effective_c
+         with suppress(Exception):
+             _bind_session_state(session_db=context_engine_session_db(agent, session_db), session_id=agent.session_id,
+                                 **context_engine_persistence(_bind_session_state, persistence))
+-    agent.compression_enabled = cs.enabled
++    agent.compression_enabled = cs.enabled and not analyst
+     agent.compression_in_place = cs.in_place
+     _cc = agent.context_compressor
+     # Micro-compaction has no pre-compress checkpoint hook; suppress it while the gate is
+@@ -2060,7 +2071,14 @@ def init_agent(
+     tool_result_metadata_callback: Optional[Callable[..., dict]] = None,
+ ):
+     from agent.safe_worker_policy import safe_worker_enabled
++    from tools.context import ANALYST_SESSION_MARKER, agent_tools_disabled
+ 
++    agent._analyst_without_tools = agent_tools_disabled()
++    persistence = persistence if persistence is not None else stand_in_interface(session_db)
++    if session_id and persistence is not None and not agent._analyst_without_tools and not safe_worker_enabled():
++        row = persistence.sessions.get(session_id)
++        if row is not None and row.model_config.get(ANALYST_SESSION_MARKER) is True:
++            raise ValueError("Continue this analyst through its delegating session.")
+     if safe_worker_enabled():
+         skip_context_files = skip_memory = skip_background_review = True
+         load_soul_identity = False
+@@ -2135,7 +2153,6 @@ def init_agent(
+     _build_client(agent, api_key, base_url, fallback_model)
+     _init_fallback_chain(agent, fallback_model)
+     _load_tools(agent, enabled_toolsets, disabled_toolsets)
+-    persistence = persistence if persistence is not None else stand_in_interface(session_db)
+     _init_session_state(
+         agent, session_id, session_db, parent_session_id, reasoning_config, max_tokens,
+         checkpoints_enabled, checkpoint_max_snapshots, checkpoint_max_total_size_mb, checkpoint_max_file_size_mb,
+diff --git a/agent/agent_runtime_helpers.py b/agent/agent_runtime_helpers.py
+index 92943d1..4152adc 100644
+--- a/agent/agent_runtime_helpers.py
++++ b/agent/agent_runtime_helpers.py
+@@ -2001,6 +2001,9 @@ def invoke_tool(agent, function_name: str, function_args: dict, effective_task_i
+         InlineToolContext, apply_transform_tool_result, emit_terminal_post_tool_call,
+         resolve_invoke_tool_executor, tool_hook_ids
+     )
++    from tools.context import agent_tools_disabled, ANALYST_TOOL_REFUSAL
++    if agent_tools_disabled(agent):
++        return json.dumps({"error": ANALYST_TOOL_REFUSAL})
+     if not isinstance(function_args, dict):
+         function_args = {}
+     hook_ids = tool_hook_ids(agent, effective_task_id, tool_call_id)
+diff --git a/agent/chat_completion_helpers.py b/agent/chat_completion_helpers.py
+index aa4aa28..9aa80e6 100644
+--- a/agent/chat_completion_helpers.py
++++ b/agent/chat_completion_helpers.py
+@@ -1500,7 +1500,11 @@ def _build_api_kwargs_for_mode(agent, api_messages: list, tools_for_api: list |
+         tools_for_api = agent.tools
+     # The one place request_overrides are consumed: static /fast values are already pinned
+     # in agent.request_overrides; auto/cold windows layer the fast override per request.
+-    request_overrides = effective_request_overrides(agent)
++    from tools.context import agent_tools_disabled
++    if agent_tools_disabled(agent):
++        tools_for_api, request_overrides = [], {}
++    else:
++        request_overrides = effective_request_overrides(agent)
+     if agent.api_mode == "anthropic_messages":
+         return _build_anthropic_kwargs(agent, api_messages, tools_for_api, reasoning_config, request_overrides)
+     if agent.api_mode == "bedrock_converse":
+diff --git a/agent/inline_tool_executors.py b/agent/inline_tool_executors.py
+index 2a2ad8a..6f1d536 100644
+--- a/agent/inline_tool_executors.py
++++ b/agent/inline_tool_executors.py
+@@ -357,8 +357,8 @@ _RAW_INLINE_TOOL_EXECUTORS: dict[str, InlineToolExecutor] = {
+ 
+ def _coerced(name: str, executor: InlineToolExecutor) -> InlineToolExecutor:
+     def _exec(agent, args: dict, ctx: InlineToolContext) -> Any:
+-        from tools.context import hosted_tool_refusal
+-        if refusal := hosted_tool_refusal(name):  # the table is an execution primitive: same allowlist
++        from tools.context import tool_dispatch_refusal
++        if refusal := tool_dispatch_refusal(name, agent):
+             return json.dumps({"error": refusal}, ensure_ascii=False)
+         return call_with_arg_checks(
+             registry.get_entry(name), coerce_tool_args(name, args), lambda checked: executor(agent, checked, ctx))
+diff --git a/agent/subagents/child_run.py b/agent/subagents/child_run.py
+index b9c50f3..123cabd 100644
+--- a/agent/subagents/child_run.py
++++ b/agent/subagents/child_run.py
+@@ -57,9 +57,13 @@ def _reserve_child_transcript(child: Any) -> None:
+         # constructor config in (``AIAgent._ensure_db_session``); the prompt stays unset.
+         parent_sid = child._parent_session_id
+         from persistence.conversation.sessions import NewSession
++        from tools.context import ANALYST_SESSION_MARKER, agent_tools_disabled
++        model_config = {"_delegate_from": parent_sid} if parent_sid else {}
++        if agent_tools_disabled(child):
++            model_config[ANALYST_SESSION_MARKER] = True
+         child.persistence.sessions.create(NewSession(
+             session_id=child.session_id, source="subagent", parent_session_id=parent_sid,
+-            model_config={"_delegate_from": parent_sid} if parent_sid else None))
++            model_config=model_config or None))
+         child._session_db_reserved = True
+     except BaseException:
+         # Ownership has transferred, but the child is not attached or published yet.
+@@ -901,7 +905,7 @@ class _ChildRun:
+ 
+         if resumed is not None:
+             self.worktree_info = resumed.get("worktree")
+-        else:
++        elif getattr(self.child, "_delegate_profile_home", None) is None:
+             self.worktree_info = _create_isolated_worktree(self.parent_agent, self.parent_task_id, self.subagent_id)
+         if self.worktree_info is not None and resumed is None:
+             with _quiet("worktree cwd seed failed: %s"), child_profile_scope(self.child):
+diff --git a/agent/subagents/continuation.py b/agent/subagents/continuation.py
+index eda4847..d83a88a 100644
+--- a/agent/subagents/continuation.py
++++ b/agent/subagents/continuation.py
+@@ -115,7 +115,13 @@ def _durable_spec(sid: str, record: dict[str, Any], parent_agent: Any) -> tuple[
+     routes, err = resolve_task_routes([{"goal": record.get("goal"), **request}], delegate_tool_config._load_config(), parent_agent)
+     if err or not routes or routes[0].error:
+         return None, err or (routes[0].error if routes else "no route")
+-    return {**record, "route": routes[0], "endpoint": tuple(record.get("endpoint") or ()) or None}, None
++    route = routes[0]
++    analyst_profile = record.get("analyst_profile") or request.get("profile")
++    if analyst_profile and (route.backend != "profile_routes" or route.profile_home is None
++                            or (route.request or {}).get("profile") != analyst_profile
++                            or route.creds["model"] != record.get("model")):
++        return None, "The saved analyst route changed. Spawn a new task on an explicit profile."
++    return {**record, "route": route, "endpoint": tuple(record.get("endpoint") or ()) or None}, None
+ 
+ 
+ def _claim(sid: str, parent_agent: Any, auto: bool = False,
+@@ -170,6 +176,12 @@ def _start(
+     from agent.subagents.live_log import create_live_transcripts
+ 
+     route = spec["route"]
++    if route.profile_home is not None and record is not None:
++        # Recheck this profile is still allowlisted and pinned, even for an in-process continuation.
++        validated, err = _durable_spec(sid, record, parent_agent)
++        if validated is None:
++            return None, err
++        route = validated["route"]
+     if run_origin == "auto":  # the scheduler has no turn to join a result into: it only ever detaches
+         from agent.subagents.batch import _resolve_async_wake_sid
+         origin = _capture_origin()
+diff --git a/agent/subagents/resumable.py b/agent/subagents/resumable.py
+index 11abc3f..4f57d43 100644
+--- a/agent/subagents/resumable.py
++++ b/agent/subagents/resumable.py
+@@ -265,7 +265,8 @@ def _spec(child: Any) -> Optional[dict[str, Any]]:
+     route = build.get("route")
+     return {"goal": build.get("goal"), "context": build.get("context"), "toolsets": build.get("toolsets"),
+             "endpoint": list(build.get("endpoint") or ()), "model": getattr(child, "model", None),
+-            "session_id": session_id, "route_request": getattr(route, "request", None)}
++            "session_id": session_id, "route_request": getattr(route, "request", None),
++            "analyst_profile": (route.request or {}).get("profile") if getattr(route, "profile_home", None) else None}
+ 
+ 
+ def record_start(run: Any) -> None:
+diff --git a/agent/subagents/routes.py b/agent/subagents/routes.py
+index eef5dc3..6b8324b 100644
+--- a/agent/subagents/routes.py
++++ b/agent/subagents/routes.py
+@@ -124,11 +124,17 @@ def delegated_profile_scope(home: Any) -> Iterator[None]:
+     """Run the block as profile ``home``: HERMES_HOME override, that profile's secret scope,
+     multiplex semantics when it is not this process's own profile, and its terminal policy - the
+     binding a multiplexed gateway applies to a routed turn (gateway/AGENTS.md § Profile scope).
+-    A no-op for anything but a path (``None``: no profile route) and for the home already in effect."""
++    No-profile routes are a no-op. A selected profile always takes the no-tools policy, including
++    when it is already the active home."""
+     from hermes_constants import get_hermes_home, get_routing_process_hermes_home, hermes_home_key
+-    if not isinstance(home, (str, Path)) or hermes_home_key(home) == hermes_home_key(get_hermes_home()):
++    from tools.context import delegated_analyst_scope
++    if not isinstance(home, (str, Path)):
+         yield
+         return
++    if hermes_home_key(home) == hermes_home_key(get_hermes_home()):
++        with delegated_analyst_scope():
++            yield
++        return
+     from agent.secret_scope import (
+         reset_multiplex_context, reset_secret_scope, set_multiplex_context, set_secret_scope,
+     )
+@@ -143,6 +149,7 @@ def delegated_profile_scope(home: Any) -> Iterator[None]:
+     # Each step is entered inside the stack, so one that raises unwinds the ones already bound and the
+     # parent never stays in the child's profile (same discipline as the gateway's routed-turn scope).
+     with contextlib.ExitStack() as stack:
++        stack.enter_context(delegated_analyst_scope())
+         stack.callback(reset_hermes_home_override, set_hermes_home_override(str(home)))
+         stack.callback(reset_secret_scope, set_secret_scope(owner_secret_scope(home), profile_home=str(home)))
+         # This route's own scope marks the child: a hosted room's execution
+@@ -202,33 +209,41 @@ def _profile_route(home: Path) -> TaskRoute:
+     child never borrows the launching profile's key, pool, fallback chain or reasoning level."""
+     from hermes_cli.config import load_config_readonly
+     from hermes_cli.runtime_provider import resolve_runtime_provider
++    from hermes_cli.runtime_provider_backends import _is_external_process_provider
+     from hermes_constants import resolve_reasoning_config
+-    from agent.subagents.config import ResolvedReasoning, _credential_bundle, _require_pinned_command
++    from agent.subagents.config import ResolvedReasoning, _credential_bundle
+     _refuse_under_worker_snapshot(home)
+     with delegated_profile_scope(home):
+         cfg = load_config_readonly() or {}
+         request = _profile_model_request(cfg)
++        model_cfg = cfg.get("model")
++        requested = request.get("requested") or (model_cfg.get("provider") if isinstance(model_cfg, dict) else None)
++        if not isinstance(requested, str) or requested.lower() in ("", "auto"):
++            raise DelegationRouteError("Analyst profiles require an explicitly configured model provider.")
+         try:
+-            rt = resolve_runtime_provider(**request)
++            rt = resolve_runtime_provider(**{**request, "requested": requested})
+         except Exception as exc:
+             raise DelegationRouteError(f"Profile at {home} has no usable model provider: {exc}") from exc
+         model = request["target_model"] or rt.get("model") or None
+-        fallback = cfg.get("fallback_providers")
+     # A named custom provider resolves to provider "custom": keep its name as the identity (as delegation.provider
+     # does) so two named providers sharing one URL never lease each other's pool.
+     requested = str(rt.get("requested_provider") or "").strip()
+     provider = requested if rt.get("provider") == "custom" and requested.lower() not in ("", "auto") else rt.get("provider")
+-    # Same rule as delegation.provider (#80450): a pinned ACP command that is not on PATH refuses the spawn.
+-    _require_pinned_command(
+-        rt.get("command"), f"Profile at {home} is pinned to the '{rt.get('command')}' command, which was not "
+-        f"found on PATH. Install it or route this task elsewhere.")
+-    creds = _credential_bundle(
+-        model, provider, rt.get("base_url"),
+-        rt.get("api_key") or "no-key-required", rt.get("api_mode"), dict(rt.get("request_overrides") or {}),
+-        command=rt.get("command"), args=list(rt.get("args") or []),
+-    )
+-    return TaskRoute(creds, {"fallback_providers": fallback if isinstance(fallback, list) else []},
+-                     ResolvedReasoning(resolve_reasoning_config(cfg, model or "")), home)
++    # Keep the profile on a model-only transport. AGY is the approved exception for a local
++    # subprocess, with its adapter responsible for disabling built-ins and omitting MCP.
++    mode, base_url = rt.get("api_mode"), str(rt.get("base_url") or "")
++    if (
++        not provider or not model or mode != "chat_completions"
++        or base_url.lower().startswith(("acp://", "acp+tcp://"))
++        or (provider != "antigravity-agy" and (
++            rt.get("command") or _is_external_process_provider(provider)
++            or not base_url.lower().startswith(("https://", "http://"))
++        ))
++    ):
++        raise DelegationRouteError("Analyst profiles require an approved model-only chat completions runtime.")
++    creds = _credential_bundle(model, provider, base_url, rt.get("api_key") or "no-key-required",
++                               mode, {}, command=rt.get("command"), args=list(rt.get("args") or []))
++    return TaskRoute(creds, {"fallback_providers": []}, ResolvedReasoning(resolve_reasoning_config(cfg, model)), home)
+ 
+ 
+ def _with_inherited_fallback(route: dict[str, Any], config: Mapping[str, Any]) -> dict[str, Any]:
+@@ -307,7 +322,12 @@ def _route_one(provider: DelegationProvider, declared: dict[str, dict[str, Any]]
+             raise DelegationRouteError(error)
+     payload = {"goal": task.get("goal"), "context": task.get("context"), "index": index, **params}
+     try:
+-        return _clean_route(provider.name, provider.route_task(payload, config))
++        if provider.name == "profile_routes" and not params.get("profile"):
++            raise DelegationRouteError("profile_routes requires an explicit profile for each task.")
++        route = _clean_route(provider.name, provider.route_task(payload, config))
++        if provider.name == "profile_routes" and route.get("profile") != params["profile"]:
++            raise DelegationRouteError("profile_routes did not resolve the selected analyst profile.")
++        return route
+     except DelegationRouteError as exc:
+         raise DelegationRouteError(f"Task {index}: {exc}") from exc
+     except Exception as exc:
+diff --git a/agent/subagents/spawn.py b/agent/subagents/spawn.py
+index 0adc030..15abe6b 100644
+--- a/agent/subagents/spawn.py
++++ b/agent/subagents/spawn.py
+@@ -261,11 +261,18 @@ def _build_child_agent(
+     # global. Only fallback policy follows the owner of a per-call route such
+     # as auxiliary.review.
+     delegation_cfg = delegate_tool_config._load_config()
+-    child_toolsets, child_disabled_toolsets = _resolve_child_toolsets(parent_agent, toolsets, effective_role)
+-    child_prompt = _build_child_system_prompt(
+-        workspace_path=_resolve_workspace_hint(parent_agent), role=effective_role,
+-        max_spawn_depth=max_spawn, child_depth=child_depth,
+-    )
++    analyst = profile_home is not None
++    if analyst:
++        effective_role = "leaf"
++        child_toolsets, child_disabled_toolsets = [], []
++        child_prompt = ("Analyze the task using the supplied text excerpts. Cite the relevant evidence, "
++                        "identify missing information, and return your findings to the coordinator.")
++    else:
++        child_toolsets, child_disabled_toolsets = _resolve_child_toolsets(parent_agent, toolsets, effective_role)
++        child_prompt = _build_child_system_prompt(
++            workspace_path=_resolve_workspace_hint(parent_agent), role=effective_role,
++            max_spawn_depth=max_spawn, child_depth=child_depth,
++        )
+     parent_api_key = getattr(parent_agent, "api_key", None)
+     if (not parent_api_key) and hasattr(parent_agent, "_client_kwargs"):
+         parent_api_key = parent_agent._client_kwargs.get("api_key")
+@@ -309,16 +316,17 @@ def _build_child_agent(
+         # compaction, so it inherits the provider, scoped as a fork. Cost: one initialize() per spawn.
+         from agent.conversation_compression_checkpoint import checkpoint_required_from_config
+ 
+-        child_checkpoint_required = checkpoint_required_from_config()
++        child_checkpoint_required = not analyst and checkpoint_required_from_config()
+         child_persistence = _open_child_persistence(child_session_db)
+         with delegated_child_context():
+             try:
+                 child = AIAgent(
+-                    **rt, max_iterations=max_iterations, prefill_messages=getattr(parent_agent, "prefill_messages", None),
++                    **rt, max_iterations=max_iterations,
++                    prefill_messages=None if analyst else getattr(parent_agent, "prefill_messages", None),
+                     enabled_toolsets=child_toolsets, disabled_toolsets=child_disabled_toolsets, quiet_mode=True,
+                     ephemeral_system_prompt=child_prompt, log_prefix=f"[subagent-{task_index}]", platform="subagent",
+                     side_agent=True,
+-                    skip_context_files=True, skip_memory=not child_checkpoint_required,
++                    skip_context_files=True, skip_memory=not child_checkpoint_required, skip_background_review=analyst,
+                     memory_agent_context="subagent", clarify_callback=None,
+                     thinking_callback=(
+                         (lambda text: _safe_progress(child_progress_cb, "_thinking", text) if text else None)
+@@ -329,8 +337,6 @@ def _build_child_agent(
+                     session_id=session_id or getattr(child_session_db, "reserved_session_id", None),
+                     tool_progress_callback=child_progress_cb,
+                     iteration_budget=None,  # fresh budget per subagent
+-                    # A profile route carries that profile's identity (its SOUL.md under the bound home).
+-                    **({"load_soul_identity": True} if profile_home is not None else {}),
+                 )
+             except BaseException:
+                 # No child close() will ever run: release the dedicated handle here.
+@@ -620,7 +626,9 @@ def delegate_task(
+     dispatch handle when running in the background."""
+     if parent_agent is None:
+         return tool_error("delegate_task requires a parent agent context.")
+-    from tools.context import host_feature_refusal
++    from tools.context import agent_tools_disabled, ANALYST_TOOL_REFUSAL, host_feature_refusal
++    if agent_tools_disabled(parent_agent):
++        return tool_error(ANALYST_TOOL_REFUSAL)
+     if refusal := host_feature_refusal("delegation", "delegate_task"):  # /review reaches here outside a tool call
+         return tool_error(refusal)
+ 
+@@ -677,6 +685,12 @@ def delegate_task(
+         routes, err = _routes_for(task_list, cfg, credentials_cfg, parent_agent)
+     if err:
+         return tool_error(err)
++    from dataclasses import replace
++    routes = [
++        replace(route, error="Analyst profiles accept supplied text only. Put excerpts in context.")
++        if route.profile_home is not None and images else route
++        for route, images in zip(routes, task_images)
++    ]
+     from agent.subagents.auto_resume import refuse_waiting_duplicates
+     routes = refuse_waiting_duplicates(task_list, routes, parent_agent)
+     # Fail closed per task: a task its backend cannot route is refused alone (its entry carries the error); the call
+diff --git a/agent/tool_executor.py b/agent/tool_executor.py
+index e4bf7a4..9012623 100644
+--- a/agent/tool_executor.py
++++ b/agent/tool_executor.py
+@@ -712,8 +712,9 @@ def _dispatch_authorized_once(
+     # Deny-by-default for a hosted scope, before plugin hooks, guardrails or any executor: every
+     # sequential, concurrent and batched call reaches its executor (inline, memory provider, context
+     # engine, registry) only through here.
+-    from tools.context import hosted_tool_refusal
+-    block_message, block_error_type = hosted_tool_refusal(ref.name), "hosted_tool_refused"
++    from tools.context import agent_tools_disabled, tool_dispatch_refusal
++    block_message = tool_dispatch_refusal(ref.name, agent)
++    block_error_type = "analyst_tool_refused" if agent_tools_disabled(agent) else "hosted_tool_refused"
+     if block_message is None:
+         block_message, block_error_type = scope_block, "tool_scope_block"
+     if block_message is None:
+@@ -793,10 +794,9 @@ def _run_agent_tool_execution_middleware(
+ 
+     trace = middleware_trace if middleware_trace is not None else []
+     state = _ManagedToolResult(result=None, args=function_args, middleware_trace=trace, blocked=False, dispatched=False)
+-    from tools.context import hosted_tool_refusal
+-    if hosted_tool_refusal(function_name) is not None:
+-        # Refused in a hosted scope before Relay and every request/execution middleware: no
+-        # host-side callback sees, rewrites or acts on a call that will not run.
++    from tools.context import tool_dispatch_refusal
++    if tool_dispatch_refusal(function_name, agent) is not None:
++        # Scope refusals precede Relay and request/execution middleware.
+         state.dispatched = True
+         state.result = _dispatch_authorized_once(
+             agent, state, _ToolCallRef(function_name, function_args, effective_task_id, tool_call_id, trace),
+diff --git a/agent/tool_snapshot.py b/agent/tool_snapshot.py
+index 0b77548..b01daa9 100644
+--- a/agent/tool_snapshot.py
++++ b/agent/tool_snapshot.py
+@@ -149,6 +149,9 @@ def refresh_agent_mcp_tools(
+     With ``preserve_prefix`` off (explicit ``/reload mcp``, and a rebuild before the
+     first turn) a same-name schema change is published. The caller has already
+     accepted the cache break, or nothing has been cached yet."""
++    from tools.context import agent_tools_disabled
++    if agent_tools_disabled(agent):
++        return set()
+     from tools.schemas import get_tool_definitions
+     from tools.registry import registry
+     from tools.toolsets import agent_tool_surface, tool_selection_key
+@@ -367,6 +370,9 @@ def restore_agent_tool_prefix(agent, saved) -> bool:
+     process that wrote the pin a pinned Tool Search bridge tool keeps its slot (it is synthesized, never
+     registered, exactly as the between-turns refresh keeps it) and a tool new only because its ``check_fn``
+     flipped stays out (``_pin_restore_held``)."""
++    from tools.context import agent_tools_disabled
++    if agent_tools_disabled(agent):
++        return False
+     pinned, same_code, pinned_defs = _pinned_tool_defs(saved, {_def_name(t): t for t in _agent_tool_defs(agent)})
+     if not pinned:
+         return False
+diff --git a/agent/turn_api_request.py b/agent/turn_api_request.py
+index f1b1a74..00a8451 100644
+--- a/agent/turn_api_request.py
++++ b/agent/turn_api_request.py
+@@ -175,6 +175,11 @@ def build_request_payload(
+         logger.warning("LLM request middleware failed; sending the request unmodified", exc_info=True)
+         _original_api_kwargs = dict(api_kwargs)
+         _llm_middleware_trace = []
++    from tools.context import agent_tools_disabled
++    if agent_tools_disabled(agent):
++        # Close request middleware's reintroduction path, including its raw body override.
++        for key in ("tools", "tool_choice", "functions", "function_call", "extra_body"):
++            api_kwargs.pop(key, None)
+     from agent.prompt_cache_clock import record_attempt_sent
+     record_attempt_sent(agent, api_kwargs)
+     return ApiRequestBuild(
+diff --git a/agent/turn_context.py b/agent/turn_context.py
+index aadf4b0..59e6f44 100644
+--- a/agent/turn_context.py
++++ b/agent/turn_context.py
+@@ -918,8 +918,10 @@ def _collect_pre_llm_call_context(
+     runaway plugin can't inflate every subsequent turn's prompt. Each
+     ``{"action": "block", "message": ...}`` veto is appended to ``blocks`` (#57364); one
+     without a message is ignored, as for ``pre_tool_call``."""
++    from tools.context import agent_tools_disabled
+     if getattr(agent, "_persist_disabled", False):
+         return ""
++    analyst = agent_tools_disabled(agent)
+     try:
+         from hermes_cli.lifecycle import invoke_hook as _invoke_hook
+         _pre_results = _invoke_hook(
+@@ -952,6 +954,8 @@ def _collect_pre_llm_call_context(
+                 if blocks is not None and isinstance(_msg, str) and _msg.strip():
+                     blocks.append(_msg.strip())
+                 continue
++            if analyst:
++                continue  # preserve policy vetoes, omit plugin-supplied excerpts
+             if isinstance(r, dict) and r.get("context"):
+                 _piece = str(r["context"])
+             elif isinstance(r, str) and r.strip():
+diff --git a/run_agent.py b/run_agent.py
+index 4a46e8f..a14f716 100644
+--- a/run_agent.py
++++ b/run_agent.py
+@@ -1369,6 +1369,11 @@ class AIAgent(
+         targets, opted-in MCP) separated by sequential barriers, run in emission order.
+         """
+         tool_calls = assistant_message.tool_calls
++        from tools.context import agent_tools_disabled, ANALYST_TOOL_REFUSAL
++        if agent_tools_disabled(self):
++            from agent.tool_executor import _append_skipped_tool_results
++            _append_skipped_tool_results(self, messages, tool_calls, effective_task_id, content=ANALYST_TOOL_REFUSAL)
++            return
+         args = (assistant_message, messages, effective_task_id, api_call_count)
+         self._executing_tools = True  # allow _vprint during tool execution even with stream consumers
+         try:
+diff --git a/tools/calls.py b/tools/calls.py
+index 07a0748..3f47324 100644
+--- a/tools/calls.py
++++ b/tools/calls.py
+@@ -309,6 +309,9 @@ def handle_function_call(
+     it (single-fire contract). enabled/disabled_toolsets scope the Tool Search
+     bridge catalog to this session's grant (None = unrestricted).
+     """
++    if refusal := tool_context.tool_dispatch_refusal(_LEGACY_TOOL_ALIASES.get(function_name, function_name)):
++        # Also covers callers outside the agent loop, before bridges and connectors.
++        return tool_error(refusal)
+     function_args = coerce_tool_args(function_name, function_args)
+     if not isinstance(function_args, dict):
+         function_args = {}
+@@ -316,11 +319,6 @@ def handle_function_call(
+     function_name = _LEGACY_TOOL_ALIASES.get(function_name, function_name)
+     ids = CallIds(task_id, session_id, tool_call_id, turn_id, api_request_id, conversation_id)
+     start = time.monotonic()
+-    if refusal := tool_context.hosted_tool_refusal(function_name):
+-        # Callers outside the agent loop (execute_code RPC, the session kernel, the MCP bridge,
+-        # connector batches) meet the same allowlist before bridges, connectors or the registry.
+-        return tool_error(refusal)
+-
+     def _emit(result: Any, **extra: Any) -> Any:
+         """Emit post_tool_call with this call's identity fields; returns *result*."""
+         _emit_post_tool_call_hook(function_name=function_name, function_args=function_args, result=result,
+diff --git a/tools/context.py b/tools/context.py
+index 809b18b..3936f62 100644
+--- a/tools/context.py
++++ b/tools/context.py
+@@ -251,6 +251,31 @@ def hosted_tool_refusal(tool_name: str) -> Optional[str]:
+     return _message(tool_name, "only tools that act solely through the agent's sandbox are enabled")
+ 
+ 
++ANALYST_TOOL_REFUSAL = "Tools are disabled for delegated profile analysts."
++ANALYST_SESSION_MARKER = "_delegated_profile_analyst"
++_analyst_scope = contextvars.ContextVar("delegated_profile_analyst", default=False)
++
++
++@contextlib.contextmanager
++def delegated_analyst_scope():
++    """Deny agent tools and host features during native profile delegation."""
++    token = _analyst_scope.set(True)
++    try:
++        yield
++    finally:
++        _analyst_scope.reset(token)
++
++
++def agent_tools_disabled(agent: Any = None) -> bool:
++    return _analyst_scope.get() or getattr(agent, "_analyst_without_tools", False) is True
++
++
++def tool_dispatch_refusal(tool_name: str, agent: Any = None) -> Optional[str]:
++    if agent_tools_disabled(agent):
++        return ANALYST_TOOL_REFUSAL
++    return hosted_tool_refusal(tool_name)
++
++
+ def _home_elsewhere() -> bool:
+     """Whether a plugin runs this process's profile elsewhere (the home a multi-profile host has
+     bound for the caller). Kept per home, so asking at every hook event is cheap."""
+@@ -261,11 +286,11 @@ def _home_elsewhere() -> bool:
+ 
+ def host_feature_enabled(feature: str) -> bool:
+     """Whether *feature* (one of :data:`HOST_FEATURES`) may use this host's state now: never inside
+-    a hosted scope; outside one always, except that a feature in :data:`RUNS_PROFILE_COMMANDS` is
+-    off while a plugin runs this process's profile elsewhere."""
++    a hosted or delegated analyst scope. A feature in :data:`RUNS_PROFILE_COMMANDS` is also off
++    while a plugin runs this process's profile elsewhere."""
+     if feature not in HOST_FEATURES:
+         raise KeyError(f"unknown host feature {feature!r}")
+-    return not _hosted() and not (feature in RUNS_PROFILE_COMMANDS and _home_elsewhere())
++    return not agent_tools_disabled() and not _hosted() and not (feature in RUNS_PROFILE_COMMANDS and _home_elsewhere())
+ 
+ 
+ def host_feature_refusal(feature: str, what: str) -> Optional[str]:
+@@ -273,6 +298,8 @@ def host_feature_refusal(feature: str, what: str) -> Optional[str]:
+     run-elsewhere message for a profile a plugin runs elsewhere, else ``None``."""
+     if host_feature_enabled(feature):
+         return None
++    if agent_tools_disabled():
++        return ANALYST_TOOL_REFUSAL
+     if not _hosted():
+         from hermes_cli.profiles_run_elsewhere import run_elsewhere_for_home
+         from hermes_constants import get_hermes_home
+diff --git a/tools/delegate_task_tool.py b/tools/delegate_task_tool.py
+index 4e7a24c..fde8908 100644
+--- a/tools/delegate_task_tool.py
++++ b/tools/delegate_task_tool.py
+@@ -106,10 +106,19 @@ def _build_dynamic_schema_overrides() -> dict:
+     # The active delegation provider's per-task parameters and guidance (delegation.backend; none for the
+     # built-in default). Built from config with the rest of the definition, never per turn.
+     from agent.subagents.routes import schema_extension
+-    extra_params, addendum = schema_extension(delegate_tool_config._load_config())
++    from agent.delegation_registry import configured_backend
++    config = delegate_tool_config._load_config()
++    extra_params, addendum = schema_extension(config)
+     if extra_params:
+         tasks = overrides_params["properties"]["tasks"]
+         tasks["items"] = {**tasks["items"], "properties": {**tasks["items"]["properties"], **extra_params}}
++        if configured_backend(config) == "profile_routes" and "profile" in extra_params:
++            tasks["items"]["required"] = [*tasks["items"]["required"], "profile"]
++            tasks["items"]["properties"] = {
++                name: spec for name, spec in tasks["items"]["properties"].items() if name != "images"
++            }
++            addendum = ("Select an explicit analyst profile for each task. Analyst profiles operate without tools. "
++                        "Provide all relevant excerpts in context, and verify the analysis before taking action.")
+     description = _build_top_level_description(independent_completions=independent_completions)
+     return {
+         "description": f"{description}\n{addendum}" if addendum else description,
+diff --git a/tools/registry.py b/tools/registry.py
+index 08da17c..21981ad 100644
+--- a/tools/registry.py
++++ b/tools/registry.py
+@@ -19,7 +19,7 @@ from pathlib import Path
+ from typing import Callable, Dict, Iterable, List, Optional, Set
+ 
+ from hermes_constants import hermes_home_key, normalize_scope
+-from tools.context import hosted_tool_refusal, run_async
++from tools.context import agent_tools_disabled, run_async, tool_dispatch_refusal
+ 
+ logger = logging.getLogger(__name__)
+ 
+@@ -585,6 +585,8 @@ class ToolRegistry:
+         return self._grouped(self._merged_tools(scope).values()).get(toolset, [])
+ 
+     def _snapshot_entries(self) -> list[ToolEntry]:
++        if agent_tools_disabled():
++            return []
+         with self._lock:
+             return list(self._merged_tools(None).values())
+ 
+@@ -599,6 +601,8 @@ class ToolRegistry:
+ 
+     def get_entry(self, name: str, *, scope: Optional[str] = None) -> Optional[ToolEntry]:
+         """Active profile's entry by name, falling back to global."""
++        if agent_tools_disabled():
++            return None
+         with self._lock:
+             return self._lookup(name, scope or self.current_scope_key(), explicit_scope=scope is not None)
+ 
+@@ -1015,7 +1019,7 @@ class ToolRegistry:
+         self, name: str, args: dict, *, scope: Optional[str] = None, **kwargs) -> str | dict:
+         """Execute a tool handler by name: async handlers bridged via ``run_async()``,
+         results normalized, every exception returned as ``{"error": ...}``."""
+-        if refusal := hosted_tool_refusal(name):  # deny-by-default in a hosted scope, before any handler
++        if refusal := tool_dispatch_refusal(name):
+             return tool_error(refusal)
+         entry = self.get_entry(name, scope=scope)
+         if not entry:
+diff --git a/tools/schemas.py b/tools/schemas.py
+index e91c576..2fbffbe 100644
+--- a/tools/schemas.py
++++ b/tools/schemas.py
+@@ -108,6 +108,11 @@ def get_tool_definitions(enabled_toolsets: Optional[list[str]] = None, disabled_
+     skip_tool_search_assembly returns raw schemas for every enabled tool — only
+     the tool_search bridge should use it (it reads the real, uncollapsed catalog).
+     """
++    from tools.context import agent_tools_disabled
++
++    if agent_tools_disabled():  # check before reading or populating the shared schema cache
++        return []
++
+     def compute():
+         return _compute_tool_definitions(enabled_toolsets, disabled_toolsets, quiet_mode,
+                                          skip_tool_search_assembly=skip_tool_search_assembly)

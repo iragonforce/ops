@@ -1,0 +1,714 @@
+diff --git a/gateway/platforms/webhook.py b/gateway/platforms/webhook.py
+index 05711a6..a6a01ff 100644
+--- a/gateway/platforms/webhook.py
++++ b/gateway/platforms/webhook.py
+@@ -411,6 +411,36 @@ class WebhookAdapter(BasePlatformAdapter):
+             return None
+         return [str(t).strip() for t in toolsets if str(t).strip()]
+ 
++    def quota_route_binding(self, source) -> Optional[str]:
++        """Bind a paused delivery to its current authenticated route and permission/delivery policy.
++
++        The HMAC key is the route secret; neither it nor the route's potentially sensitive
++        delivery fields are stored in routing metadata. A removed or changed route cannot
++        authorize a resumed turn. The authority separately verifies the original delivery receipt.
++        """
++        user_id = getattr(source, "user_id", "") or ""
++        if not isinstance(user_id, str) or not user_id.startswith("webhook:"):
++            return None
++        name = user_id[len("webhook:"):]
++        self._reload_dynamic_routes()
++        try:
++            if _WebhookDeliveryIdentity.route_from_chat_id(source.chat_id) != name:
++                return None
++        except (ValueError, TypeError, IndexError):
++            return None
++        route = self._routes.get(name)
++        if not isinstance(route, dict) or route.get("enabled", True) is False or _signature_pin_error(name, route):
++            return None
++        secret = route.get("secret", self._global_secret)
++        if not _is_usable_secret(secret) or (secret == _INSECURE_NO_AUTH and not _is_loopback_host(self._host)):
++            return None
++        try:
++            policy = json.dumps({"name": name, "route": {k: v for k, v in route.items() if k != "secret"}},
++                                sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
++        except (TypeError, ValueError):
++            return None
++        return _hex_hmac(secret, policy)
++
+     # --- HTTP handlers ---
+ 
+     async def _handle_health(self, request: web.Request) -> web.Response:
+diff --git a/gateway/platforms/webhook_ingress.py b/gateway/platforms/webhook_ingress.py
+index feb2d97..9b13081 100644
+--- a/gateway/platforms/webhook_ingress.py
++++ b/gateway/platforms/webhook_ingress.py
+@@ -293,6 +293,15 @@ def finalize_webhook(authority, receipt):
+     """End only the settled admitted generation, atomically with the epoch fence."""
+     if receipt.status != 'terminal' or receipt.execution_generation is None:
+         return False
++    from gateway.quota_recovery import HOLD_STATES
++
++    row = authority_store(authority).admissions.get(admission_id=receipt.admission_id)
++    route = row.payload.get('native_text_v1', {}).get('route') if row else None
++    entry = authority.runner.session_store.lookup_by_session_key(route) if route else None
++    if entry is not None and entry.session_id == receipt.ref.session_id:
++        hold = entry.metadata.get('quota_recovery')
++        if isinstance(hold, dict) and hold.get('status') in HOLD_STATES:
++            return False
+     return authority_store(authority).runtime.end_after_settlement(
+         authority.epoch, session_id=receipt.ref.session_id, admission_id=receipt.admission_id,
+         generation=receipt.execution_generation, admission_epoch=receipt.authority_epoch, reason='webhook_complete')
+diff --git a/gateway/quota_recovery.py b/gateway/quota_recovery.py
+new file mode 100644
+index 0000000..304eec0
+--- /dev/null
++++ b/gateway/quota_recovery.py
+@@ -0,0 +1,92 @@
++"""Bounded, durable quota-hold decisions for gateway turns.
++
++The routing index stores only timing/attempt metadata; the existing session DB owns
++conversation and tool evidence. This module never stores provider error bodies or keys.
++"""
++
++from __future__ import annotations
++
++import math
++import time
++from typing import Any
++
++from tools.results import tool_may_have_side_effect
++
++HOLD_STATES = frozenset({"waiting", "resuming", "review"})
++_MAX_ATTEMPTS = 5
++_MIN_WAIT_SECONDS = 30.0
++_MAX_BACKOFF_SECONDS = 3600.0
++_QUOTA_REASONS = frozenset({"rate_limit", "upstream_rate_limit", "billing", "billing_unverified"})
++
++
++def recovery_decision(result: dict, previous: dict | None = None, *, now: float | None = None) -> dict | None:
++    """Return a non-secret waiting/terminal record, or None for non-quota errors.
++
++    Billing without a provider reset is not presumed to replenish. A rate limit
++    without a reset gets a bounded backoff. Provider-supplied epochs always win.
++    """
++    if not isinstance(result, dict) or not result.get("failed"):
++        return None
++    reason = result.get("failure_reason")
++    if reason not in _QUOTA_REASONS:
++        return None
++    now = time.time() if now is None else now
++    attempts = int((previous or {}).get("attempts", 0)) + 1
++    record = {"status": "terminal", "reason": reason, "attempts": attempts}
++    if (result.get("partial") or result.get("billing_unverified")
++            or reason == "billing_unverified" or attempts >= _MAX_ATTEMPTS):
++        return record
++    raw_reset = result.get("failure_resets_at")
++    try:
++        reset = float(raw_reset) if raw_reset is not None else None
++    except (TypeError, ValueError, OverflowError):
++        reset = None
++    if reset is not None and (not math.isfinite(reset) or reset >= 253402296000):
++        reset = None
++    if reason == "billing" and reset is None:
++        return record
++    backoff = min(60.0 * 2 ** (attempts - 1), _MAX_BACKOFF_SECONDS)
++    record.update(status="waiting", due_at=max(now + _MIN_WAIT_SECONDS, reset or now + backoff))
++    return record
++
++
++def recoverable_history(messages: list[dict[str, Any]], *, input_owner: str | None = None) -> bool:
++    """Fail closed when this turn has any effect-capable or unpaired tool call.
++
++    There is no generic readback for an external effect. Even a completed write
++    cannot be safely replayed by a new model turn without operation-specific
++    reconciliation. Read-only turns can continue from their durable transcript.
++    """
++    if not isinstance(messages, list):
++        return False
++    start = next((i for i in range(len(messages) - 1, -1, -1)
++                  if isinstance(messages[i], dict) and messages[i].get("role") == "user"
++                  and not messages[i].get("display_kind")), None)
++    if start is None:
++        return False
++    if input_owner is not None:
++        metadata = messages[start].get("display_metadata") or {}
++        if not isinstance(metadata, dict) or metadata.get("gateway_input_owner") != input_owner:
++            return False
++    calls: set[str] = set()
++    answered: set[str] = set()
++    for message in messages[start + 1:]:
++        if not isinstance(message, dict):
++            return False
++        if message.get("role") == "assistant":
++            for call in message.get("tool_calls") or []:
++                if not isinstance(call, dict):
++                    return False
++                fn = call.get("function")
++                name = fn.get("name", "") if isinstance(fn, dict) else ""
++                if tool_may_have_side_effect(name):
++                    return False
++                call_id = call.get("id") or call.get("call_id")
++                if not call_id:
++                    return False
++                calls.add(str(call_id))
++        elif message.get("role") == "tool":
++            if message.get("effect_disposition") == "unknown" or not message.get("tool_call_id"):
++                return False
++            answered.add(str(message["tool_call_id"]))
++    return calls == answered
+diff --git a/gateway/run_quota_recovery.py b/gateway/run_quota_recovery.py
+new file mode 100644
+index 0000000..018f9a4
+--- /dev/null
++++ b/gateway/run_quota_recovery.py
+@@ -0,0 +1,311 @@
++"""Carry a bounded quota hold through the gateway's existing turn and delivery rails."""
++
++from __future__ import annotations
++
++import asyncio
++import hmac
++import logging
++import math
++import time
++import uuid
++from dataclasses import asdict
++from datetime import datetime, timezone
++
++from gateway.config import Platform
++from gateway.quota_recovery import HOLD_STATES, recoverable_history, recovery_decision
++from gateway.session_transcript import TranscriptReadError
++from persistence.core.errors import AuthorityRefusal
++
++logger = logging.getLogger("gateway.run")
++
++_CONTINUATION = (
++    "Automatic quota recovery: continue the last unfinished user request from the persisted "
++    "transcript. This grants no new authorization. If an operation's outcome is uncertain, "
++    "pause for human review. Do not repeat completed operations."
++)
++_HELD_REPLY = (
++    "Hermes is holding this session for provider quota recovery or review. "
++    "This new message was not submitted; please resend it after resolution."
++)
++
++
++def _hold(entry):
++    value = (getattr(entry, "metadata", None) or {}).get("quota_recovery")
++    return value if isinstance(value, dict) else {}
++
++
++def _approval_pending(session_key):
++    from approval.clarify_gateway import has_pending
++    from approval.gate import has_blocking_approval
++
++    return has_blocking_approval(session_key) or has_pending(session_key)
++
++
++def quota_turn_allowed(event, entry):
++    """The scheduler's private event is the only input a held session can execute."""
++    claim = getattr(event, "_quota_recovery_claim", None)
++    hold = _hold(entry)
++    if claim is None:
++        return hold.get("status") not in HOLD_STATES
++    return (
++        event.internal
++        and hold.get("status") == "resuming"
++        and hold.get("claim") == claim
++        and not getattr(event, "_quota_recovery_started", False)
++    )
++
++
++def quota_turn_refused_reply(event):
++    if event.internal:
++        return None
++    from gateway.session_results import record_unexecuted_failure
++
++    return record_unexecuted_failure(_HELD_REPLY)
++
++
++class GatewayQuotaRecoveryMixin:
++    async def _quota_home_notice(self, source, text: str) -> None:
++        """Use the owning profile's existing Photon or Telegram home route."""
++        for profile, platform, _cfg, home, transport in self._served_home_channel_transports():
++            if platform.value not in ("photon", "telegram"):
++                continue
++            if (profile or "default") != (source.profile or "default"):
++                continue
++            if platform == source.platform and str(home.chat_id) == str(source.chat_id):
++                continue
++            try:
++                await asyncio.wait_for(self._send_home_channel_message(
++                    platform, home, transport, text, "Quota recovery notice to %s:%s failed: %s",
++                ), timeout=10)
++            except TimeoutError:
++                logger.warning("Quota recovery home notice timed out for %s", platform.value)
++
++    async def _quota_review(self, key, sid, hold, reason) -> bool:
++        return await self.async_session_store.set_quota_recovery(
++            key, sid, {"status": "review", "reason": reason, "attempts": hold.get("attempts", 0)},
++            expected_status=hold["status"],
++        )
++
++    async def _review_interrupted_quota_recoveries(self) -> int:
++        """A process may have executed tools after claiming. Keep manual review durable."""
++        reviewed = 0
++        for key, sid, attempts in await self.async_session_store.interrupted_quota_recoveries():
++            hold = {"status": "resuming", "attempts": attempts}
++            if not await self._quota_review(key, sid, hold, "interrupted_claim"):
++                continue
++            reviewed += 1
++            entry = await self.async_session_store.lookup_by_session_key(key)
++            source = self._restored_source(entry)
++            if source is not None and self._resume_owner_authorized(key, source):
++                await self._quota_home_notice(
++                    source, "Hermes paused an interrupted quota continuation for review.",
++                )
++        return reviewed
++
++    async def _quota_webhook_original(self, entry, admission_id=None, request_id=None):
++        """Find the signed original in this profile's authority ledger."""
++        from gateway.platforms.api_server_store import authority_store
++        from gateway.session_authorities import active_authority
++
++        authority = active_authority(self)
++        if authority is None or not (admission_id or request_id):
++            return None, None
++        rows = await asyncio.to_thread(
++            authority_store(authority).admissions.match, session_id=entry.session_id,
++            admission_id=admission_id, request_id=request_id,
++        )
++        for row in rows:
++            envelope = row.payload.get("native_text_v1", {})
++            if (envelope.get("route") == entry.session_key and "automation" not in envelope
++                    and envelope.get("source", {}).get("platform") == "webhook"
++                    and "webhook_delivery" in envelope):
++                return authority, row
++        return authority, None
++
++    async def _quota_resume_problem(self, entry, source, adapter, hold):
++        key, sid = entry.session_key, entry.session_id
++        if not self._resume_owner_authorized(key, source):
++            return "owner_unavailable"
++        expiry = hold.get("expires_at")
++        if expiry is not None and (not isinstance(expiry, (int, float))
++                                   or not math.isfinite(expiry) or time.time() > expiry):
++            return "expired_hold"
++        if not await self.async_session_store.quota_session_open(key, sid):
++            return "ended_or_missing_session"
++        if "session_yolo" in hold and hold["session_yolo"] != entry.yolo:
++            return "approval_policy_changed"
++        if _approval_pending(key):
++            return "approval_pending"
++        owner = hold.get("input_owner")
++        if not isinstance(owner, str) or not owner:
++            return "missing_input_binding"
++        try:
++            history = await self.async_session_store.load_transcript(sid)
++        except TranscriptReadError:
++            return "unreadable_persisted_input"
++        if not recoverable_history(history, input_owner=owner):
++            return "unreconciled_effect_or_input"
++        if source.platform == Platform.WEBHOOK:
++            binding = adapter.quota_route_binding(source)
++            saved = hold.get("webhook_route_binding")
++            if not (binding and isinstance(saved, str) and saved.isascii() and hmac.compare_digest(binding, saved)):
++                return "webhook_route_changed"
++            authority, row = await self._quota_webhook_original(entry, admission_id=hold.get("webhook_admission_id"))
++            if row is None or row.status != "terminal" or row.generation is None:
++                return "webhook_receipt_unsettled_or_missing"
++            from gateway.platforms.api_server_store import authority_store
++            from gateway.session_envelope import check_native_route
++
++            try:
++                await check_native_route(self, row.payload, sid, source, adapter)
++            except AuthorityRefusal:
++                return "webhook_route_changed"
++            store = authority_store(authority)
++            session = await asyncio.to_thread(store.sessions.get, sid)
++            if session is None or session.ended_at is not None or session.runtime_generation != row.generation:
++                return "webhook_receipt_generation_changed"
++        return None
++
++    async def _verify_quota_resume(self, event, source, entry, prepared) -> bool:
++        """Recheck ownership, policy, and effects immediately before executing the claimed wake."""
++        if not quota_turn_allowed(event, entry) or prepared.persistence_session_id != entry.session_id:
++            return False
++        event._quota_recovery_started = True
++        adapter = self._delivery_adapter_for(source)
++        hold = _hold(entry)
++        reason = await self._quota_resume_problem(entry, source, adapter, hold) if adapter else "route_unavailable"
++        current = await self.async_session_store.lookup_by_session_key(entry.session_key)
++        if current is None or current.session_id != entry.session_id or current.suspended:
++            return False
++        if _hold(current).get("claim") != hold.get("claim"):
++            return False
++        if reason is None and _approval_pending(entry.session_key):
++            reason = "approval_pending"
++        if reason is None and "session_yolo" in hold and hold["session_yolo"] != current.yolo:
++            reason = "approval_policy_changed"
++        if reason is None:
++            return True
++        await self._quota_review(entry.session_key, entry.session_id, hold, reason)
++        await self._quota_home_notice(source, "Hermes paused quota continuation because the task requires review.")
++        return False
++
++    async def _quota_record_result(self, event, entry, source, result, *, input_owner, input_session_id) -> str:
++        """Commit the hold before the gateway settles the original admission or sends its reply."""
++        if source.platform in {Platform.LOCAL, Platform.API_SERVER}:
++            return ""
++        claim = getattr(event, "_quota_recovery_claim", None)
++        if event.internal and claim is None:
++            return ""
++        key, sid = entry.session_key, entry.session_id
++        old = _hold(entry) if claim is not None else {}
++        if claim is not None and old.get("claim") != claim:
++            return ""
++        plan = recovery_decision(result, old)
++        if plan is None:
++            if claim is None:
++                return ""
++            if result.get("failed") or result.get("interrupted") or result.get("completed") is False:
++                plan = {"status": "terminal", "reason": "non_quota_failure", "attempts": old["attempts"]}
++            elif result.get("completed") is not True or result.get("partial"):
++                plan = {"status": "review", "reason": "unverified_resume_outcome", "attempts": old["attempts"]}
++            else:
++                if not await self.async_session_store.set_quota_recovery(key, sid, None, expected_status="resuming"):
++                    return ""
++                text = "Hermes recovered provider access and continued the suspended session."
++                await self._quota_home_notice(source, text)
++                return text
++        if plan["status"] == "waiting":
++            if (sid != input_session_id or _approval_pending(key)
++                    or not recoverable_history(result.get("messages", []))):
++                plan.update(status="review", reason="unreconciled_effect_or_approval")
++            else:
++                plan.update(input_owner=old.get("input_owner", input_owner), expires_at=plan["due_at"] + 3600,
++                            session_yolo=entry.yolo)
++                if source.platform == Platform.WEBHOOK:
++                    adapter = self._delivery_adapter_for(source)
++                    binding = adapter.quota_route_binding(source) if adapter else None
++                    _, row = await self._quota_webhook_original(
++                        entry, admission_id=old.get("webhook_admission_id"), request_id=None if old else event.message_id,
++                    )
++                    if binding and row is not None:
++                        plan.update(webhook_route_binding=old.get("webhook_route_binding", binding),
++                                    webhook_admission_id=row.admission_id)
++                    else:
++                        plan.update(status="review", reason="webhook_route_or_receipt_unavailable")
++        expected = "resuming" if claim is not None else None
++        if not await self.async_session_store.set_quota_recovery(key, sid, plan, expected_status=expected):
++            return ""
++        if plan["status"] == "waiting":
++            due = datetime.fromtimestamp(plan["due_at"], timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
++            text = f"Hermes suspended this session on provider quota; next eligible attempt after {due}."
++        elif plan["status"] == "review":
++            text = "Hermes paused quota recovery for human review. The prior turn needs verification."
++        else:
++            text = "Hermes stopped automatic quota recovery after a terminal limit or failure."
++        await self._quota_home_notice(source, text)
++        return text
++
++    async def _run_quota_resume_event(self, adapter, event, entry, source, hold) -> None:
++        key, sid = entry.session_key, entry.session_id
++        try:
++            await self._run_startup_resume_event(adapter, event, key)
++        except Exception:
++            logger.warning("Quota continuation failed before outcome was recorded", exc_info=True)
++        current = await self.async_session_store.lookup_by_session_key(key)
++        if current is None or current.session_id != sid:
++            return
++        status = _hold(current).get("status")
++        if status == "resuming":
++            if await self._quota_review(key, sid, hold, "resume_without_result"):
++                await self._quota_home_notice(source, "Hermes paused quota continuation before a verified outcome.")
++        elif status not in HOLD_STATES and source.platform == Platform.WEBHOOK:
++            # Leave the original terminal receipt untouched. Its own generation/epoch transaction
++            # closes the one-shot row after the recovered turn is persisted and delivered.
++            from gateway.platforms.webhook_ingress import finalize_webhook
++            async with self._async_profile_scope_for_source(source):
++                authority, row = await self._quota_webhook_original(current, admission_id=hold.get("webhook_admission_id"))
++                if row is not None:
++                    await asyncio.to_thread(finalize_webhook, authority, authority._receipt(asdict(row)))
++
++    async def _schedule_due_quota_recoveries(self) -> int:
++        """Claim each eligible hold once and dispatch the wake through the original adapter."""
++        from gateway.platforms.event import MessageEvent, MessageType
++
++        if self._draining or self._external_drain_active:
++            return 0
++        scheduled = 0
++        for key, sid in await self.async_session_store.due_quota_recoveries(time.time()):
++            if self._is_session_running(key):
++                continue
++            entry = await self.async_session_store.lookup_by_session_key(key)
++            if entry is None or entry.session_id != sid:
++                continue
++            hold = _hold(entry)
++            if hold.get("status") != "waiting":
++                continue
++            source = self._restored_source(entry)
++            if source is None:
++                continue
++            adapter = self._delivery_adapter_for(source)
++            reason = "route_unavailable"
++            if adapter is not None:
++                async with self._async_profile_scope_for_source(source):
++                    reason = await self._quota_resume_problem(entry, source, adapter, hold)
++            if reason:
++                if await self._quota_review(key, sid, hold, reason) and self._resume_owner_authorized(key, source):
++                    await self._quota_home_notice(source, "Hermes paused quota continuation because the task requires review.")
++                continue
++            claim = uuid.uuid4().hex
++            if not await self.async_session_store.claim_quota_recovery(key, sid, time.time(), claim):
++                continue
++            event = MessageEvent(
++                text=_CONTINUATION, message_type=MessageType.TEXT, source=source, internal=True,
++                allow_gateway_control=False,
++                metadata={"gateway_session_key": key, "gateway_session_id": sid, "gateway_session_strict": True},
++            )
++            event._quota_recovery_claim = claim
++            self._retain_background_task(asyncio.create_task(
++                self._run_quota_resume_event(adapter, event, entry, source, {**hold, "status": "resuming"}),
++            ))
++            scheduled += 1
++        return scheduled
+diff --git a/gateway/run_restored_delivery.py b/gateway/run_restored_delivery.py
+index 613e011..fbab9f1 100644
+--- a/gateway/run_restored_delivery.py
++++ b/gateway/run_restored_delivery.py
+@@ -18,6 +18,7 @@ def resume_pending_candidates(runner: Any, platform: Optional[Platform] = None)
+                 entry for entry in runner.session_store._entries.values()
+                 if entry.resume_pending
+                 and not entry.suspended
++                and not entry.metadata.get("quota_recovery")
+                 and entry.origin is not None
+                 and entry.resume_reason in runner._AUTO_RESUME_REASONS
+                 and (platform is None or entry.origin.platform == platform
+diff --git a/gateway/run_startup.py b/gateway/run_startup.py
+index de89cea..1a1660f 100644
+--- a/gateway/run_startup.py
++++ b/gateway/run_startup.py
+@@ -1574,10 +1574,12 @@ class GatewayStartupMixin:
+             recover_gateway_pending(self)
+         # Auto-resume restart-interrupted sessions (ledger-answered ones were cleared above); a failed
+         # auto-resume stays visible on the next user message.
++        await self._review_interrupted_quota_recoveries()
+         self._schedule_resume_pending_sessions()
+         await self._finish_startup_restore()
+         from gateway.run_runtime import recover_gateway_native_sessions
+         await recover_gateway_native_sessions(self)
++        await self._schedule_due_quota_recoveries()
+         # Surface state.db init failures to messaging platforms before the user loses data.
+         # See #88235.
+         await self._send_session_db_warning_notifications()
+diff --git a/gateway/run_turn.py b/gateway/run_turn.py
+index 4069d1b..971d484 100644
+--- a/gateway/run_turn.py
++++ b/gateway/run_turn.py
+@@ -185,6 +185,9 @@ class GatewayTurnMixin(GatewayBackgroundMixin, GatewayTurnPrepareMixin, GatewayT
+         history, message_text = prepared.history, prepared.message_text
+ 
+         try:
++            if getattr(event, "_quota_recovery_claim", None) is not None:
++                if not await self._verify_quota_resume(event, source, session_entry, prepared):
++                    return None
+             # Capture the launch session id so post-run compression publication is identity-guarded
+             # (a /new may move session_entry.session_id while the old run is still unwinding).
+             _run_start_session_id = session_entry.session_id
+@@ -264,6 +267,13 @@ class GatewayTurnMixin(GatewayBackgroundMixin, GatewayTurnPrepareMixin, GatewayT
+             await self._record_room_silence_decision(
+                 session_key, agent_result, _intentional_silence,
+                 display_kind=prepared.persist_user_display_kind, reply_expected=event.reply_expected)
++            quota_notice = await self._quota_record_result(
++                event, session_entry, source, agent_result, input_owner=prepared.persistence_owner,
++                input_session_id=prepared.persistence_session_id,
++            )
++            if quota_notice and automatic_notices_allowed(source):
++                response = f"{response}\n\n{quota_notice}" if response else quota_notice
++                _intentional_silence = False
+             return await self._deliver_turn_response_then_limit_offer(
+                 event, source, session_entry, session_key, run_generation,
+                 agent_result, agent_messages, response, _footer_line, _intentional_silence,
+diff --git a/gateway/run_turn_runner.py b/gateway/run_turn_runner.py
+index ff279b5..b6f0d48 100644
+--- a/gateway/run_turn_runner.py
++++ b/gateway/run_turn_runner.py
+@@ -86,7 +86,9 @@ _LEDGER_PASSTHROUGH_KEYS = (
+ # so the authority's ``message.complete`` carries the same error card the TUI path builds;
+ # ``usage_window_message`` also marks a window-plan refusal for the chat rewording.
+ _FAILURE_DESCRIPTOR_KEYS = (
+-    "free_tier", "failure_retryable", "failure_resets_at", "usage_window_message", "primary_auth_failure")
++    "free_tier", "failure_retryable", "failure_resets_at", "usage_window_message", "primary_auth_failure",
++    "billing_unverified",
++)
+ 
+ 
+ def _finite_viewer_turn() -> bool:
+diff --git a/gateway/run_turn_setup_guard.py b/gateway/run_turn_setup_guard.py
+index 06fb6d9..bed3be8 100644
+--- a/gateway/run_turn_setup_guard.py
++++ b/gateway/run_turn_setup_guard.py
+@@ -127,6 +127,9 @@ async def run_preagent_setup(runner, event, source, quick_key: str, run_generati
+             if resolved is None:
+                 return None, None
+             source, session_entry, session_key = resolved
++            from gateway.run_quota_recovery import quota_turn_allowed, quota_turn_refused_reply
++            if not quota_turn_allowed(event, session_entry):
++                return None, quota_turn_refused_reply(event)
+             prepared, env_tokens = await runner._hmwa_prepare_turn(
+                 event, source, session_entry, session_key, quick_key, run_generation,
+             )
+diff --git a/gateway/run_watchers.py b/gateway/run_watchers.py
+index 95ed3ae..eb3b602 100644
+--- a/gateway/run_watchers.py
++++ b/gateway/run_watchers.py
+@@ -15,6 +15,7 @@ from collections import Counter
+ from typing import Any, Callable, Dict, Optional
+ 
+ from gateway.run_auto_resume import GatewayAutoResumeMixin
++from gateway.run_quota_recovery import GatewayQuotaRecoveryMixin
+ from gateway.run_watchers_idle import (
+     IDLE_ACTION, forget_stretches, has_buffered_input, idle_admitted, idle_due, idle_policy_seconds,
+ )
+@@ -49,19 +50,27 @@ def drain_pending_cache_releases(runner) -> None:
+         release()
+ 
+ 
+-class GatewaySessionWatchersMixin(GatewayAutoResumeMixin):
++class GatewaySessionWatchersMixin(GatewayAutoResumeMixin, GatewayQuotaRecoveryMixin):
+     """Session housekeeping / stall / catalog-refresh watcher loops for GatewayRunner (and, through
+     ``GatewayAutoResumeMixin``, the ``delegation.auto_resume`` scheduler)."""
+ 
+     async def _session_housekeeping_watcher(self, interval: int = 300):
+         """Reclaim resources without ending durable conversations."""
+-        await asyncio.sleep(60)
++        await asyncio.sleep(30)
++        started = time.monotonic()
++        next_housekeeping = started + 30
+         while self._running:
+             try:
+-                await self._session_housekeeping()
+-            except Exception as e:
+-                logger.debug("Session housekeeping error: %s", e)
+-            await _interruptible_sleep(self, interval)
++                await self._schedule_due_quota_recoveries()
++            except Exception:
++                logger.warning("Quota recovery scheduling failed", exc_info=True)
++            if time.monotonic() >= next_housekeeping:
++                next_housekeeping = time.monotonic() + interval
++                try:
++                    await self._session_housekeeping()
++                except Exception as e:
++                    logger.debug("Session housekeeping error: %s", e)
++            await _interruptible_sleep(self, min(interval, 30))
+ 
+     async def _session_housekeeping(self) -> None:
+         """Idle/pressure agent-cache sweeps plus the hourly SessionStore prune."""
+diff --git a/gateway/session_lifecycle.py b/gateway/session_lifecycle.py
+index d2b8ec4..0abddcb 100644
+--- a/gateway/session_lifecycle.py
++++ b/gateway/session_lifecycle.py
+@@ -3,6 +3,7 @@
+ from __future__ import annotations
+ 
+ import logging
++import math
+ import os
+ import time
+ import uuid
+@@ -329,6 +330,84 @@ class SessionLifecycleMixin:
+             entry.last_resume_marked_at = None
+         return self._update_entry(session_key, _apply)
+ 
++    def _save_quota_hold_locked(self, entry: SessionEntry, hold: dict | None) -> None:
++        metadata = dict(entry.metadata)
++        if hold is None:
++            metadata.pop("quota_recovery", None)
++        else:
++            metadata["quota_recovery"] = dict(hold)
++        self._save_entry(entry.session_key, entry_data={**entry.to_dict(), "metadata": metadata}, lock_held=True)
++        entry.metadata = metadata
++
++    def set_quota_recovery(
++        self, session_key: str, session_id: str, record: dict | None, *, expected_status: str | None = None,
++    ) -> bool:
++        """Persist a quota decision only on the original route, before publishing it in memory."""
++        with self._lock:
++            entry = self._entry_locked(session_key)
++            if entry is None or entry.session_id != session_id or entry.suspended:
++                return False
++            hold = entry.metadata.get("quota_recovery")
++            if expected_status is not None and (not isinstance(hold, dict) or hold.get("status") != expected_status):
++                return False
++            self._save_quota_hold_locked(entry, record)
++            return True
++
++    def due_quota_recoveries(self, now: float) -> list[tuple[str, str]]:
++        with self._lock:
++            self._ensure_loaded_locked()
++            return [
++                (entry.session_key, entry.session_id) for entry in self._entries.values()
++                if not entry.suspended and entry.origin is not None
++                and isinstance((hold := entry.metadata.get("quota_recovery")), dict)
++                and hold.get("status") == "waiting"
++                and isinstance(hold.get("due_at"), (int, float)) and math.isfinite(hold["due_at"])
++                and hold["due_at"] <= now
++            ]
++
++    def quota_session_open(self, session_key: str, session_id: str) -> bool:
++        from persistence.core.errors import StoreUnavailable
++
++        try:
++            with self._lock:
++                entry = self._entry_locked(session_key)
++                if entry is None or entry.session_id != session_id or entry.suspended:
++                    return False
++            store = self._persistence_for_key(session_key)
++            row = store.sessions.get(session_id) if store is not None else None
++            return bool(row and row.session_key == session_key and row.ended_at is None)
++        except StoreUnavailable:
++            return False
++
++    def interrupted_quota_recoveries(self) -> list[tuple[str, str, int]]:
++        with self._lock:
++            self._ensure_loaded_locked()
++            return [
++                (entry.session_key, entry.session_id, hold.get("attempts", 0))
++                for entry in self._entries.values()
++                if isinstance((hold := entry.metadata.get("quota_recovery")), dict)
++                and hold.get("status") == "resuming"
++            ]
++
++    def claim_quota_recovery(self, session_key: str, session_id: str, now: float, claim: str) -> bool:
++        """Fence one due wake; a process lost after the claim leaves it for review."""
++        with self._lock:
++            entry = self._entry_locked(session_key)
++            if entry is None or entry.session_id != session_id or entry.suspended:
++                return False
++            hold = entry.metadata.get("quota_recovery")
++            if not isinstance(hold, dict) or hold.get("status") != "waiting":
++                return False
++            due = hold.get("due_at")
++            if not isinstance(due, (int, float)) or not math.isfinite(due) or due > now:
++                return False
++            expiry = hold.get("expires_at")
++            if expiry is not None and (not isinstance(expiry, (int, float))
++                                       or not math.isfinite(expiry) or expiry < now):
++                return False
++            self._save_quota_hold_locked(entry, {**hold, "status": "resuming", "claimed_at": now, "claim": claim})
++            return True
++
+     def prune_old_entries(self, max_age_days: int) -> int:
+         """Drop routing entries idle (by ``updated_at``) for more than max_age_days; suspended
+         entries and entries with active background processes are kept. Only the key -> session_id
+@@ -338,7 +417,7 @@ class SessionLifecycleMixin:
+         cutoff = _now() - timedelta(days=max_age_days)
+         def _idle(key: str, entry: SessionEntry) -> bool:
+             # The callback is keyed by session_key, NOT session_id.
+-            return (not entry.suspended and entry.updated_at < cutoff
++            return (not entry.suspended and not entry.metadata.get("quota_recovery") and entry.updated_at < cutoff
+                     and not self._has_active_processes_safe(key, context="prune"))
+ 
+         with self._lock:
