@@ -30,9 +30,12 @@ Acceptance for parent `t_61ee3491` on `hermes-reliability-closeout` is based on 
 | Historical Codex knowledge | Passed within the approved sample | Three existing imports resolved in native search. The verified Tensor outcome was reconciled in Git where needed. Broad recall improvements and bulk archive import are deferred. |
 | Repository structure and Git conventions | Passed | Guarded publication, task-specific checkout, targeted rollback and Git handoff checks passed. Private history and the unrelated Nexus SSH edit were preserved. |
 | Checkmk incident enrichment | Passed for the live base integration | Checkmk monitored Tensor Ollama and the internal enrichment workflow handled separate problem, duplicate and recovery deliveries. A real outage and recovery remain outside the synthetic acceptance evidence. |
-| n8n integration and Git-backed outcomes | Passed for the published workflow and Git retrieval | Existing workflow delivery and source-linked Qdrant retrieval passed. The enhanced diagnostic workflow passed isolated replay and remains unpublished. |
+| n8n integration and Git-backed outcomes | Passed for the published workflow and Git retrieval | Existing workflow delivery and source-linked Qdrant retrieval passed. The enhanced diagnostic workflow had passed isolated replay at redesign closeout. Its later production publication is recorded below. |
 
-The authenticated n8n editor must publish the reviewed enhancement to the existing workflow `Q6fOllamaEnrich01`, preserving its credential and webhook. Leave its separate publication card pending. See [the workflow and rollback evidence](current/hermes-qdrant-memory.md#tensor-ollama-availability). The ten-task trend cohort, broader historical recall and additional token-savings measurements are optional follow-up. Unattended production dispatch, inference changes and GPU scheduler redesign are outside this acceptance.
+The authenticated publication was originally pending under a separate card.
+The ten-task trend cohort is outside the redesign closeout. Unattended
+production dispatch, inference changes and GPU scheduler redesign remain
+outside the acceptance.
 
 ## Bounded readiness recall sample — 2026-12-02
 
@@ -50,8 +53,14 @@ at the reviewed public revision `0566dd3`. An exact historical read and a
 current Git-verified passage carry different authority. This sample used no
 reindexing or archive-wide recall audit.
 
-Readiness cohort `t_7ffb06a7` still depends on authenticated n8n publication
-`t_855f7c62`. The existing editor remains behind Authentik. Its reviewed
-workflow source is unchanged at `0566dd3` relative to `8e04b09`.
-No cohort task or comparable end-to-end token measurement was recorded before
-that gate cleared.
+## Production-readiness cohort intake — 2026-12-02
+
+Authenticated n8n publication `t_855f7c62` cleared the final prerequisite
+for `t_7ffb06a7`. Readiness and the approved isolated boards contained no
+eligible, unstarted real infrastructure tasks at intake. The existing worker
+cards are acceptance fixtures or earlier interrupted runs. The remaining
+finance cards are outside this scope. There were zero enrolled cohort tasks
+and no matched end-to-end Codex token samples at this checkpoint. The earlier
+52.42% result measures the verification stage. The publication readback is
+gate evidence. Use the next approved real task for cohort entry 1 and keep
+absent runtime measurements unknown. [n8n publication](changes/2026-12-02-n8n-tensor-enrichment-publication.md)

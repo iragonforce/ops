@@ -54,7 +54,16 @@ The Git-managed rule is `95-tensor-ollama.mk` in the Checkmk site's `etc/check_m
 
 Problem and recovery events go only to the internal `Tensor Ollama Incident Enrichment` n8n workflow. The Checkmk integration rule is `wato/zz-tensor-ollama-integration.mk`. It grants the existing read account access to this service and excludes the service from existing delivery rules. n8n accepts the webhook from the Checkmk container's proxy-backend address and reads current Checkmk and Prometheus evidence. Roll back by restoring the previous `95-tensor-ollama.mk` with notifications disabled and reloading Checkmk before removing the integration rule, deactivating the workflow, and removing its dedicated credential binding.
 
-The Git workflow in `bc24d9f` and `8e04b09` adds bounded exporter and boot evidence, separates a recent restart from a persistent endpoint/shared-path failure, and emits impact, confidence, missing evidence and owner action. Native n8n 2.42.6 ran the isolated manual simulation: five reports from six inputs, with the true duplicate suppressed. The reboot case calls for a recheck; the persistent dual-failure case calls for verifying shared reachability without assuming the host is down. Live Checkmk returned HTTP 200 for Ollama while the exporter scrape was down; no incident was induced and the enhanced workflow was not published. Production workflow `Q6fOllamaEnrich01` remains on `18d3b7f7-608c-44b5-a999-0395697cebcd`. Publish via an authenticated edit of the existing workflow, preserving its credential and webhook. The regular-mode in-place CLI import deactivates an existing published workflow, so do not use it for this deployment. Read back the published version and retain the previous version for rollback.
+The Git workflow in `bc24d9f` and `8e04b09` adds bounded exporter and boot
+evidence, distinguishes recent startup from a persistent endpoint or shared
+path failure, and emits impact, confidence, missing evidence and owner action.
+On December 2 the signed-in owner editor published the enhancement in place
+to workflow `Q6fOllamaEnrich01`. Its active version is
+`fc0a4eaf-75fc-4814-ad61-450cee834e01`. Keep
+`18d3b7f7-608c-44b5-a999-0395697cebcd` as the rollback version. Use the
+authenticated editor for rollback because a regular-mode in-place CLI import
+deactivates the published workflow. The publication and isolated replay
+evidence are recorded separately. [Publication record](../changes/2026-12-02-n8n-tensor-enrichment-publication.md)
 
 ## Audit findings and reviewed correction
 
