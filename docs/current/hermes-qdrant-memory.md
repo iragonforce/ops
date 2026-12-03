@@ -73,3 +73,39 @@ Rollback is **scope-specific**. For the heading-parser migration, first stop onl
 ## Scheduled Ops indexing and the Tensor queue
 
 On Nexus, the `sync-ops` step in `30-tensor-gpu-embedding.conf` selects the queue-aware Stage 3 indexer with `QDRANT_MEMORY_INDEXERS`. The public `~/ops` checkout supplies the committed Markdown. Embeddings go through the existing Tensor queue and GPU admission checks.
+
+### Hermes audit part 2 — recovery when Tensor is unavailable
+
+**Open requirement.** Nexus must schedule and durably retain pending indexing
+when Tensor is rebooting or temporarily unreachable. Resume automatically when
+the embedding backend is healthy and the existing GPU policy permits admission,
+without waiting for the regular indexing interval. Preserve committed
+checkpoints and avoid duplicate jobs or indexed points.
+
+The current Nexus service has `Restart=no`. Its path unit watches the inbox
+and Hermes session-close marker. Its timer runs three minutes after Nexus boot
+and one hour after the service last became inactive. Neither unit is triggered
+by Tensor becoming reachable or by the embedding backend recovering. The
+queue-aware writer permits a bounded 900-second result wait, but an SSH error
+can end the run sooner. Each unsuccessful run leaves its writer checkpoint
+unchanged. If Tensor never acknowledged submission, the next run can
+reconcile the retained Nexus source and checkpoint, but no Tensor queue record
+is guaranteed to exist.
+
+Tensor durably retains acknowledged embedding batches and deduplicates
+resubmissions by operation revision and input digest. Visual standby wakes the
+existing Tensor worker for queued items. That hook cannot restart an exited
+Nexus writer. A completed Tensor result can therefore still wait for Nexus to
+reconcile it. These are source and unit-state findings. No host outage was
+induced for this review.
+
+**Narrow follow-up.** Reuse the Nexus scheduler and Tensor FIFO. Persist a
+coalesced retry intent on Nexus when the embedding handoff fails, including
+before Tensor acknowledges it. Use existing scheduling or health events to
+wake the same Nexus service promptly when the backend recovers. Keep Tensor's
+existing admission checks and checkpoint fencing. Clear the intent only after
+the normal indexing readback succeeds. Verify with controlled transport
+failures before acknowledgement and after acknowledgement but before result
+collection. In each case, confirm autonomous recovery before the hourly tick,
+one logical queue job and one indexed point per input, and deferral while GPU
+admission denies work. Acceptance does not require rebooting Tensor.
