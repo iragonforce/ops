@@ -1,6 +1,6 @@
 # Hermes specialist pilot
 
-The Nexus coordinator runs the patched Hermes v0.23.6 image as of December 3. The coordinator kept its Codex default, and the existing isolated Tensor worker remains on its verified image. Native analyst dispatch restrictions passed the offline CLI and TUI tests. Production analyst routing requires separate model and route checks. See the [upgrade and recovery record](../changes/2026-12-03-hermes-native-delegation-rehearsal.md).
+The Nexus coordinator runs the patched Hermes v0.23.6 image as of December 3. The coordinator kept its Codex default, and the isolated Tensor worker remains on its verified image. Native analyst dispatch restrictions passed the offline CLI and TUI tests. Advanced Delegation is installed and disabled. The hosted model and isolated Tensor handoff checks remain open. See the [upgrade and recovery record](../changes/2026-12-03-hermes-native-delegation-rehearsal.md).
 
 ## Production acceptance — 2026-12-01
 
