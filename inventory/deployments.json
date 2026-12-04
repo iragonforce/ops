@@ -14029,8 +14029,8 @@
       "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "allow_create": false,
-      "deployed_sha256": "0456720d08279b7208ebdf505d1516ceeabcd2ea7f74374052efa02c282ccd25",
-      "verified_at": "2026-11-18"
+      "deployed_sha256": "23dbef98dcdbbbf0d122718172db2201b50a37f9394131e1209b09306ed3dcd7",
+      "verified_at": "2026-12-04"
     },
     {
       "host": "qubit",

@@ -1,6 +1,16 @@
 # Hermes specialist pilot
 
-The Nexus coordinator runs the patched Hermes v0.23.6 image as of December 3. The coordinator kept its Codex default, and the isolated Tensor worker remains on its verified image. Native analyst dispatch restrictions passed the offline CLI and TUI tests. Advanced Delegation is installed and disabled. The hosted model and isolated Tensor handoff checks remain open. See the [upgrade and recovery record](../changes/2026-12-03-hermes-native-delegation-rehearsal.md).
+The Nexus coordinator runs the patched Hermes v0.23.6 image with
+`openai-codex/gpt-6-sol` as default. Native analyst dispatch restrictions
+passed the offline CLI and TUI tests. Advanced Delegation is installed
+and disabled. The isolated Tensor worker accepted a native Hermes Qwen
+submission into the existing FIFO. GPU ownership kept the job pending.
+The eligible Antigravity route reached Gemini Hydrogen, which returned
+HTTP 429 during the native delegation check. See the
+[upgrade record](../changes/2026-12-03-hermes-native-delegation-rehearsal.md),
+[Tensor handoff](../changes/2026-12-03-tensor-worker-queue-handoff.md),
+[Gemini result](../changes/2026-12-03-hermes-gemini-analyst.md) and
+[remaining acceptance checks](../plans/hermes-native-delegation-acceptance.md).
 
 ## Production acceptance — 2026-12-01
 
@@ -16,7 +26,7 @@ The subsequent clean run used isolated board `clean-reliability-closeout`, cards
 
 The dedicated `hermes-infer` account on Tensor runs the broker relay as UID 28082. Its password is locked. The root-owned `/var/lib/hermes-infer/.ssh/authorized_keys` authorizes only the dedicated key from Nexus with `restrict` and the exact `hermes-tensor-inference` command. The relay checks the original command and the broker checks the peer UID on `/run/hermes-tensor-inference.sock`. Only the trusted broker uses the GPU owner's desktop bus and service controls. Revoke by removing the dedicated authorized key and stopping the socket after admitted requests finish their normal cleanup. Keep the coordinator's SSH account separate.
 
-Run approved work in a dedicated Nexus container as UID 28081 on the existing Hermes image. Mount only its own Hermes state, standalone task checkout, read-only adapter, pinned SSH identity and local UID mapping from `/var/lib/hermes-tensor-worker`. Give it a read-only root, zero capabilities, no new privileges and no restart policy. Start only an inert process until the container network namespace has a default-drop IPv4/IPv6 input and output policy. Allow outbound TCP to `192.168.1.3:22` and established replies from that exact address and port. Check the policy in the new namespace after each container start and verify the SSH route before dispatching. Never attach the coordinator's state, production Kanban database, OAuth credentials or Docker socket. Keep the approved execution board in the worker's own state and record independent acceptance on the production board.
+Run approved work in a dedicated Nexus container as UID 28081 on the existing Hermes image. Mount its own Hermes state, standalone task checkout, read-only adapter, pinned SSH identity and local UID mapping from `/var/lib/hermes-tensor-worker`. The bounded Qwen handoff shares only its dedicated socket directory with the coordinator. Give the worker a read-only root, zero capabilities, no new privileges and no restart policy. Start only an inert process until the container network namespace has a default-drop IPv4/IPv6 input and output policy. Allow outbound TCP to `192.168.1.3:22` and established replies from that exact address and port. Check the policy in the new namespace after each container start and verify the SSH route before dispatching. Never attach the coordinator's state, production Kanban database, OAuth credentials or Docker socket. Keep the approved execution board in the worker's own state and record independent acceptance on the production board.
 
 Use a 900-second card limit for the bounded worker profile's eight-turn tool loop. The failed 450-second test completed six model calls at 51–91 seconds per call. A seventh kept running on Tensor for another 16 seconds after Kanban timed out the local worker. The adapter now polls the same single-connection broker for confirmed lease and model cleanup before sending chat. The probe runs no model. Busy or interrupted transport uses the existing Hermes retryable provider path and the broker rechecks GPU admission before every completion. A relay waits up to 645 seconds and its SSH client up to 655 seconds, covering the broker's 540-second maximum runtime and 100-second stop window. A failed cleanup keeps the existing durable lease and denies new inference.
 

@@ -1,0 +1,11 @@
+# Candidate settings. Merge into the coordinator only after the live Tensor result gate passes.
+plugins:
+  enabled:
+    - advanced-delegation
+delegation:
+  backend: profile_routes
+  backends:
+    profile_routes:
+      profiles:
+        - name: tensor-analyst
+          description: Local tool-free Qwen for bounded work on supplied excerpts, including private task material. Set one source-referenced question per job. Tensor may defer while the GPU is in use.

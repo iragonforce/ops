@@ -20,6 +20,44 @@ Kanban and Git checkpoint.
 For each applicable surface, record the Hermes image ID, plugin revision,
 route, native session or delegated completion proof, outcome, and fallback.
 
+## Route activation and rollback
+
+The December 3–4 rehearsals left Advanced Delegation installed and
+disabled. The coordinator prompt now includes durable Kanban checkpoints
+and how to handle a Tensor receipt if the route becomes available.
+Installed CLI, API-server and Photon toolset resolution already advertises
+`delegate_task`. This check did not send a Photon message or run a new
+cron execution. New sessions can load the route on activation. Existing
+sessions can retain the tool schema they started with.
+
+1. Recover the same queued Tensor fixture through native Hermes when the
+   existing FIFO and GPU ownership gates permit it. Verify the cited
+   Qwen result and check there was one job and one admitted attempt.
+   Gemini requires a passing native tool-free response after upstream
+   quota allows the request. Preserve the approved sharing scope.
+2. For a passing Tensor route, install its owned profile configuration and
+   model provider under `/opt/data/profiles/tensor-analyst`. Its
+   `gateway.standalone` setting keeps the analyst out of the shared
+   gateway's standalone session and cron roster. Use the owned
+   [candidate route settings](../../hosts/nexus/files/srv/containers/compose/hermes/analyst-routes.yaml)
+   to merge only the verified profile entries and plugin setting into the
+   coordinator's config. Keep the current default model and other
+   configuration values. Do not set a default analyst or configure a
+   provider fallback. Preserve the private config preimage before the edit.
+3. Reload the installed gateway plugins using native plugin activation
+   over the gateway control socket. Check registration in the running
+   gateway before opening a fresh ordinary session for the acceptance
+   prompt. Use the same explicit allowlist to add another route after its
+   own gate passes.
+
+For rollback, remove only the added route settings and plugin entry
+after matching the live delta. Reload the gateway plugins and remove the
+new model profile files only when no session or job relies on them.
+Restore the prior tracked `SOUL.md` if the coordinator policy itself
+needs to be reverted. Consult the [worker rollback record](../changes/2026-12-03-tensor-worker-queue-handoff.md)
+before modifying its isolation or runtime. Preserve the existing FIFO
+database and queued jobs.
+
 ## Codex allowance comparison
 
 1. Pick comparable deterministic, Git-backed, long-evidence, implementation,
