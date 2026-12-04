@@ -1,0 +1,4 @@
+name: tensor-queue
+kind: model-provider
+version: "1.0.0"
+description: Model-only transport to the isolated Nexus Tensor worker

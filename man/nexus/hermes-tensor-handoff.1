@@ -1,0 +1,45 @@
+.TH HERMES-TENSOR-HANDOFF 1 "December 2026" "ops" "User Commands"
+.SH NAME
+hermes-tensor-handoff \- send bounded text tasks to Tensor's existing GPU queue
+.SH SYNOPSIS
+.B python -m tensor-ssh
+.RI [ --socket " path" ]
+.SH DESCRIPTION
+Run this module as UID 28081 inside the restricted Nexus Tensor worker after
+checking its network fence. It listens on a pathname Unix socket and accepts
+only local peers with UID 10000. The default worker socket is
+.IR /run/tensor-handoff/worker.sock .
+The same socket appears at
+.I /opt/data/runtime/tensor-handoff/worker.sock
+in the Nexus Hermes coordinator. The coordinator verifies the worker's UID.
+.PP
+The worker uses the existing pinned SSH provider and the Tensor durable Qwen
+broker. Each connection carries one UTF-8 JSON request and one JSON reply,
+each newline-terminated and limited to 128 KiB. A submission has the fields
+.BR op=submit ,
+.BR request_id ,
+and
+.BR prompt .
+Prompts must be nonempty and at most 8192 UTF-8 bytes. The selected model is
+qwen3.8-27b-iq3 with a 256-token output limit and tool use disabled.
+.PP
+A submission returns the durable job ID and queue state. Reissuing the exact
+same request UUID and prompt can recover a lost receipt without another job.
+A result request supplies
+.B op=result
+and
+.BR job_id .
+Both IDs are canonical UUIDs. Treat them and the text as private. A result
+returns the current state, with the answer text included upon completion.
+States are pending, retry, running, completed, failed, and cancelled. Tensor
+may defer work until visual standby, so a pending receipt is a normal outcome.
+.SH OPERATIONS
+Requires Linux Unix peer credentials, Python in the existing Hermes worker
+image, the installed tensor-ssh provider, its pinned OpenSSH route, and the
+existing Tensor broker and FIFO. Include the provider parent directory and
+.I /opt/hermes
+on the Python module search path. Reapply and verify the worker network
+fence before starting the handoff following a worker restart.
+.SH SEE ALSO
+.BR hermes-tensor-inference (1),
+.BR tensor-gpu-queue (1)

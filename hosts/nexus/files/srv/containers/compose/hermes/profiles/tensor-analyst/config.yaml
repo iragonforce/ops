@@ -1,0 +1,10 @@
+model:
+  provider: tensor-queue
+  default: qwen3.8-27b-iq3
+  base_url: http://127.0.0.1:1/nexus-tensor-handoff
+  api_mode: chat_completions
+fallback_providers: []
+gateway:
+  standalone: true
+platform_toolsets:
+  cli: []

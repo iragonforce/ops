@@ -9054,6 +9054,22 @@
     },
     {
       "host": "nexus",
+      "target": "/var/lib/hermes-tensor-worker/client/__main__.py",
+      "source": "shared/hermes-worker/model-providers/tensor-ssh/__main__.py",
+      "baseline_sha256": null,
+      "mode": 292,
+      "uid": 0,
+      "gid": 0,
+      "deployed": true,
+      "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
+      "purpose": "Receive bounded local requests in the isolated Tensor worker and use the existing durable Qwen broker.",
+      "group": "scripts-extra",
+      "help_added": true,
+      "deployed_sha256": "6d569e40284f1112662a3cd2d30c969dec5896e091e297af8c3384cdc7e7db80",
+      "verified_at": "2026-12-03"
+    },
+    {
+      "host": "nexus",
       "target": "/usr/local/libexec/homelab-telemetry.py",
       "source": "hosts/nexus/files/usr/local/libexec/telemetry.py",
       "baseline_sha256": "d40f184b33490808d174c2630738614ca2e6dc0a15e68738dcdd3d9e1be9807b",
@@ -12824,6 +12840,19 @@
       "deployed": true,
       "deployed_sha256": "dc70bb9c9fe5228bfc2a76e0f248646bc1af5df1ff00d74c228efdde2ea4eba8",
       "verified_at": "2026-11-06"
+    },
+    {
+      "host": "nexus",
+      "target": "/home/iragonforce/.local/share/man/man1/hermes-tensor-handoff.1",
+      "source": "man/nexus/hermes-tensor-handoff.1",
+      "baseline_sha256": null,
+      "allow_create": true,
+      "mode": 420,
+      "group": "manuals",
+      "purpose": "Protocol and operating instructions for the isolated worker's Qwen handoff.",
+      "deployed": true,
+      "deployed_sha256": "773091f15d0dd4861cf288ec4a791dab1e62d6389894d554c80f21b06c9958fa",
+      "verified_at": "2026-12-03"
     },
     {
       "host": "nexus",
