@@ -111,3 +111,68 @@ correct completed task, accumulated input, and observable account allowance
 in a quiet window. Report allowance as inconclusive if the window rolls or
 rounding obscures the result. The larger metered experiment stays gated on
 a material unanswered question.
+
+## December 4 metered result
+
+The run used the acceptance procedure at `10c54c6`, Hermes v0.23.6 and
+Codex CLI 0.166.0. The three arms used `gpt-6-sol` at medium reasoning on the
+same account with a disposable read-only Git fixture. Both Hermes profiles
+exposed terminal and file tools. The optimized profile used the production
+context and output settings and the installed context-efficiency code,
+whose digests matched the pinned source. The fixture excluded unrelated
+production integrations, memory and tools. The meter admitted 18 provider
+attempts and 273,985 estimated input tokens, including cache reads. Provider
+usage totaled 165,300 input tokens, including 104,960 cache reads. All
+attempts returned successfully at the provider. No quota reset or exhaustion
+occurred. Hermes's native session usage agreed with the request totals.
+
+| Arm and task | Calls | Tool rounds | Input | Cache reads | Uncached input | Output | Reasoning | Elapsed | Result |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| Direct Codex, inline | 1 | 0 | 12,753 | 0 | 12,753 | 7 | 0 | 3.3 s | Correct |
+| Direct Codex, investigation | 4 | 2 | 64,321 | 55,808 | 8,513 | 225 | 16 | 15.1 s | Correct |
+| Minimal Hermes, inline | 1 | 0 | 4,104 | 0 | 4,104 | 72 | 63 | 9.5 s | Correct |
+| Minimal Hermes, investigation | 4 | 2 | 28,267 | 15,360 | 12,907 | 162 | 35 | 15.7 s | Terminal check correct, Git follow-up blocked |
+| Optimized Hermes, inline | 1 | 0 | 4,320 | 0 | 4,320 | 33 | 24 | 9.0 s | Correct |
+| Optimized Hermes, investigation | 4 | 2 | 19,609 | 15,616 | 3,993 | 190 | 70 | 13.5 s | Terminal check correct, Git follow-up blocked |
+| Optimized Hermes, isolated milestone | 3 | 2 | 31,926 | 18,176 | 13,750 | 521 | 135 | 23.8 s | Native completion verified, fresh context untriggered |
+
+Reasoning is included in output. Cache writes were zero in Hermes and in the
+Codex turn usage events. Codex CLI supplies the first call's usage. The relay
+supplies per-call deltas thereafter because the Codex resumed-turn usage
+event includes the preceding turn. Elapsed time covers the client turns
+and excludes allowance snapshots.
+
+- The no-tool inline check isolates cold harness input. Minimal Hermes
+  used 8,649 fewer input tokens than direct Codex (67.8%). Optimized Hermes
+  used 216 more input tokens than minimal Hermes (5.3%).
+- On identical terminal work, minimal Hermes carried a 19,723-byte tool
+  payload into the next request. Optimized Hermes carried a 4,333-byte
+  preview (78% smaller) and retained the original in a verified mode-0600
+  archive. In call order, investigation input was 12,795 → 16,737 → 17,333
+  → 17,456 for Codex, 3,865 → 8,012 → 8,139 → 8,251 for minimal Hermes,
+  and 4,081 → 5,054 → 5,181 → 5,293 for optimized Hermes. The optimized
+  investigation spent 30.6% less input than minimal Hermes across the
+  observed calls. Both Hermes follow-ups hit Git's ownership check on the
+  read-only mount. That fixture error prevents an equal-correctness
+  comparison of complete investigations. The ownership exception was
+  scoped to the disposable milestone profile.
+- The last three attempts produced one native completed Kanban run, an
+  unassigned linked card and a verified fixture Git revision. The native
+  file reader returned 400 lines and 46,098 bytes on the wire, below the
+  64 KiB of retained history required before completion. The next
+  provider request retained the history and the original cache key. The
+  reply used the supplied checkpoint for the last ID and identified that
+  it had only seen the first 400 lines. An independent fixture read verified
+  both IDs and the pinned setting. Live fresh-context savings remain
+  unverified.
+- Session allowance displayed 62% → 64% → 65% → 66% → 67%. Weekly
+  allowance displayed 64% through the three comparison arms and 65% after
+  the milestone. The session counter had already moved from 55% to 62%
+  during preflight with zero forwarded benchmark calls. These rounded
+  account counters cannot attribute allowance savings to any arm.
+
+Keep the current terminal preview. This sample gives no measured basis for
+additional context optimization or a broader metered run. Any future live
+handoff measurement needs a read-only Git ownership preflight and enough
+retained tool results on the provider wire to cross the threshold before
+completing the card. The experiment made no production changes.
