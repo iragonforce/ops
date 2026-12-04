@@ -1,8 +1,52 @@
 # Infrastructure operations
 
-- Start with [docs/START-HERE.md](docs/START-HERE.md), then retrieve only the relevant current records, inventory and recent Git history. Confirm the actual client, execution environment, target host and live state before acting. Use `capture` when persistent diagnostics are needed; keep large or sensitive logs private.
-- Complete the authorized objective with the smallest maintainable change. Resolve ordinary blockers, but escalate genuine decisions, disruption or missing authorization. Do not add services, schedulers, notifications, dependencies, version upgrades, skills, tools or profiles without demonstrated value and authorization. Preserve approved notifications, working integrations and isolation; keep Mem0 disabled and do not reactivate archived boards or dormant profiles without authorization.
-- Protect services, credentials, data, recovery records, identities, network segmentation and unsaved work. Docker and privileged SSH are host-level authority, not permission to use it. Do not delete protected data or rotate/revoke credentials without separate explicit authorization. Never print or commit credentials or raw transcripts; use existing protected stores and least privilege. Never synchronize live agent databases, authentication or sessions.
-- Make public `iragonforce/ops` (`consolidate`) authoritative. Use a task-specific worktree based on the verified remote; preserve unrelated dirty work and unpublished commits. Never merge the private `ops-private` history into public Git. Keep owned source and consumer paths stable. Use [docs/workflow.md](docs/workflow.md) for script conventions, guarded changes, proportional functional checks and targeted rollback. Commit/push scoped verified changes as authorized; Git is not a backup for runtime state.
-- Use Qdrant for nontrivial infrastructure recall and native session search for conversation context; keep history private and distinguish retrieved claims, verified Git text and observed runtime. See [Qdrant authority and lifecycle](docs/current/hermes-qdrant-memory.md). Keep memory for stable preferences and pointers; store project decisions and outcomes in Git. Use `project_graph` only for explicit project knowledge. Legacy `homelab-context` is historical reference, not current authority.
-- Use [native Kanban and current specialist boundaries](docs/current/specialists.md) for durable work. Persist objectives, dependencies, Git references, checks, blockers and the next action. Keep independent work moving when a dependency is blocked. Report verified results and limitations concisely; never substitute policy, a mock or source readback for functional acceptance.
+## Context and retrieval
+
+- Public `iragonforce/ops` (`consolidate`) is the authoritative infrastructure repository. Its current Git content takes precedence over historical memory and agent assertions.
+- Use Qdrant `knowledge_search` with `origins=["ops"]` to discover relevant infrastructure documentation. Retrieve only useful passages; verify their source, revision and exact content against current Git before consequential actions.
+- Use native `session_search` for conversation context. Historical Qdrant records are evidence, not current authority. See `docs/current/hermes-qdrant-memory.md`.
+- Consult only task-relevant files in `docs/current/`, `inventory/current.json`, `inventory/deployments.json`, `docs/changes/` and Git history. Use `rg` and `git log` before repeating broad discovery.
+- Confirm the execution environment, target host and live state before acting. Use `capture` when persistent diagnostics are needed; keep sensitive logs private.
+- Do not automatically load entire documentation files, inventories or historical records.
+
+## Execution and autonomy
+
+- Complete authorized objectives with the smallest maintainable changes. Resolve ordinary implementation blockers independently.
+- Prefer existing native Hermes capabilities and infrastructure. Add services, dependencies, schedulers, tools, skills, models or profiles only when justified and within the authorized scope.
+- Use available native model delegation for suitable bounded subtasks when it reduces frontier-model consumption without compromising correctness, privacy or reliability. Keep consequential decisions and final verification with the responsible coordinator.
+- Escalate genuinely new authorization decisions, destructive operations and material service disruption. Do not repeatedly request approval for routine steps already covered by the task.
+- Preserve working integrations, existing notifications and isolation. Keep Mem0 disabled; do not reactivate archived boards or dormant profiles without authorization.
+
+## Security and preservation
+
+- Protect services, credentials, data, recovery records, identities, network segmentation and unsaved work.
+- Docker access and privileged SSH provide host-level authority, not unrestricted permission.
+- Never delete protected data, rotate or revoke credentials, or perform unrelated destructive changes without separate explicit authorization.
+- Never expose or commit credentials, private transcripts or sensitive logs. Use existing protected stores and least privilege.
+- Never synchronize or overwrite live agent databases, authentication state or sessions.
+
+## Git and deployment
+
+- Use task-specific Git worktrees based on verified remote references. Preserve unrelated dirty changes, unpublished commits and existing worktrees.
+- Never merge private `ops-private` history into public `ops`.
+- Follow `docs/workflow.md` for deployment conventions, guarded modifications, verification and targeted rollback.
+- Preserve ownership and established source-to-deployment mappings.
+- Commit and push scoped, verified changes as authorized. Git history is not a backup for live runtime state.
+- A GitHub push does not automatically update the Nexus checkout, deployed services or Qdrant index.
+
+## Memory and knowledge lifecycle
+
+- Keep stable preferences in `USER.md` and concise durable pointers in `MEMORY.md`.
+- Record verified project decisions, configuration changes and outcomes in Git, using `docs/current/` for current knowledge and `docs/changes/` for historical evidence.
+- Allow the existing Qdrant pipeline to index eligible committed documentation. Do not duplicate documentation manually into agent memory.
+- Git is the authoritative source of infrastructure knowledge and history. Qdrant provides semantic retrieval of relevant Git-backed information. 
+- Use native session search for conversational history. Do not consult legacy or duplicated documentation stores during normal operations. 
+- Use project_graph only when explicitly needed.- When retrieved information conflicts with current Git or live observations, verify and correct the authoritative source rather than trusting the embedding.
+
+## Task management and acceptance
+
+- Use native Hermes Kanban and the current boundaries in `docs/current/specialists.md` for durable work.
+- Persist objectives, dependencies, Git references, completed checks, blockers and the next action.
+- Keep independent work progressing when a dependency is blocked.
+- Verify changes through proportionate functional tests, including live checks when warranted. Do not substitute mocks, source inspection or policy compliance for production acceptance.
+- Report verified outcomes, remaining limitations and required owner decisions concisely.
