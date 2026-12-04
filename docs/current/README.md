@@ -127,6 +127,11 @@ worker serves durable Qdrant embeddings, opt-in Qwen chat from the restricted
 broker, and protected VoxCPM2 narration. The native visual standby transition
 wakes the existing worker when typed work is waiting. The worker exits while the desktop is awake and
 checks GPU ownership before claiming the oldest unfinished typed job.
+If desktop GPU clients prevent admission during confirmed visual standby,
+the FIFO may reclaim their VRAM once for that head and standby transition.
+It rechecks ownership and keeps an ineligible head pending for the next
+ordinary wake or broker check. USER and standby recovery prevent
+destructive reclamation.
 It holds the GPU lease through model shutdown. An active or retry-delayed
 head keeps its place. Physical acceptance confirmed Qwen and embedding FIFO,
 automatic standby admission, and clean deferral on return to the desktop.

@@ -4428,8 +4428,8 @@
       "purpose": "Start the existing desktop audio-session setup.",
       "group": "scripts-extra",
       "help_added": true,
-      "deployed_sha256": "e84bcc250af3defc5f8f1782ace4fc9b57accc1f651e2f8557dcce3b6eddb4b8",
-      "verified_at": "2026-11-06"
+      "deployed_sha256": "ba2c59f5770bb8065d00f29dd8abe8d06d8fd273b08e89158094a92ba9c2575f",
+      "verified_at": "2026-12-04"
     },
     {
       "host": "tensor",
@@ -10540,8 +10540,8 @@
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Tensor transient shared FIFO worker and protected workload handoff.",
       "group": "scripts-extra",
-      "deployed_sha256": "7fab173b6226a5db4cf7543a86f2b04de8ef5f517610921103386cedadf46e59",
-      "verified_at": "2026-12-02"
+      "deployed_sha256": "c6994cbccd0ab29f6d6b4fb5bd902a61ac90f9025f0ae56dbffb420479070572",
+      "verified_at": "2026-12-04"
     },
     {
       "host": "tensor",
@@ -10593,8 +10593,50 @@
       "purpose": "Control visual standby while retaining live processes, network and SSH.",
       "group": "scripts-extra",
       "help_added": true,
-      "deployed_sha256": "03825553ca585fdb9d1eafb3e9ae7984d92b601a257e4beac6544534d42dd77b",
-      "verified_at": "2026-12-02"
+      "deployed_sha256": "f4ab4d8eb931228323c2df0e9e8ec2aa4b4f3ec1ad307413beb4ac0b3c8c6454",
+      "verified_at": "2026-12-04"
+    },
+    {
+      "host": "tensor",
+      "target": "/home/iragonforce/.local/bin/vram-purge",
+      "source": "hosts/tensor/files/.local/bin/vram-purge",
+      "baseline_sha256": "7146c732859f6dd944f33dcb60bbed3f28516c958f3bf161ad85201d111c456b",
+      "mode": 493,
+      "deployed": true,
+      "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
+      "purpose": "Inspect GPU owners and reclaim desktop VRAM only during confirmed visual standby.",
+      "group": "scripts-extra",
+      "help_added": true,
+      "deployed_sha256": "eba8c5c92e135ad9110f67f6e826ad87a6b31fe4bebabc97c86dad6009a37177",
+      "verified_at": "2026-12-04"
+    },
+    {
+      "host": "tensor",
+      "target": "/home/iragonforce/.local/share/tensor-control/vram_purge.py",
+      "source": "hosts/tensor/files/.local/share/tensor-control/vram_purge.py",
+      "baseline_sha256": null,
+      "allow_create": true,
+      "mode": 420,
+      "deployed": true,
+      "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
+      "purpose": "Check the native standby state immediately before bounded process signaling.",
+      "group": "scripts-extra",
+      "deployed_sha256": "9b2acab845abc76b934c753e118457b80caf09fecfed5373ac750a5310222c8a",
+      "verified_at": "2026-12-04"
+    },
+    {
+      "host": "tensor",
+      "target": "/home/iragonforce/.local/share/man/man1/vram-purge.1",
+      "source": "man/tensor/vram-purge.1",
+      "baseline_sha256": null,
+      "allow_create": true,
+      "mode": 420,
+      "deployed": true,
+      "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
+      "purpose": "Document the read-only and standby reclamation paths.",
+      "group": "manuals",
+      "deployed_sha256": "aedb16c3288f13f645c78b10db5add63d49072e470c88a6ab4d3a25955a4ca10",
+      "verified_at": "2026-12-04"
     },
     {
       "host": "nexus",
@@ -13150,8 +13192,8 @@
       "group": "manuals",
       "purpose": "Manual for a retained integration helper",
       "deployed": true,
-      "deployed_sha256": "753bf0628fb5e642ae4626e3e83df598acda8d6bb4d08a0ee638e75e6e4ff268",
-      "verified_at": "2026-11-06"
+      "deployed_sha256": "78f759533535d9e3d5b34d2971310d4557500b491c7a6baec163609be8ffcc5d",
+      "verified_at": "2026-12-04"
     },
     {
       "host": "tensor",
@@ -14030,6 +14072,51 @@
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "allow_create": false,
       "deployed_sha256": "23dbef98dcdbbbf0d122718172db2201b50a37f9394131e1209b09306ed3dcd7",
+      "verified_at": "2026-12-04"
+    },
+    {
+      "host": "nexus",
+      "target": "/srv/containers/data/hermes/data/profiles/tensor-analyst/config.yaml",
+      "source": "hosts/nexus/files/srv/containers/compose/hermes/profiles/tensor-analyst/config.yaml",
+      "baseline_sha256": null,
+      "allow_create": true,
+      "mode": 384,
+      "uid": 10000,
+      "gid": 10000,
+      "deployed": true,
+      "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
+      "purpose": "Pin the Tensor analyst model and disable provider fallback and standalone gateway service.",
+      "deployed_sha256": "211233a6ac67a70536857f0b27bd4a198ad16e72457c8a19927d408dd0e3a568",
+      "verified_at": "2026-12-04"
+    },
+    {
+      "host": "nexus",
+      "target": "/srv/containers/data/hermes/data/profiles/tensor-analyst/plugins/model-providers/tensor-queue/__init__.py",
+      "source": "hosts/nexus/files/srv/containers/compose/hermes/model-providers/tensor-queue/__init__.py",
+      "baseline_sha256": null,
+      "allow_create": true,
+      "mode": 384,
+      "uid": 10000,
+      "gid": 10000,
+      "deployed": true,
+      "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
+      "purpose": "Send bounded native analyst briefs to the isolated Tensor worker over its local socket.",
+      "deployed_sha256": "de505f261961cef45b1d9772e143258dd3dd3dabc6344313225c2498060afb9d",
+      "verified_at": "2026-12-04"
+    },
+    {
+      "host": "nexus",
+      "target": "/srv/containers/data/hermes/data/profiles/tensor-analyst/plugins/model-providers/tensor-queue/plugin.yaml",
+      "source": "hosts/nexus/files/srv/containers/compose/hermes/model-providers/tensor-queue/plugin.yaml",
+      "baseline_sha256": null,
+      "allow_create": true,
+      "mode": 384,
+      "uid": 10000,
+      "gid": 10000,
+      "deployed": true,
+      "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
+      "purpose": "Register only the local Tensor model adapter in the analyst profile.",
+      "deployed_sha256": "86ec37f411623a578157b4c12765bbda97589a1ad27d09751084d6be3c29ecda",
       "verified_at": "2026-12-04"
     },
     {

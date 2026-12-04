@@ -7,7 +7,7 @@ if __name__ == "__main__":
     if _ops_sys.argv[1:] == ["--help"]:
         print('Control visual standby while retaining live processes, network and SSH.\nUsage: visual-standby.py  [ARGUMENT ...]\n\nSource: hosts/tensor/files/.local/share/tensor-control/visual-standby.py in ~/ops\nSee man visual-standby.py for the existing call sites and argument handling.')
         raise SystemExit(0)
-import fcntl,importlib.util,json,os,pathlib,subprocess,sys,time
+import fcntl,importlib.util,json,os,pathlib,shlex,subprocess,sys,time
 from openrgb import OpenRGBClient
 from openrgb.utils import RGBColor,ModeData,ModeFlags,ModeColors,ModeDirections
 BASE=pathlib.Path(__file__).parent
@@ -261,6 +261,17 @@ def gpu_power(action):
     else:
         print('GPU graphics clocks limited to 600-1200 MHz')
 
+def wake_displays():
+    expected = {entry['name'] for entry in json.loads(desktop.hypr('-j', 'monitors'))}
+    for _ in range(2):
+        desktop.wake()
+        awake = {entry['name'] for entry in json.loads(desktop.hypr('-j', 'monitors'))
+                 if entry.get('dpmsStatus')}
+        if awake and expected.issubset(awake):
+            return
+    raise RuntimeError('Displays did not return to DPMS on after two wake requests')
+
+
 def restore_standby():
     # Preserve recovery intent while turning off background admission.
     MARKER.write_text('recovering\n')
@@ -269,7 +280,7 @@ def restore_standby():
         ('GPU', lambda: gpu_power('resume')),
         ('CPU', lambda: cpu_power('resume')),
         ('Wallpaper Engine', resume_wallpapers),
-        ('Displays', desktop.wake),
+        ('Displays', wake_displays),
         ('OpenRGB', lambda: rgb.saved_profile('Default')),
         ('OpenLinkHub', lambda: rgb.hub_profile('default')),
     ]
@@ -317,6 +328,15 @@ def main(action):
                       else 'standby recovery pending')
             return
 
+        if action == 'standby-epoch':
+            try:
+                with MARKER.open() as marker:
+                    if marker.read().strip() == 'standby':
+                        print(os.fstat(marker.fileno()).st_mtime_ns)
+            except FileNotFoundError:
+                pass
+            return
+
         if action == 'resume' and not MARKER.exists():
             return
 
@@ -359,5 +379,12 @@ def main(action):
     # The worker queries hibernate status, which takes the same standby lock.
     if action == 'enter':
         wake_gpu_queue()
+    elif action == 'resume':
+        # Hyprland supplies its own Wayland and audio session environment.
+        script = pathlib.Path.home() / '.config/hypr/scripts/audio-start.sh'
+        try:
+            desktop.dispatch('hl.dsp.exec_cmd(' + json.dumps(f'{shlex.quote(str(script))} --standby-resume') + ')')
+        except (OSError, subprocess.SubprocessError) as error:
+            print(f'SwayOSD recovery request failed: {type(error).__name__}', file=sys.stderr)
 
 if __name__=='__main__':main(sys.argv[1] if len(sys.argv)>1 else 'enter')

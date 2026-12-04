@@ -10,9 +10,17 @@ Established names and consumer paths are preserved. No hardware or service actio
 .SH INTERFACE
 .SS /home/iragonforce/.config/hypr/scripts/audio-start.sh
 Source: hosts/tensor/files/.config/hypr/scripts/audio-start.sh
-.nf
-No positional command-line interface declared; use the established integration.
-.fi
+.TP
+.B --standby-resume
+Restore SwayOSD after the existing GPU FIFO lock drains and the visual
+standby controller confirms the desktop is awake.
+.TP
+.B --swayosd-only
+Start SwayOSD while the desktop is awake. Leave EasyEffects alone.
+.TP
+.B --swayosd-only
+Start only the volume and media key service after wake. Skip the
+EasyEffects startup and preset selection.
 
 .SH DEPENDENCIES
 Use the interpreter in the source shebang and the existing host packages and services referenced in that source. Host configuration and private credentials remain on their original host.

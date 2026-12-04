@@ -1,4 +1,4 @@
-# Candidate settings. Merge into the coordinator only after the live Tensor result gate passes.
+# Tensor settings merged into the coordinator after the live result gate passed.
 plugins:
   enabled:
     - advanced-delegation

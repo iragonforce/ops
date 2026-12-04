@@ -2,13 +2,15 @@
 
 The Nexus coordinator runs the patched Hermes v0.23.6 image with
 `openai-codex/gpt-6-sol` as default. Native analyst dispatch restrictions
-passed the offline CLI and TUI tests. Advanced Delegation is installed
-and disabled. The isolated Tensor worker accepted a native Hermes Qwen
-submission into the existing FIFO. GPU ownership kept the job pending.
+passed the offline CLI and TUI tests. Advanced Delegation is active
+with only `tensor-analyst` in its allowlist. Native Hermes recovered
+cited Qwen output from the isolated worker's FIFO. Ordinary coordinator
+sessions exercised successful Tensor delegation and independent fallback.
 The eligible Antigravity route reached Gemini Hydrogen, which returned
-HTTP 429 during the native delegation check. See the
+HTTP 429 during the native delegation check and remains disabled. See the
 [upgrade record](../changes/2026-12-03-hermes-native-delegation-rehearsal.md),
 [Tensor handoff](../changes/2026-12-03-tensor-worker-queue-handoff.md),
+[Tensor activation and rollback](../changes/2026-12-04-hermes-tensor-delegation.md),
 [Gemini result](../changes/2026-12-03-hermes-gemini-analyst.md) and
 [remaining acceptance checks](../plans/hermes-native-delegation-acceptance.md).
 

@@ -42,6 +42,8 @@ MAX_RESULT_BYTES = 1024 * 1024
 WORKER_UNIT = 'tensor-gpu-embedding-worker'
 QWEN_BROKER = Path('/usr/local/libexec/hermes-tensor-inference')
 STANDBY_COMMAND = Path.home() / '.local/bin/hibernate'
+RECLAIM_COMMAND = Path.home() / '.local/bin/vram-purge'
+RECLAIM_TIMEOUT = 15
 DB = Path(os.environ.get('TENSOR_GPU_EMBED_DB', str(queue_module.DEFAULT_DIR / 'queue.sqlite3')))
 
 TTS = Path.home() / '.local/share/voxcpm2'
@@ -369,6 +371,75 @@ def _idle():
         return False
 
 
+def _standby_epoch():
+    """Ask the standby controller for the current transition's identity."""
+    try:
+        check = subprocess.run([str(STANDBY_COMMAND), 'standby-epoch'], capture_output=True,
+                               text=True, timeout=5, check=True)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    epoch = check.stdout.strip()
+    return epoch if epoch.isascii() and epoch.isdecimal() else None
+
+
+def _run_reclaim(epoch):
+    return subprocess.run([str(RECLAIM_COMMAND), '--standby', epoch], check=False,
+                          timeout=RECLAIM_TIMEOUT).returncode
+
+
+def _reserve_reclaim(queue, row, epoch):
+    """Persist the attempt before any signal so a crash cannot repeat it."""
+    ticket = f"{epoch}:{row['id']}"
+    with queue.transaction():
+        current = queue.fifo_head()
+        if (current is None or current['id'] != row['id'] or current['state'] not in ('pending', 'retry')
+                or current['available_at'] > time.time() or queue.paused()):
+            return False
+        return queue.db.execute("""
+            INSERT INTO settings(key,value) VALUES('standby_reclaim',?)
+            ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE value!=excluded.value
+        """, (ticket,)).rowcount == 1
+
+
+def _prepare_fifo_head(queue, row, manager, backend):
+    """Check ownership. None means reclaim was already tried and the worker should wait for a new wake."""
+    epoch = _standby_epoch()
+    if epoch is None or queue.paused():
+        return False
+    current = queue.fifo_head()
+    if current is None or current['id'] != row['id']:
+        return False
+    # Caller holds worker.lock. Hold the same lease lock used by acquire()
+    # until the purge exits, so no GPU owner can appear during cleanup.
+    with manager._guard():
+        if manager._holders():
+            return False
+        if manager._state()['mode'] != 'normal' or backend.preflight():
+            # Preserve the usual admission and lease-recovery behavior.
+            return _standby_epoch() == epoch
+        if _standby_epoch() != epoch:
+            return False
+        if not _reserve_reclaim(queue, row, epoch):
+            return None
+        try:
+            status = _run_reclaim(epoch)
+        except (OSError, subprocess.SubprocessError) as exc:
+            print(f"Standby VRAM reclaim deferred: {type(exc).__name__}", file=sys.stderr, flush=True)
+            return False
+        if status != 0:
+            print(f"Standby VRAM reclaim deferred: purge exit {status}", file=sys.stderr, flush=True)
+            return False
+        if backend.preflight():
+            return _standby_epoch() == epoch
+        try:
+            reasons = ', '.join(backend.snapshot()['reasons'])
+        except (OSError, RuntimeError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+            reasons = 'GPU evidence unavailable'
+        print(f"Standby VRAM reclaim deferred: admission still denied ({reasons})",
+              file=sys.stderr, flush=True)
+        return False
+
+
 def _embed_local(inputs, model):
     encoded = json.dumps({'model': model, 'input': inputs, 'keep_alive': 0}).encode()
     opener = build_opener(ProxyHandler({}))
@@ -450,8 +521,18 @@ def worker(db):
                 row = queue.fifo_head()
                 if row is None or not _idle():
                     return
-                if (row['state'] != 'running' and row['available_at'] <= time.time()
-                        and not queue.paused()):
+                ready = row['state'] in ('pending', 'retry') and row['available_at'] <= time.time() and not queue.paused()
+                if ready and row['kind'] == 'mineru_pdf':
+                    pdf, _ = mineru_adapter(db, queue)
+                    ready = pdf.maintenance_active()
+                if ready:
+                    gpu = desktop.TensorSleepAwareBackend()
+                    with lease.LeaseManager(db.parent.parent / 'tensor-gpu-lease/queue.sqlite3',
+                                            gpu, require_identity=True) as manager:
+                        ready = _prepare_fifo_head(queue, row, manager, gpu)
+                    if ready is None:
+                        return
+                if ready:
                     if row['kind'] == 'qwen_chat':
                         # The extensionless broker owns the bounded chat protocol and model lifecycle.
                         loader = SourceFileLoader('tensor_gpu_chat_broker', str(QWEN_BROKER))

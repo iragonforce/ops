@@ -1,0 +1,47 @@
+.TH VRAM-PURGE 1 "December 2026" "Ops" "Tensor Desktop"
+.SH NAME
+vram-purge \- inspect GPU clients or reclaim desktop VRAM
+.SH SYNOPSIS
+.B vram-purge
+.RI [ status | --dry-run | --max ]
+.br
+.B vram-purge --standby
+.I EPOCH
+.SH DESCRIPTION
+.B status
+shows NVIDIA memory and GPU processes.
+.B --dry-run
+also lists the existing manual cleanup candidates.
+.B --max
+runs operator-requested cleanup synchronously in visual standby. It refuses
+while the FIFO worker is busy or while the GPU lease has holders or requires
+recovery. The legacy
+.B --worker
+entry applies the same checks.
+.PP
+.B --standby
+is the synchronous FIFO scheduler entry. It accepts the visual standby
+controller marker's nanosecond modification time. It uses the controller's
+existing lock before every signal and rejects missing, recovering, stale,
+or changing standby state. It selects same-user NVIDIA graphics clients,
+preserves the compositor, its recovery dependencies and managed GPU
+services, and targets process identities using Linux PID file descriptors.
+It first sends SIGTERM. After a short wait it can send SIGKILL to the
+same clients still reported on the GPU during the same standby interval.
+.PP
+The FIFO worker already holds the existing queue and lease locks when it
+calls this entry. The worker rechecks GPU admission and available memory
+before taking the next lease. Standby cleanup neither starts inference nor
+changes host power state.
+.SH EXIT STATUS
+For
+.B --standby ,
+0 means the checked desktop clients have been handled, 1 means cleanup
+failed, 2 means invalid usage, and 3 means the standby state could not
+authorize further cleanup. The scheduler still verifies GPU eligibility
+after a zero exit.
+.SH DEPENDENCIES
+Bash, NVIDIA's nvidia-smi, and the existing Tensor visual standby
+controller. Cleanup also needs Python 3 with Linux pidfd support and the
+existing Tensor FIFO and GPU lease modules. The read-only dry run may use
+Hyprctl and jq when installed.
