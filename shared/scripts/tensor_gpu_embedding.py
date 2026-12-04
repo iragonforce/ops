@@ -494,34 +494,88 @@ def worker(db):
             time.sleep(5)
 
 
-def remote_embed(inputs, command, *, timeout=30):
-    """Submit over configured SSH argv and wait boundedly; never fall back direct."""
+def persist_retry_file(directory, name, data):
+    """Publish a complete private receipt atomically without overwriting it."""
+    staged = private_file(directory, 'stage-' + uuid.uuid4().hex, data)
+    try:
+        try:
+            os.link(staged, directory / name, follow_symlinks=False)
+        except FileExistsError:
+            if read_private(directory, name) != data:
+                raise HandoffError('Persisted Tensor handoff differs')
+        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    finally:
+        staged.unlink()
+
+
+def remote_embed(inputs, command, *, timeout=30, retry_dir=None):
+    """Use the existing Tensor queue. Scheduled writers can retain a durable handoff."""
     encoded = canonical(inputs)
     if len(encoded) > MAX_WIRE_BYTES or not command or not isinstance(command, list) or any(
             not isinstance(x, str) or not x for x in command):
         raise HandoffError('Invalid remote embedding command or input')
-    def invoke(action, payload=None):
-        try:
-            proc = subprocess.run([*command, action], input=payload, capture_output=True,
-                                  timeout=min(10, timeout), check=False)
-            if proc.returncode or len(proc.stdout) > MAX_RESULT_BYTES:
+
+    def invoke(action, payload):
+        delay = 2
+        while True:
+            try:
+                proc = subprocess.run([*command, action], input=payload, capture_output=True,
+                                      timeout=min(10, timeout), check=False)
+            except subprocess.TimeoutExpired:
+                proc = None
+            except OSError:
+                raise HandoffError('Tensor embedding command unavailable') from None
+            if proc is not None and proc.returncode == 0:
+                try:
+                    if len(proc.stdout) <= MAX_RESULT_BYTES:
+                        return json.loads(proc.stdout)
+                except ValueError:
+                    pass
+                raise HandoffError('Invalid Tensor embedding response')
+            if retry_dir is None or (proc is not None and proc.returncode not in (75, 255)):
                 raise HandoffError('Tensor embedding handoff unavailable')
-            return json.loads(proc.stdout)
-        except (OSError, ValueError, subprocess.TimeoutExpired):
-            raise HandoffError('Tensor embedding handoff unavailable') from None
-    job_id = invoke('submit', encoded)['job_id']
-    if not isinstance(job_id, str):
-        raise HandoffError('Invalid handoff ID')
+            time.sleep(delay)
+            delay = min(30, delay * 2)
+
+    key = queue_module.typed_idempotency_key('embedding_batch', REVISION, digest(inputs))
+    intent = 'input-' + key
+    receipt = 'ack-' + key
+    job_id = None
+    if retry_dir is not None:
+        if not retry_dir.is_absolute():
+            raise HandoffError('Tensor retry directory must be absolute')
+        queue_module.ensure_private_state(retry_dir / 'unused.sqlite3')
+        persist_retry_file(retry_dir, intent, encoded)
+        try:
+            job_id = read_private(retry_dir, receipt).decode('ascii')
+        except FileNotFoundError:
+            pass
+    if job_id is None:
+        job_id = invoke('submit', encoded)['job_id']
+        if not isinstance(job_id, str) or str(uuid.UUID(job_id)) != job_id:
+            raise HandoffError('Invalid handoff ID')
+        if retry_dir is not None:
+            persist_retry_file(retry_dir, receipt, job_id.encode('ascii'))
+    elif str(uuid.UUID(job_id)) != job_id:
+        raise HandoffError('Invalid persisted handoff ID')
+
     end = time.monotonic() + timeout
-    while time.monotonic() < end:
+    while retry_dir is not None or time.monotonic() < end:
         response = invoke('result', job_id.encode())
         if response.get('state') == 'pending':
-            time.sleep(min(1, max(0, end - time.monotonic())))
+            time.sleep(5 if retry_dir is not None else min(1, max(0, end - time.monotonic())))
             continue
         if response.get('revision') != REVISION or response.get('digest') != digest(inputs):
             raise HandoffError('Remote result integrity mismatch')
         vectors = response['vectors']
         validate_vectors(vectors, len(inputs))
+        if retry_dir is not None:
+            (retry_dir / receipt).unlink(missing_ok=True)
+            (retry_dir / intent).unlink(missing_ok=True)
         return vectors
     raise HandoffError('Embedding queued; writer must retry without checkpoint advance')
 
@@ -538,7 +592,8 @@ def writer_embed(inputs, direct):
         timeout = int(os.environ.get('TENSOR_GPU_EMBED_WAIT_SECONDS', '30'))
         if not 1 <= timeout <= 3600:
             raise ValueError('Invalid embedding wait')
-        return remote_embed(inputs, command, timeout=timeout)
+        recovery = os.environ.get('QDRANT_MEMORY_EMBED_RECOVERY_DIR')
+        return remote_embed(inputs, command, timeout=timeout, retry_dir=Path(recovery) if recovery else None)
     except (ValueError, TypeError, KeyError, HandoffError):
         raise HandoffError('Queued embedding unavailable; writer checkpoint unchanged') from None
 
@@ -574,7 +629,11 @@ def main():
             with Queue(args.db) as queue:
                 state = queue.db.execute('SELECT state FROM jobs WHERE id=?', (job_id,)).fetchone()['state']
             if state in ('pending', 'retry', 'running'):
-                _start_worker(args.db)
+                try:
+                    _start_worker(args.db)
+                except (HandoffError, OSError, subprocess.SubprocessError):
+                    # The job is durable; the caller can repeat submission by digest.
+                    return 75
             print(json.dumps({'job_id': job_id}))
         elif args.action == 'worker':
             worker(args.db)
