@@ -14,6 +14,10 @@ HTTP 429 during the native delegation check and remains disabled. See the
 [Gemini result](../changes/2026-12-03-hermes-gemini-analyst.md) and
 [remaining acceptance checks](../plans/hermes-native-delegation-acceptance.md).
 
+The [context-efficiency change record](../changes/2026-12-04-hermes-context-efficiency.md)
+describes bounded terminal evidence and continuation after a verified native
+Kanban and Git milestone in the ordinary coordinator entry point.
+
 ## Production acceptance — 2026-12-01
 
 Native board `hermes-reliability-closeout` tracks parent `t_61ee3491`. The bounded pilot cards are `t_3e1e45ce` (implement and commit a read-only `ops-readiness` help improvement), `t_d7aa9589` (recover the Git handoff in a fresh worker and verify after one recoverable error), and `t_d60b7760` (verify the chain). The production cards track coordinator acceptance. Worker execution runs on a disposable board with equivalent dependencies. The earlier `hermes-execution-pilot` used supervised handoffs. A separate offline test exercised native dispatch, a standalone Git commit and task completion at UID 28081; it used a fixture in place of model inference.

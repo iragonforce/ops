@@ -14076,6 +14076,32 @@
     },
     {
       "host": "nexus",
+      "target": "/srv/containers/data/hermes/data/plugins/context-efficiency/__init__.py",
+      "source": "shared/hermes/context-efficiency/__init__.py",
+      "baseline_sha256": null,
+      "allow_create": true,
+      "mode": 384,
+      "uid": 10000,
+      "gid": 10000,
+      "deployed": false,
+      "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
+      "purpose": "Bound terminal output and select fresh provider context after an accepted project checkpoint."
+    },
+    {
+      "host": "nexus",
+      "target": "/srv/containers/data/hermes/data/plugins/context-efficiency/plugin.yaml",
+      "source": "shared/hermes/context-efficiency/plugin.yaml",
+      "baseline_sha256": null,
+      "allow_create": true,
+      "mode": 384,
+      "uid": 10000,
+      "gid": 10000,
+      "deployed": false,
+      "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
+      "purpose": "Declare the optional Nexus coordinator context-efficiency plugin."
+    },
+    {
+      "host": "nexus",
       "target": "/srv/containers/data/hermes/data/profiles/tensor-analyst/config.yaml",
       "source": "hosts/nexus/files/srv/containers/compose/hermes/profiles/tensor-analyst/config.yaml",
       "baseline_sha256": null,
