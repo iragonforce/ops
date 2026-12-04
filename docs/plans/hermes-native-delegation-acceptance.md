@@ -1,0 +1,72 @@
+# Nexus Hermes delegation acceptance
+
+Test the owner-supplied Minecraft task only after the owner supplies it. Use the
+normal Nexus Hermes entry point, with Codex as coordinator. Freeze comparable
+input, source revisions, permissions and acceptance criteria before starting.
+Use read-only or disposable counterparts when repeating work would affect the
+live Minecraft server. Run one independent continuation fixture at a durable
+Kanban and Git checkpoint.
+
+## Entry points
+
+| Surface | Evidence required |
+| --- | --- |
+| Ordinary CLI and TUI | From a new ordinary session, request a factual analysis without naming a model or delegation mechanism. Observe native dispatch, independently checked evidence, and final coordinator responsibility. Check that the coordinator continues when Tensor reports pending or unavailable. |
+| One-shot and resumed sessions | Run the ordinary one-shot entry against the same bounded fixture. Resume a post-activation session and verify its pinned tool schema. Pre-activation sessions may retain their previous tool schema. |
+| Gateway and Photon | Check gateway tool advertisement and ask the same bounded question in an authorized ordinary conversation. Confirm the actual result and parent continuation arrive in that conversation. Gateway health and plugin registration cover startup. |
+| Plan and approved execution | Confirm read-only planning on an ordinary session. The installed prompt-only plan mode provides no trusted execution-approval callback. Preserve the existing review boundary and leave automatic approved-plan execution unsupported. |
+| Scheduled jobs | Confirm each scoped job's actual route, toolset, output and schedule. The native cron runner joins children. Keep ordinary scheduled work on its configured deterministic or approved cheaper path. |
+
+For each applicable surface, record the Hermes image ID, plugin revision,
+route, native session or delegated completion proof, outcome, and fallback.
+
+## Codex allowance comparison
+
+1. Pick comparable deterministic, Git-backed, long-evidence, implementation,
+   multi-source, interruption and scheduled-task cases. The supplied Minecraft
+   task is the primary quality case. Give both arms the same source and safety
+   limits, Codex model and equivalent fresh starting context. Leave the default
+   coordinator in place. The baseline uses Codex and deterministic tools with
+   analyst delegation unavailable. The comparison uses normal automatic
+   routing. Control execution order and distinguish cold and warm cache runs.
+2. On the actual Hermes Codex login, take
+   `hermes usage --provider openai-codex --json` snapshots before and after
+   each arm. Record fetched time, provider, usage-window labels, percentages
+   and reset boundaries. Compare deltas only within the same reset window
+   and with other account activity excluded or attributed. Bracket the final
+   continuation and any retries. If rounding, unrelated traffic, or a reset
+   makes a delta ambiguous, report that allowance result as inconclusive.
+3. Attribute per-model usage with the read-only Hermes state database after
+   its accounting writes drain. Include root sessions, descendant sessions,
+   compression segments and any fresh recovery roots from the Kanban card.
+   Record noncached input, cache reads, cache writes, output, reasoning and
+   API calls independently. Reasoning can be included in output, so keep it
+   out of a summed token total. Compare against session totals for any
+   unattributed accounting. Provider-account deltas are the allowance measure.
+4. Record wall time, specialist latency or queue delay, retries, fallback,
+   owner action and the verified acceptance outcome. For local inference
+   record completed job count and elapsed GPU workload where available.
+   Retain aggregate values and evidence references. Keep raw prompts, private
+   source material, and authentication out of acceptance records.
+
+The installed v0.23.6 schema supports this read-only aggregation. Bind the
+root and any independent recovery root in place of the two parameters. Use
+`NULL` for an unused recovery root.
+
+```sql
+WITH RECURSIVE lineage(id) AS (
+    SELECT id FROM sessions WHERE id IN (:root, :recovery_root)
+    UNION
+    SELECT s.id FROM sessions s JOIN lineage p ON s.parent_session_id = p.id
+)
+SELECT u.billing_provider, u.model, u.task,
+       SUM(u.api_call_count) AS calls,
+       SUM(u.input_tokens) AS noncached_input,
+       SUM(u.cache_read_tokens) AS cache_read,
+       SUM(u.cache_write_tokens) AS cache_write,
+       SUM(u.output_tokens) AS output,
+       SUM(u.reasoning_tokens) AS reasoning
+FROM session_model_usage u JOIN lineage l ON l.id = u.session_id
+GROUP BY u.billing_provider, u.model, u.task
+ORDER BY u.billing_provider, u.model, u.task;
+```
