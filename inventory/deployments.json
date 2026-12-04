@@ -14083,9 +14083,11 @@
       "mode": 384,
       "uid": 10000,
       "gid": 10000,
-      "deployed": false,
+      "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
-      "purpose": "Bound terminal output and select fresh provider context after an accepted project checkpoint."
+      "purpose": "Bound terminal output and select fresh provider context after an accepted project checkpoint.",
+      "deployed_sha256": "5842b54833634f6770879dcd7006f08b69e673638b18fa4141718d3f6911e21f",
+      "verified_at": "2026-12-04"
     },
     {
       "host": "nexus",
@@ -14096,9 +14098,11 @@
       "mode": 384,
       "uid": 10000,
       "gid": 10000,
-      "deployed": false,
+      "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
-      "purpose": "Declare the optional Nexus coordinator context-efficiency plugin."
+      "purpose": "Declare the optional Nexus coordinator context-efficiency plugin.",
+      "deployed_sha256": "e9e10722f1a1c53c9a117e17d48fc9bcd1fe73ccc15735ef886dd35a09b4975c",
+      "verified_at": "2026-12-04"
     },
     {
       "host": "nexus",

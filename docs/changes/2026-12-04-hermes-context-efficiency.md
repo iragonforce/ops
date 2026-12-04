@@ -75,6 +75,15 @@ home.
 
 ## Deployment and rollback
 
+Source revision `0b3af89` was installed in the Nexus default profile.
+The existing v0.23.6 gateway loaded the terminal transform alongside the
+Photon, Qdrant session-close, and Advanced Delegation plugins while retaining
+its process and served profiles. Independent readback verified the installed
+source digests, the single config change, gateway health, and five readable
+Kanban boards. The Qdrant timer and path units and the Tensor worker remained
+active. The no-network gateway rehearsal loaded, disabled, and reloaded the
+plugin on the same process. Production verification used no model requests.
+
 Use the default coordinator profile only. The owned plugin directory installs
 under `/opt/data/plugins/context-efficiency`. Append only
 `context-efficiency` to `plugins.enabled` in the effective runtime
@@ -87,6 +96,9 @@ For rollback, remove `context-efficiency` from `plugins.enabled`, then
 reload the same profile via the control socket. Preserve the plugin's archived
 terminal outputs and the Kanban and session records. Existing session
 snapshots can retain the prompt section until a new snapshot is built.
+The protected configuration preimage is
+`/opt/data/backups/context-efficiency/config.yaml.pre-activation` (mode 0600).
+Use it for review. Revert only the opt-in when other settings have changed.
 
 ## Metered follow-up
 
