@@ -28,6 +28,19 @@ GIT_REPOSITORY_ENV = frozenset({
     "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
     "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
 })
+OPS_ORIGINS = frozenset({
+    "https://github.com/iragonforce/ops.git", "git@github.com:iragonforce/ops.git",
+})
+OPS_REF = "refs/remotes/origin/consolidate"
+MILESTONE_PATH = re.compile(r"docs/changes/[a-z0-9][a-z0-9_.-]*\.md")
+MILESTONE_FENCE = "```json context-handoff"
+MILESTONE_BYTES = 32 * 1024
+MILESTONE_LISTS = ("requirements", "constraints", "approvals", "verified", "outstanding")
+UNSETTLED_STATES = frozenset({
+    "pending", "queued", "running", "in_progress", "submitted", "dispatched", "accepted",
+    "pending_approval", "yielded_to_background", "timeout", "timed_out", "interrupted",
+    "cancelled", "canceled", "unknown", "uncertain", "in_flight", "started", "retrying",
+})
 
 
 def _ordinary_session():
@@ -35,13 +48,14 @@ def _ordinary_session():
     return not is_delegated_child_context() and not os.environ.get("HERMES_KANBAN_TASK")
 
 
-def _private_spill_read(path, directory):
-    if path.parent != directory or not re.fullmatch(r"out-[\d-]+-[0-9a-f]+\.log", path.name):
+def _private_spill_read(path, directory, *, pattern=r"out-[\d-]+-[0-9a-f]+\.log", max_bytes=None):
+    if path.parent != directory or not re.fullmatch(pattern, path.name):
         raise ValueError("Unexpected terminal spill path")
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, "r", encoding="utf-8") as stream:
         info = os.fstat(stream.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077
+                or max_bytes is not None and info.st_size > max_bytes):
             raise ValueError("Terminal spill must be a private regular file")
         return stream.read()
 
@@ -246,6 +260,202 @@ def _pinned_sources_exist(checkpoint):
     return True
 
 
+def _git_command(repo, *args):
+    env = {key: value for key, value in os.environ.items() if key not in GIT_REPOSITORY_ENV}
+    env["GIT_NO_LAZY_FETCH"] = "1"
+    env["GIT_NO_REPLACE_OBJECTS"] = "1"
+    return subprocess.check_output(
+        ["/usr/bin/git", "--no-pager", "-C", str(repo), *args],
+        env=env, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2,
+    )
+
+
+def _git_blob(repo, target, limit):
+    size = int(_git_command(repo, "cat-file", "-s", target))
+    if not 0 < size <= limit:
+        raise ValueError("Invalid milestone blob size")
+    return _git_command(repo, "cat-file", "blob", target).decode()
+
+
+def _unique_json_object(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("Duplicate checkpoint field")
+    return result
+
+
+def _read_git_milestone(repo, revision, path, receipt):
+    tip = ("rev-parse", "--verify", f"{OPS_REF}^{{commit}}")
+    if (_git_command(repo, "rev-parse", "--show-toplevel").decode().strip() != str(repo)
+            or _git_command(repo, "config", "--local", "--get-all", "remote.origin.url").decode().strip()
+            not in OPS_ORIGINS
+            or _git_command(repo, *tip).decode().strip() != revision
+            or not _git_command(repo, "diff-tree", "--root", "-m", "--first-parent", "--no-commit-id",
+                                "--name-only", "-r", revision, "--", path).strip()):
+        return None
+    record = _git_blob(repo, f"{revision}:{path}", MILESTONE_BYTES)
+    if record.strip() != receipt.strip() or record.splitlines().count(MILESTONE_FENCE) != 1:
+        return None
+    block = re.search(r"(?m)^" + re.escape(MILESTONE_FENCE) + r"\n([\s\S]*?)\n```$", record)
+    if not block or len(block[1].encode()) > CHECKPOINT_BYTES:
+        return None
+    checkpoint = json.loads(block[1], object_pairs_hook=_unique_json_object)
+    fields = {"milestone", "objective", "next_action", "operation_state", "evidence", *MILESTONE_LISTS}
+    if (not isinstance(checkpoint, dict) or checkpoint.keys() != fields
+            or checkpoint["operation_state"] != "settled"):
+        return None
+    for key in ("milestone", "objective", "next_action"):
+        if not isinstance(checkpoint[key], str) or not checkpoint[key].strip():
+            return None
+    for key in MILESTONE_LISTS:
+        values = checkpoint[key]
+        if not isinstance(values, list) or not values or not all(
+            isinstance(value, str) and value.strip() for value in values
+        ):
+            return None
+    evidence = checkpoint["evidence"]
+    if not isinstance(evidence, list) or not 1 <= len(evidence) <= 8:
+        return None
+    for citation in evidence:
+        if not isinstance(citation, dict) or citation.keys() != {"path", "line", "text"}:
+            return None
+        source, line, expected = citation["path"], citation["line"], citation["text"]
+        if (not isinstance(source, str) or not source or source == path or PurePosixPath(source).is_absolute()
+                or ".." in PurePosixPath(source).parts or any(ord(c) < 32 for c in source)
+                or type(line) is not int or line < 1 or not isinstance(expected, str) or not expected.strip()):
+            return None
+        lines = _git_blob(repo, f"{revision}:{source}", 256 * 1024).splitlines()
+        if line > len(lines) or lines[line - 1] != expected:
+            return None
+    return checkpoint if _git_command(repo, *tip).decode().strip() == revision else None
+
+
+def _settled_call(call, output):
+    """Unknown execution outcomes stay visible in the full request."""
+    args = _json_object(call.get("arguments"))
+    name = call.get("name")
+    raw = output.get("output")
+    if not isinstance(raw, str):
+        return False
+    # Native annotations can follow a terminal's leading JSON object.
+    try:
+        report = json.JSONDecoder().raw_decode(raw.lstrip())[0]
+    except ValueError:
+        report = {}
+    message = report if isinstance(report, str) else raw
+    if not isinstance(report, dict):
+        report = {}
+    if (args.get("background") or args.get("async") or report.get("approval_pending")
+            or report.get("timed_out") or report.get("hermes_timed_out")
+            or str(report.get("status", "")).lower() in UNSETTLED_STATES
+            or str(report.get("state", "")).lower() in UNSETTLED_STATES
+            or message.lstrip().startswith(
+                ("Error executing tool", "[Tool execution cancelled", "[Orphan recovery:")
+            )):
+        return False
+    if name == "terminal":
+        code = report.get("exit_code")
+        return type(code) is int and 0 <= code < 128 and code != 124 and not report.get("error")
+    return True
+
+
+def _git_readback(call, output, repo):
+    if call.get("name") != "terminal":
+        return None
+    arguments = _json_object(call.get("arguments"))
+    command = arguments.get("command")
+    if not isinstance(command, str) or not command.startswith("git --no-pager -C "):
+        return None
+    argv = shlex.split(command)
+    if len(argv) != 6 or argv[:5] != ["git", "--no-pager", "-C", str(repo), "show"]:
+        return None
+    revision, _, path = argv[5].partition(":")
+    if not COMMIT.fullmatch(revision) or not MILESTONE_PATH.fullmatch(path) or shlex.join(argv) != command:
+        return None
+    receipt = _json_object(output.get("output"))
+    stdout = receipt.get("output")
+    if receipt.get("exit_code") != 0 or not isinstance(stdout, str):
+        return None
+    return revision, path, receipt
+
+
+def _full_git_readback(receipt):
+    reference = receipt.get("full_output_path")
+    if reference is None:
+        return receipt["output"]
+    from hermes_constants import get_hermes_home
+    from session_rules.media import SPILLOVER_SUBDIR
+
+    home = get_hermes_home().resolve()
+    directory = home / SPILLOVER_SUBDIR
+    if directory.resolve() != directory:
+        raise ValueError("Unexpected milestone archive directory")
+    return _private_spill_read(
+        Path(reference), directory, pattern=r"terminal-[a-f0-9]{32}\.txt", max_bytes=MILESTONE_BYTES,
+    )
+
+
+def _select_git_context(request, items, prefix, session_id):
+    from agent.redact import redact_sensitive_text
+    from hermes_constants import get_hermes_home
+
+    try:
+        repo = (get_hermes_home() / "workspace" / "ops").resolve(strict=True)
+        pending = {}
+        seen = set()
+        receipts = {}
+        users = []
+        history_bytes = 0
+        last_receipt = None
+        for index in range(prefix, len(items)):
+            item = items[index]
+            kind = item.get("type")
+            if item.get("role") == "user":
+                users.append(item)
+            if kind == "function_call":
+                call_id = item.get("call_id")
+                if not isinstance(call_id, str) or not call_id or call_id in seen:
+                    return None
+                seen.add(call_id)
+                pending[call_id] = (index, item)
+            elif kind == "function_call_output":
+                position, call = pending.pop(item.get("call_id"), (None, None))
+                if call is None or not _settled_call(call, item):
+                    return None
+                # A receipt must be the sole call/result pair in its round.
+                if (history_bytes >= HISTORY_BYTES and users and not pending and position == index - 1
+                        and (position == prefix or items[position - 1].get("type") != "function_call")
+                        and (index + 1 == len(items) or items[index + 1].get("type") != "function_call_output")
+                        and (readback := _git_readback(call, item, repo))):
+                    revision, path, receipt = readback
+                    receipts.setdefault(revision, set()).add(path)
+                    last_receipt = index, len(users), revision, path, receipt
+                history_bytes += len(item["output"].encode())
+        if pending or last_receipt is None:
+            return None
+        index, user_count, revision, path, receipt = last_receipt
+        if len(receipts[revision]) != 1:
+            return None
+        checkpoint = _read_git_milestone(repo, revision, path, _full_git_readback(receipt))
+        if checkpoint is None:
+            return None
+    except (OSError, TypeError, ValueError, subprocess.SubprocessError):
+        return None
+
+    record = redact_sensitive_text(json.dumps(checkpoint, ensure_ascii=False), force=True,
+                                   redact_url_credentials=True)
+    marker = {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": (
+        f"Accepted Git checkpoint iragonforce/ops {OPS_REF} {revision}:{path}. "
+        "Verify the cited Git evidence and reconcile Git and live state before repeating any uncertain "
+        "operation. Honor the preserved user instructions and approval boundaries. Continue with the "
+        "recorded next action in this session. Do not replay verified work.\n" + record
+    )}]}
+    key = sha256(f"{request.get('prompt_cache_key') or session_id}:git:{revision}:{path}".encode()).hexdigest()[:48]
+    return {"request": {**request, "input": [*items[:prefix], *users[:user_count], marker, *items[index + 1:]],
+                        "prompt_cache_key": key},
+            "source": "context-efficiency", "reason": "verified Git milestone"}
+
+
 def select_project_context(*, request, api_mode, session_id, **_):
     """Start a new provider context while the ordinary session keeps its durable transcript."""
     if api_mode != "codex_responses" or not session_id or request.get("previous_response_id"):
@@ -288,7 +498,7 @@ def select_project_context(*, request, api_mode, session_id, **_):
         if completion := _completion_receipt(call, output):
             candidate = (index + 2, last_user, *completion)
     if candidate is None:
-        return None
+        return _select_git_context(request, items, prefix, session_id)
     keep_from, prior_user, args, receipt = candidate
     try:
         accepted = _durable_checkpoint(args, receipt)
@@ -330,5 +540,19 @@ def register(ctx):
         "commit), paths (repo-relative), and optional evidence (private terminal archive paths). Use lists of "
         "strings for requirements, decisions, completed, outstanding, paths and evidence. Record exact citations "
         "and verified effects so the next stage can continue without replaying work.",
+        max_chars=1_200,
+    )
+    ctx.register_system_prompt_section(
+        "git-milestone",
+        "For a separable verified infrastructure milestone with work remaining, use the Git checkpoint "
+        "in ops instead of creating cards just to change context. See docs/current/hermes-git-context-handoff.md "
+        "in the authoritative ops checkout for the schema. In the existing change record add one "
+        "```json context-handoff block. Include the original objective, requirements, constraints, approvals, "
+        "verified results with pinned line evidence, outstanding work and next action. Record operation_state "
+        "as settled only after checking that all operations finished and their outcomes are reconciled. "
+        "Keep secrets and transcripts out of Git. Once the record is published and the authoritative checkout's "
+        "origin/consolidate is refreshed, use a standalone terminal call with the full published SHA: "
+        "git --no-pager -C /opt/data/workspace/ops show SHA:docs/changes/RECORD.md. The same session will "
+        "continue. Never repeat an uncertain operation without reconciling Git and live state.",
         max_chars=1_200,
     )

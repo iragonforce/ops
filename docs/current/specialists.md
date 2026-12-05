@@ -14,9 +14,11 @@ HTTP 429 during the native delegation check and remains disabled. See the
 [Gemini result](../changes/2026-12-03-hermes-gemini-analyst.md) and
 [remaining acceptance checks](../plans/hermes-native-delegation-acceptance.md).
 
-The [context-efficiency change record](../changes/2026-12-04-hermes-context-efficiency.md)
-describes bounded terminal evidence and continuation after a verified native
-Kanban and Git milestone in the ordinary coordinator entry point.
+The ordinary coordinator uses bounded terminal evidence and can continue
+from a [published Ops milestone](hermes-git-context-handoff.md) in the same
+session. The existing
+[native Kanban completion path](../changes/2026-12-04-hermes-context-efficiency.md)
+remains available for board-tracked work.
 
 ## Production acceptance — 2026-12-01
 

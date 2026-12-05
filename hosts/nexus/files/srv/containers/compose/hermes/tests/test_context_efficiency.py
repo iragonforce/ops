@@ -50,11 +50,11 @@ def response_text(value):
 
 
 class ProjectFixture:
-    def __init__(self, home):
+    def __init__(self, home, git_handoff=False):
         self.home = home
         assert kb.kanban_home() == home
-        self.repo = home / "workspace"
-        self.repo.mkdir()
+        self.repo = home / "workspace" / "ops" if git_handoff else home / "workspace"
+        self.repo.mkdir(parents=True)
         git(self.repo, "init", "-q")
         git(self.repo, "config", "user.email", "fixture@example.invalid")
         git(self.repo, "config", "user.name", "Offline Fixture")
@@ -63,6 +63,22 @@ class ProjectFixture:
         git(self.repo, "commit", "-qm", "Verified service evidence")
         self.revision = git(self.repo, "rev-parse", "HEAD")
         (self.repo / "service.txt").write_text("PORT=99999\n")
+        if git_handoff:
+            git(self.repo, "remote", "add", "origin", "https://github.com/iragonforce/ops.git")
+            self.record_path = "docs/changes/2026-12-05-fixture.md"
+            self.git_checkpoint = {
+                "milestone": "Service verified",
+                "objective": "Verify the service and determine its confirmed port",
+                "requirements": ["Cite pinned evidence"],
+                "constraints": ["Preserve the checkout", "Perform the operation only once"],
+                "approvals": ["The fixture authorizes the completed operation and read-only follow-up"],
+                "verified": ["The synthetic operation was applied exactly once"],
+                "evidence": [{"path": "service.txt", "line": 1, "text": "PORT=25565"}],
+                "outstanding": ["Confirm the port and report the recorded incident"],
+                "next_action": "Read the committed port",
+                "operation_state": "settled",
+            }
+            self.commit_git_checkpoint(leading="Published project detail\n" * 220 if git_handoff == "long" else "")
         kbc.init_db(board="default")
         with closing(kbc.connect(board="default")) as conn:
             self.first = kb.create_task(conn, title="Verify prior change")
@@ -85,6 +101,22 @@ class ProjectFixture:
             kb.complete_task(conn, self.first, summary="Verified prior change",
                              metadata=self.arguments["metadata"])
             return {"ok": True, "task_id": self.first, "run_id": kb.latest_run(conn, self.first).id}
+
+    def commit_git_checkpoint(self, record=None, leading=""):
+        record = record if record is not None else "Fixture milestone\n\n```json context-handoff\n" + json.dumps(
+            self.git_checkpoint
+        ) + "\n```\n"
+        path = self.repo / self.record_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(leading + record)
+        git(self.repo, "add", self.record_path)
+        git(self.repo, "commit", "-qm", "Record verified milestone")
+        self.revision = git(self.repo, "rev-parse", "HEAD")
+        git(self.repo, "update-ref", "refs/remotes/origin/consolidate", self.revision)
+
+    def git_readback(self):
+        return shlex.join(["git", "--no-pager", "-C", str(self.repo), "show",
+                           f"{self.revision}:{self.record_path}"])
 
 
 class LoopbackResponses(BaseHTTPRequestHandler):
@@ -122,7 +154,9 @@ class LoopbackResponses(BaseHTTPRequestHandler):
             if self.server.optimized:
                 terminal_output = next(value for value in results if "full_output_path" in value)
                 fixture.checkpoint["evidence"] = [json.loads(terminal_output)["full_output_path"]]
-            if self.server.use_cli_completion:
+            if self.server.git_handoff:
+                item = terminal(fixture.git_readback())
+            elif self.server.use_cli_completion:
                 item = terminal(shlex.join([
                     HERMES, "kanban", "--board", args["board"], "complete", args["task_id"],
                     "--summary", args["summary"], "--metadata", json.dumps(args["metadata"]),
@@ -248,6 +282,87 @@ class ContextEfficiencyTests(unittest.TestCase):
         self.assertIn("Accepted Kanban checkpoint", json.dumps(requests[7]))
         self.assertNotIn("PRIOR_STAGE_HISTORY", json.dumps(requests[7]))
 
+    def test_git_tui_gateway_roundtrip(self):
+        requests = []
+        for mode in ("baseline", "optimized"):
+            home = self.home / mode
+            home.mkdir()
+            token = set_hermes_home_override(home)
+            try:
+                with patch.dict(os.environ, {"HERMES_KANBAN_HOME": str(home)}):
+                    requests.append(self._run_roundtrip(home, mode, tui=True, git_handoff="long"))
+            finally:
+                reset_hermes_home_override(token)
+        untrimmed, selected = requests
+        sizes = [len(json.dumps(x[7], separators=(",", ":")).encode()) for x in (untrimmed, selected)]
+        print(f"Git milestone first continuation request bytes: {sizes[0]} -> {sizes[1]}")
+        totals = [sum(len(json.dumps(request, separators=(",", ":")).encode()) for request in run)
+                  for run in (untrimmed, selected)]
+        print(f"Git milestone total request bytes: {totals[0]} -> {totals[1]}")
+        self.assertLess(sizes[1], sizes[0] // 3)
+        self.assertIn("Accepted Git checkpoint", json.dumps(selected[7]))
+        self.assertIn("Finish the approved two-stage fixture.", json.dumps(selected[7]))
+        self.assertIn("Perform the operation only once", json.dumps(selected[7]))
+        self.assertIn("Read the committed port", json.dumps(selected[7]))
+        self.assertIn("docs/current/hermes-git-context-handoff.md", json.dumps(selected[6]))
+        self.assertNotEqual(selected[6]["prompt_cache_key"], selected[7]["prompt_cache_key"])
+        self.assertNotIn("PRIOR_STAGE_HISTORY", json.dumps(selected[7]))
+
+    def test_git_checkpoint_validation_and_unsettled_effects(self):
+        fixture = ProjectFixture(self.home, git_handoff=True)
+        user = {"type": "message", "role": "user", "content": "Original objective"}
+        steer = {"type": "message", "role": "user", "content": "Preserve user data"}
+        old = tool_call(1, "terminal", {"command": "foreground operation"})
+        settled = output_item("call_1", {"exit_code": 0, "output": "a" * plugin.HISTORY_BYTES})
+
+        def select(*, earlier=(old, settled), command=None, body=None, tail=()):
+            call = tool_call(2, "terminal", {"command": command or fixture.git_readback()})
+            receipt = output_item("call_2", {"exit_code": 0, "output": body if body is not None else git(
+                fixture.repo, "show", f"{fixture.revision}:{fixture.record_path}"
+            )})
+            request = {"input": [user, *earlier, steer, call, receipt, *tail], "prompt_cache_key": "old"}
+            return plugin.select_project_context(request=request, api_mode="codex_responses", session_id="git-test")
+
+        self.assertEqual(select()["request"]["input"][:2], [user, steer])
+        self.assertIsNone(select(earlier=(old, output_item("call_1", {"exit_code": 0, "output": "brief"}))))
+        self.assertIsNone(select(command="git push origin consolidate"))
+        self.assertIsNone(select(command=fixture.git_readback().replace(fixture.revision, fixture.revision[:8])))
+        self.assertIsNone(select(body="Uncommitted replacement"))
+        for uncertain in ({"exit_code": 124}, {"exit_code": None, "status": "yielded_to_background"},
+                          {"exit_code": 0, "status": "pending"}):
+            with self.subTest(uncertain=uncertain):
+                self.assertIsNone(select(earlier=(old, output_item("call_1", {
+                    **uncertain, "output": "a" * plugin.HISTORY_BYTES,
+                }))))
+        self.assertIsNone(select(tail=(tool_call(3, "terminal", {"command": "In flight"}),)))
+        orphan = tool_call(3, "write_file", {"path": "possible-side-effect"})
+        self.assertIsNone(select(tail=(orphan, output_item(
+            "call_3", "[Orphan recovery: interrupted side-effecting tool may have executed]"
+        ))))
+        git(fixture.repo, "remote", "set-url", "origin", "https://example.invalid/ops.git")
+        self.assertIsNone(select())
+        git(fixture.repo, "remote", "set-url", "origin", "https://github.com/iragonforce/ops.git")
+        git(fixture.repo, "update-ref", "refs/remotes/origin/consolidate", "HEAD^")
+        self.assertIsNone(select())
+        (fixture.repo / fixture.record_path).write_text("dirty change")
+        git(fixture.repo, "update-ref", "refs/remotes/origin/consolidate", fixture.revision)
+        self.assertIsNotNone(select())
+        git(fixture.repo, "commit", "--allow-empty", "-qm", "Unrelated change")
+        fixture.revision = git(fixture.repo, "rev-parse", "HEAD")
+        git(fixture.repo, "update-ref", "refs/remotes/origin/consolidate", fixture.revision)
+        self.assertIsNone(select())
+        fixture.git_checkpoint["evidence"][0]["text"] = "PORT=99999"
+        fixture.commit_git_checkpoint()
+        self.assertIsNone(select())
+        fixture.git_checkpoint["evidence"][0]["text"] = "PORT=25565"
+        del fixture.git_checkpoint["approvals"]
+        fixture.commit_git_checkpoint()
+        self.assertIsNone(select())
+        fixture.git_checkpoint["approvals"] = ["Continue read-only"]
+        record = "```json context-handoff\n" + json.dumps(fixture.git_checkpoint) + "\n```\n"
+        fixture.commit_git_checkpoint(record + record)
+        self.assertIsNone(select())
+
     def _run_tui(self, fixture, env):
         events = Queue()
         with (fixture.home / "tui-stderr.log").open("w+") as stderr, subprocess.Popen(
@@ -295,8 +410,8 @@ class ContextEfficiencyTests(unittest.TestCase):
                 except subprocess.TimeoutExpired:
                     process.kill()
 
-    def _run_roundtrip(self, home, mode, tui=False):
-        fixture = ProjectFixture(home)
+    def _run_roundtrip(self, home, mode, tui=False, git_handoff=False):
+        fixture = ProjectFixture(home, git_handoff=git_handoff)
         original = "".join(f"incident L{n:03d} " + "x" * 100 + "\n" for n in range(1, 361))
         lines = original.splitlines(keepends=True)
         lines[201] = "INCIDENT=TCP_REFUSED\n"
@@ -310,6 +425,7 @@ class ContextEfficiencyTests(unittest.TestCase):
             responder.fixture = fixture
             responder.optimized = mode == "optimized"
             responder.use_cli_completion = tui
+            responder.git_handoff = git_handoff
             responder.requests = []
             Thread(target=responder.serve_forever, daemon=True).start()
             (home / "config.yaml").write_text(
@@ -351,18 +467,26 @@ class ContextEfficiencyTests(unittest.TestCase):
                 evidence = Path(json.loads(terminal["output"])["full_output_path"])
                 self.assertEqual(evidence.read_text(), original)
                 self.assertEqual(evidence.stat().st_mode & 0o777, 0o600)
-            with closing(kbc.connect(board="default")) as conn:
-                self.assertEqual(
-                    kb.get_task(conn, fixture.first).status, "done",
-                    [(i.get("name"), i.get("output", "")[:700])
-                     for i in responder.requests[7]["input"][-3:]],
-                )
-                self.assertEqual(len(kb.list_runs(conn, fixture.first)), 1)
-                self.assertIn("outstanding", kb.latest_run(conn, fixture.first).metadata["context_handoff"])
+            if not git_handoff:
+                with closing(kbc.connect(board="default")) as conn:
+                    self._assert_kanban_run(conn, fixture, responder)
             with closing(sqlite3.connect(home / "state.db")) as db:
                 count = db.execute(
                     "select count(distinct session_id) from messages where content like ? or content like ?",
                     ("%PRIOR_STAGE_HISTORY%", "%CONFIRMED | PORT=25565%"),
                 ).fetchone()[0]
                 self.assertEqual(count, 1)
+                retained = db.execute(
+                    "select count(*) from messages where content like ?", ("%PRIOR_STAGE_HISTORY%",)
+                ).fetchone()[0]
+                self.assertGreaterEqual(retained, 4)
             return responder.requests
+
+    def _assert_kanban_run(self, conn, fixture, responder):
+        self.assertEqual(
+            kb.get_task(conn, fixture.first).status, "done",
+            [(i.get("name"), i.get("output", "")[:700])
+             for i in responder.requests[7]["input"][-3:]],
+        )
+        self.assertEqual(len(kb.list_runs(conn, fixture.first)), 1)
+        self.assertIn("outstanding", kb.latest_run(conn, fixture.first).metadata["context_handoff"])
