@@ -5628,8 +5628,8 @@
       "purpose": "Synchronize the configured Wallpaper Engine assets and selection.",
       "group": "scripts",
       "help_added": true,
-      "deployed_sha256": "df8113cc184d79269e66c7f86d2a8914652b030c2cfc730e3b55005d27525ef5",
-      "verified_at": "2026-11-06"
+      "deployed_sha256": "7087c6baea2c4099519456fe506dfaeb7dfc418543c5fe352e992741bd341db6",
+      "verified_at": "2026-12-04"
     },
     {
       "host": "tensor",
@@ -14071,7 +14071,7 @@
       "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "allow_create": false,
-      "deployed_sha256": "204ba83b97030aac41e4258536a5e2dde02aebef389d0e8c80e8c20d2992ceb0",
+      "deployed_sha256": "09eec46fc151f8ddb5efe787f54a5d032777b95797cef41c5fc1cd55a89f7a57",
       "verified_at": "2026-12-04"
     },
     {

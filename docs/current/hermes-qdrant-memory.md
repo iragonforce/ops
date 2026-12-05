@@ -38,7 +38,7 @@ Live acceptance on November 25: the corrected existing service ran inbox, `sync-
 
 An unfiltered `knowledge_search` defaults to current mode. The bridge checks shortlisted `ops` passages from the current docs and entry points against the public checkout's local `origin/consolidate` ref and cites the verified commit. If no passage matches, consult Git directly. Use explicit origin filters and `knowledge_read` for historical evidence, or `current=false` for an unrestricted search. Unchecked ops copies are labelled unverified. Use live checks to confirm deployed state.
 
-The default Nexus coordinator uses current-mode search early in nontrivial investigations of known infrastructure. The [retrieval selection change record](../changes/2026-12-04-hermes-retrieval-selection.md) documents the prompt rule and ordinary-session acceptance.
+The default Nexus coordinator uses one early current-mode search for nontrivial investigations of known infrastructure. When it needs more setup history, it checks Git directly. It uses session history for specific prior observations absent from Git. See the [retrieval and wallpaper latency change record](../changes/2026-12-04-hermes-retrieval-and-wallpaper-latency.md) for acceptance evidence.
 
 ### Check ops-readiness before reconciliation
 
