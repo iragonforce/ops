@@ -14344,6 +14344,46 @@
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "source": "hosts/nexus/files/etc/systemd/system/nfs-server.service.d/20-t7-mount.conf",
       "target": "/etc/systemd/system/nfs-server.service.d/20-t7-mount.conf"
+    },
+    {
+      "host": "nexus",
+      "target": "/usr/local/libexec/craftcontrol-scheduled-backup.py",
+      "source": "hosts/nexus/files/usr/local/libexec/craftcontrol-scheduled-backup.py",
+      "baseline_sha256": null,
+      "allow_create": true,
+      "mode": 420,
+      "deployed": false,
+      "policy": "create only if absent; thereafter require recorded digest"
+    },
+    {
+      "host": "nexus",
+      "target": "/usr/local/sbin/craftcontrol-backup",
+      "source": "hosts/nexus/files/usr/local/sbin/craftcontrol-backup",
+      "baseline_sha256": null,
+      "allow_create": true,
+      "mode": 493,
+      "deployed": false,
+      "policy": "create only if absent; thereafter require recorded digest"
+    },
+    {
+      "host": "nexus",
+      "target": "/etc/systemd/system/craftcontrol-backup.service",
+      "source": "hosts/nexus/files/etc/systemd/system/craftcontrol-backup.service",
+      "baseline_sha256": null,
+      "allow_create": true,
+      "mode": 420,
+      "deployed": false,
+      "policy": "create only if absent; thereafter require recorded digest"
+    },
+    {
+      "host": "nexus",
+      "target": "/etc/systemd/system/craftcontrol-backup.timer",
+      "source": "hosts/nexus/files/etc/systemd/system/craftcontrol-backup.timer",
+      "baseline_sha256": null,
+      "allow_create": true,
+      "mode": 420,
+      "deployed": false,
+      "policy": "create only if absent; thereafter require recorded digest"
     }
   ],
   "excluded": [
