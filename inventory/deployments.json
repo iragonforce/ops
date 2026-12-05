@@ -14086,8 +14086,8 @@
       "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Bound terminal output and select fresh provider context after an accepted project checkpoint.",
-      "deployed_sha256": "5842b54833634f6770879dcd7006f08b69e673638b18fa4141718d3f6911e21f",
-      "verified_at": "2026-12-04"
+      "deployed_sha256": "ed7c0f1b6859663675a8e1a00438f160538ecce62b1702df118765882cc878b4",
+      "verified_at": "2026-12-05"
     },
     {
       "host": "nexus",
