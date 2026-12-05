@@ -1,0 +1,11 @@
+[Unit]
+Description=Back up Minecraft Bedrock through CraftControl twice daily
+
+[Timer]
+OnCalendar=*-*-* 00,12:00:00 America/Toronto
+Persistent=true
+AccuracySec=1min
+Unit=craftcontrol-backup.service
+
+[Install]
+WantedBy=timers.target

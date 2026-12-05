@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Run the deployed CraftControl backup format without changing live mounts.
+set -euo pipefail
+
+DOCKER_BIN="${DOCKER_BIN:-/usr/bin/docker}"
+BACKUP_SOURCE="${BACKUP_SOURCE:-/usr/local/libexec/craftcontrol-scheduled-backup.py}"
+LOCK_FILE="${LOCK_FILE:-/run/lock/craftcontrol-backup.lock}"
+exec 9>"$LOCK_FILE"
+flock -n 9 || { printf 'CraftControl backup already running\n'; exit 0; }
+
+# Suppress identifiers/world names from the journal. pipefail propagates both
+# a failed backup and a malformed response instead of silently pruning.
+"$DOCKER_BIN" exec -i craftcontrol-backend python3 - < "$BACKUP_SOURCE" |
+    python3 -c 'import json, sys; record=json.load(sys.stdin); assert record["ok"] is True; print("CraftControl backup verified; expired sets removed:", record["expired_removed"])'

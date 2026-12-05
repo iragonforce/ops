@@ -1,0 +1,12 @@
+[Unit]
+Description=Create and retain coordinated CraftControl backups
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/craftcontrol-backup
+TimeoutStartSec=2h
+
+[Install]
+WantedBy=multi-user.target
