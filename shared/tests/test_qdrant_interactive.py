@@ -1,0 +1,146 @@
+"""Exercise the interactive MCP boundary and the Tensor queue without inference."""
+import importlib.util
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+from tensor_gpu_embedding import Queue, QueueError, REVISION, canonical, digest, remote_embed, submit, queue_module
+
+spec = importlib.util.spec_from_file_location("interactive_mcp", SCRIPTS / "qdrant-memory-hermes-mcp.py")
+mcp = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mcp)
+
+
+def lookup(**args):
+    return {"jsonrpc": "2.0", "id": "lookup", "method": "tools/call",
+            "params": {"name": "knowledge_search", "arguments": {"query": "backup timer", **args}}}
+
+
+class InteractiveRetrieval(unittest.TestCase):
+    def test_interactive_expiration_does_not_hold_fifo_or_touch_a_writer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "queue.sqlite3"
+            first = submit(db, ["same input"], interactive=True)
+            writer = submit(db, ["same input"])
+            self.assertNotEqual(first, writer)
+            self.assertEqual(submit(db, ["same input"]), writer)
+            with Queue(db) as queue:
+                self.assertEqual(queue.fifo_head()["id"], first)
+                self.assertIsNone(queue.claim("active", "fixture", kinds=("embedding_batch",), fifo=True))
+                self.assertIsNone(queue.claim("idle", "fixture", now=time.time() + 31,
+                                              kinds=("embedding_batch",), fifo=True,
+                                              expected_job_id=first))
+                result = queue.claim("idle", "fixture", now=time.time() + 31,
+                                     kinds=("embedding_batch",), fifo=True)
+                self.assertEqual(result["id"], writer)
+                expired = queue.db.execute("SELECT state, attempts, lease_token FROM jobs WHERE id=?",
+                                           (first,)).fetchone()
+                self.assertEqual(tuple(expired), ("cancelled", 0, None))
+
+    def test_expiry_never_cancels_claimed_work(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "queue.sqlite3"
+            job = submit(db, ["claimed"], interactive=True)
+            with Queue(db) as queue:
+                claim = queue.claim("idle", "fixture", kinds=("embedding_batch",), fifo=True)
+                self.assertEqual(queue.fifo_head(now=time.time() + 31)["state"], "running")
+                with self.assertRaises(QueueError):
+                    queue.transition(job, "cancel")
+                self.assertEqual(queue.finish(job, "fixture", error="fixture_error",
+                                              attempt=claim["attempt"], lease_token=claim["lease_token"]), "failed")
+
+    def test_pending_reply_preserves_id_and_same_process_ping(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "calls"
+            stub = Path(tmp) / "queue.py"
+            stub.write_text(
+                "import json,sys\n"
+                "log,action=sys.argv[1:3]\n"
+                "with open(log,'a') as out: print(action,file=out)\n"
+                "sys.stdin.buffer.read()\n"
+                "print(json.dumps({'job_id':'542c4ee6-fe19-42a7-9e53-6dce6396cde0'} "
+                "if action=='submit-interactive' else {'state':'pending'}))\n"
+            )
+            env = {"QDRANT_MEMORY_EMBED_COMMAND": json.dumps([sys.executable, str(stub), str(log)])}
+            with patch.dict("os.environ", env):
+                start = time.monotonic()
+                run = subprocess.run(
+                    [sys.executable, "-B", str(SCRIPTS / "qdrant-memory-hermes-mcp.py")],
+                    input=json.dumps(lookup(current=False)) + '\n{"jsonrpc":"2.0","id":7,"method":"ping"}\n',
+                    capture_output=True, text=True, timeout=32, check=True,
+                )
+                elapsed = time.monotonic() - start
+            reply, pong = map(json.loads, run.stdout.splitlines())
+            self.assertEqual(reply["id"], "lookup")
+            self.assertEqual(reply["result"]["structuredContent"]["status"], "queue_timeout")
+            self.assertTrue(reply["result"]["isError"])
+            self.assertEqual(pong, {"jsonrpc": "2.0", "id": 7, "result": {}})
+            actions = log.read_text().splitlines()
+            self.assertEqual(actions.count("submit-interactive"), 1)
+            self.assertEqual(set(actions), {"submit-interactive", "result"})
+            self.assertLess(elapsed, 30)
+            print(f"Pending lookup and same-process ping: {elapsed:.2f}s")
+
+    def test_failure_is_distinct_and_does_not_query_qdrant(self):
+        with patch.object(mcp, "interactive_embed", side_effect=mcp.HandoffError("private exception text")), \
+                patch.object(mcp, "post") as post:
+            reply = mcp.dispatch(lookup(current=False))
+        self.assertEqual(reply["id"], "lookup")
+        self.assertEqual(reply["result"]["structuredContent"]["status"], "embedding_failure")
+        self.assertNotIn("private exception", json.dumps(reply))
+        post.assert_not_called()
+
+    def test_completed_embedding_queries_qdrant_and_verifies_git(self):
+        payload = {"origin": "ops", "source": "docs/current/sample.md", "text": "Backup timer"}
+        hit = {"id": "fixture", "score": 1, "payload": payload}
+        with patch.object(mcp, "interactive_embed", return_value=[[0.0] * 4096]), \
+                patch.object(mcp, "published_ops_revision", return_value="a" * 40), \
+                patch.object(mcp, "post", return_value={"result": {"points": [hit]}}) as post, \
+                patch.object(mcp, "matches_ops_source", side_effect=[True, False]) as verify:
+            success = mcp.dispatch(lookup())
+            empty = mcp.dispatch(lookup())
+        self.assertIn("verified_git_commit", json.dumps(success))
+        self.assertFalse(empty["result"]["isError"])
+        self.assertEqual(empty["result"]["structuredContent"]["status"], "no_matches")
+        self.assertEqual(verify.call_count, 2)
+        self.assertEqual(post.call_count, 2)
+
+    def test_end_to_end_deadline_includes_qdrant(self):
+        with patch.object(mcp, "INTERACTIVE_SECONDS", 0.05), \
+                patch.object(mcp, "interactive_embed", return_value=[[0.0] * 4096]), \
+                patch.object(mcp, "post", side_effect=lambda *a, **kw: time.sleep(2)):
+            start = time.monotonic()
+            reply = mcp.dispatch(lookup(current=False))
+            self.assertLess(time.monotonic() - start, 1)
+        self.assertEqual(reply["result"]["structuredContent"]["status"], "retrieval_timeout")
+        self.assertEqual(mcp.dispatch({"id": 8, "method": "ping"})["result"], {})
+
+    def test_durable_writer_resumes_existing_receipt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            inputs = ["writer retry"]
+            job_id = "542c4ee6-fe19-42a7-9e53-6dce6396cde0"
+            key = queue_module.typed_idempotency_key("embedding_batch", REVISION, digest(inputs))
+            for name, content in (("input-", canonical(inputs)), ("ack-", job_id.encode())):
+                path = directory / (name + key)
+                path.write_bytes(content)
+                path.chmod(0o600)
+            recovered = {"revision": REVISION, "digest": digest(inputs), "vectors": [[0.0] * 4096]}
+            complete = subprocess.CompletedProcess([], 0, stdout=json.dumps(recovered).encode())
+            with patch("tensor_gpu_embedding.subprocess.run", return_value=complete) as run:
+                self.assertEqual(remote_embed(inputs, ["fixture"], retry_dir=directory), recovered["vectors"])
+            run.assert_called_once()
+            self.assertEqual(run.call_args.args[0], ["fixture", "result"])
+            self.assertEqual(run.call_args.kwargs["input"], job_id.encode())
+            self.assertEqual(list(directory.iterdir()), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

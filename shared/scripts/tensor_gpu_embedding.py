@@ -56,6 +56,10 @@ class HandoffError(RuntimeError):
     """Fail closed without disclosing protected batch text or vectors."""
 
 
+class EmbeddingQueueTimeout(HandoffError):
+    """The interactive search stopped waiting before an embedding was available."""
+
+
 def canonical(inputs):
     if (not isinstance(inputs, list) or not 1 <= len(inputs) <= MAX_INPUTS
             or any(not isinstance(s, str) or not s or len(s) > MAX_INPUT_CHARS for s in inputs)):
@@ -106,7 +110,7 @@ def read_private(directory, name):
         os.close(fd)
 
 
-def submit(db, inputs):
+def submit(db, inputs, *, interactive=False):
     encoded = canonical(inputs)
     if len(encoded) > MAX_WIRE_BYTES:
         raise HandoffError('Oversized embedding batch')
@@ -114,7 +118,8 @@ def submit(db, inputs):
         ref = 'payload-' + uuid.uuid4().hex
         path = private_file(db.parent, ref, encoded)
         try:
-            job_id, created = queue.submit_typed('embedding_batch', REVISION, digest(inputs), ref)
+            job_id, created = queue.submit_typed('embedding_batch', REVISION, digest(inputs), ref,
+                                                 interactive=interactive)
         except BaseException:
             path.unlink()
             raise
@@ -133,6 +138,7 @@ def result(db, job_id):
     except (ValueError, TypeError):
         raise HandoffError('Invalid job ID') from None
     with Queue(db) as queue:
+        queue.expire_interactive(time.time())
         row = queue.db.execute('SELECT kind,state,operation_revision,input_digest,result_ref FROM jobs WHERE id=?',
                                (job_id,)).fetchone()
         if row is None or row['kind'] != 'embedding_batch' or row['operation_revision'] != REVISION:
@@ -562,7 +568,8 @@ def worker(db):
                                     # Desktop activity can resume during acquisition.
                                     activity = 'idle' if _idle() else 'active'
                                     claim = queue.claim(activity, 'embedding-worker',
-                                                        kinds=('embedding_batch',), fifo=True)
+                                                        kinds=('embedding_batch',), fifo=True,
+                                                        expected_job_id=row['id'])
                                     if claim is not None:
                                         try:
                                             run_admitted(db, claim, _embed_local)
@@ -679,11 +686,58 @@ def writer_embed(inputs, direct):
         raise HandoffError('Queued embedding unavailable; writer checkpoint unchanged') from None
 
 
+def interactive_embed(inputs, *, deadline):
+    """Submit once to Tensor and poll within the caller's monotonic deadline."""
+    try:
+        command = json.loads(os.environ['QDRANT_MEMORY_EMBED_COMMAND'].removeprefix('json:'))
+        if not isinstance(command, list) or not command or any(not isinstance(x, str) or not x for x in command):
+            raise ValueError('invalid command')
+    except (KeyError, TypeError, ValueError):
+        raise HandoffError('Interactive embedding route unavailable') from None
+
+    def invoke(action, payload):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise EmbeddingQueueTimeout()
+        try:
+            proc = subprocess.run([*command, action], input=payload, capture_output=True,
+                                  timeout=min(10, remaining), check=True)
+            value = json.loads(proc.stdout) if len(proc.stdout) <= MAX_RESULT_BYTES else None
+            if not isinstance(value, dict):
+                raise ValueError('invalid result')
+            return value
+        except subprocess.TimeoutExpired:
+            if time.monotonic() >= deadline:
+                raise EmbeddingQueueTimeout() from None
+            raise HandoffError('Tensor embedding transport timed out') from None
+        except (OSError, ValueError, subprocess.CalledProcessError):
+            raise HandoffError('Tensor embedding transport or job failed') from None
+
+    encoded = canonical(inputs)
+    job_id = invoke('submit-interactive', encoded).get('job_id')
+    try:
+        if str(uuid.UUID(job_id)) != job_id:
+            raise ValueError('invalid ID')
+    except (AttributeError, TypeError, ValueError):
+        raise HandoffError('Invalid Tensor embedding receipt') from None
+    while True:
+        response = invoke('result', job_id.encode())
+        if response.get('state') == 'pending':
+            time.sleep(min(1, max(0, deadline - time.monotonic())))
+            continue
+        if response.get('revision') != REVISION or response.get('digest') != digest(inputs):
+            raise HandoffError('Remote result integrity mismatch')
+        vectors = response.get('vectors')
+        validate_vectors(vectors, len(inputs))
+        return vectors
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--db', type=Path, default=DB)
     sub = ap.add_subparsers(dest='action', required=True)
     sub.add_parser('submit')
+    sub.add_parser('submit-interactive', help='Queue one expiring interactive embedding without writer retries')
     sub.add_parser('result')
     sub.add_parser('worker')
     sub.add_parser('wake', help='Start the existing worker if the queue has eligible work')
@@ -699,14 +753,14 @@ def main():
     get_pdf.add_argument('job_id')
     args = ap.parse_args()
     try:
-        if args.action == 'submit':
+        if args.action in ('submit', 'submit-interactive'):
             raw = sys.stdin.buffer.read(MAX_WIRE_BYTES + 1)
             if len(raw) > MAX_WIRE_BYTES:
                 raise HandoffError('Oversized embedding input')
             value = json.loads(raw)
             if set(value) != {'model', 'inputs'} or value['model'] != MODEL:
                 raise HandoffError('Invalid embedding schema')
-            job_id = submit(args.db, value['inputs'])
+            job_id = submit(args.db, value['inputs'], interactive=args.action == 'submit-interactive')
             with Queue(args.db) as queue:
                 state = queue.db.execute('SELECT state FROM jobs WHERE id=?', (job_id,)).fetchone()['state']
             if state in ('pending', 'retry', 'running'):

@@ -182,13 +182,12 @@ class ExportTests(unittest.TestCase):
                    'observed_at': '2026-11-13', 'verification': 'git_path_referenced_not_content_verified'}
         point = {'id': '7467a4e7-9e66-4d97-a96a-225a63678c90', 'score': 0.85, 'payload': payload}
         def response(url, data, **kw):
-            if url.endswith('/api/embed'):
-                return {'embeddings': [[0.0] * 4096]}
             if url.endswith('/points/query'):
                 self.assertEqual(data['filter']['must'][0]['match']['any'], ['hermes_session'])
                 return {'result': {'points': [point]}}
             return {'result': [point]}
-        with mock.patch.object(mcp, 'post', side_effect=response):
+        with mock.patch.object(mcp, 'interactive_embed', return_value=[[0.0] * 4096]), \
+                mock.patch.object(mcp, 'post', side_effect=response):
             result = mcp.search({'query': 'collector', 'origins': ['hermes_session']})
             self.assertIn('origin=hermes_session', result)
             self.assertIn('observed_at=2026-11-13', result)

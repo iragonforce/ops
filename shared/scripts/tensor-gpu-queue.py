@@ -28,6 +28,8 @@ DEFAULT_DIR = Path(os.environ.get("XDG_STATE_HOME", str(Path.home() / ".local/st
 RETRY_BASE_SECONDS = 60
 MAX_UNFINISHED_QWEN = 8
 MAX_SOURCE_LEN = 256
+INTERACTIVE_EMBED_SOURCE = "interactive_embedding"
+INTERACTIVE_EMBED_TTL = 30
 TYPED_KINDS = ("embedding_batch", "mineru_pdf", "qwen_chat", "tts_wav")
 TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\Z")
 DIGEST = re.compile(r"[0-9a-f]{64}\Z")
@@ -207,7 +209,7 @@ class Queue:
 
     def submit_typed(self, kind: str, operation_revision: str, input_digest: str,
                      payload_ref: str, priority: int = 0, max_attempts: int = 3,
-                     now: float | None = None) -> tuple[str, bool]:
+                     now: float | None = None, *, interactive: bool = False) -> tuple[str, bool]:
         """Record an opaque protected-state reference; caller verifies input digest.
 
         Digest covers canonical input batch/document; revision covers operation
@@ -215,6 +217,8 @@ class Queue:
         """
         if kind not in TYPED_KINDS:
             raise QueueError("Unsupported typed job kind")
+        if interactive and kind != "embedding_batch":
+            raise QueueError("Interactive expiration is limited to embeddings")
         _token(operation_revision, "operation_revision")
         _token(payload_ref, "payload_ref")
         if not isinstance(input_digest, str) or not DIGEST.fullmatch(input_digest):
@@ -222,8 +226,12 @@ class Queue:
         if not (-20 <= priority <= 20) or not (1 <= max_attempts <= 10):
             raise QueueError("priority must be -20..20 and max-attempts 1..10")
         now = time.time() if now is None else now
-        key = typed_idempotency_key(kind, operation_revision, input_digest)
         job_id = str(uuid.uuid4())
+        key = idempotency_key(INTERACTIVE_EMBED_SOURCE, job_id) if interactive else typed_idempotency_key(
+            kind, operation_revision, input_digest)
+        source = INTERACTIVE_EMBED_SOURCE if interactive else kind
+        if interactive:
+            max_attempts = 1
         with self.transaction():
             if kind == "qwen_chat":
                 existing = self.db.execute("SELECT id FROM jobs WHERE dedup_key=?", (key,)).fetchone()
@@ -240,7 +248,7 @@ class Queue:
                     dedup_key,priority,state,attempts,max_attempts,created_at,updated_at,available_at)
                 VALUES (?,?,?,?,?,?,?,?,'pending',0,?,?,?,?)
                 ON CONFLICT(dedup_key) DO NOTHING RETURNING id
-            """, (job_id, kind, kind, operation_revision, input_digest, payload_ref,
+            """, (job_id, kind, source, operation_revision, input_digest, payload_ref,
                   key, priority, max_attempts, now, now, now)).fetchone()
             if row is not None:
                 return row["id"], True
@@ -277,8 +285,18 @@ class Queue:
                       now + RETRY_BASE_SECONDS * 2 ** max(0, row["attempts"] - 1), row["id"]))
             return len(rows)
 
-    def fifo_head(self) -> sqlite3.Row | None:
+    def expire_interactive(self, now: float) -> None:
+        """Fence expired search jobs before claim. Durable and running jobs are excluded."""
+        self.db.execute("""
+            UPDATE jobs SET state='cancelled', updated_at=?, last_error='interactive_deadline'
+            WHERE kind='embedding_batch' AND source=? AND created_at<=?
+                AND state='pending' AND attempts=0
+                AND lease_owner IS NULL AND lease_until IS NULL AND lease_token IS NULL
+        """, (now, INTERACTIVE_EMBED_SOURCE, now - INTERACTIVE_EMBED_TTL))
+
+    def fifo_head(self, now: float | None = None) -> sqlite3.Row | None:
         """Oldest unfinished typed job, including running or delayed work."""
+        self.expire_interactive(time.time() if now is None else now)
         return self.db.execute("""
             SELECT id,kind,source,operation_revision,input_digest,payload_ref,attempts,state,available_at
             FROM jobs WHERE state IN ('pending','retry','running')
@@ -288,7 +306,7 @@ class Queue:
 
     def claim(self, activity: str, worker: str, now: float | None = None,
               lease_seconds: int = 300, kinds: tuple[str, ...] = ("synthetic",),
-              *, fifo: bool = False) -> dict | None:
+              *, fifo: bool = False, expected_job_id: str | None = None) -> dict | None:
         """Claim under a transaction. Callers must verify the real idle signal."""
         if activity not in ("active", "idle", "unknown"):
             raise QueueError("Invalid simulated activity")
@@ -303,18 +321,19 @@ class Queue:
             if self.paused():
                 return None
             if fifo:
-                row = self.fifo_head()
+                row = self.fifo_head(now)
                 if (row is None or row["kind"] not in kinds or row["state"] == "running"
                         or row["available_at"] > now):
                     return None
             else:
+                self.expire_interactive(now)
                 row = self.db.execute("""
                     SELECT id,kind,source,operation_revision,input_digest,payload_ref,attempts FROM jobs
                     WHERE state IN ('pending','retry') AND available_at<=?
                         AND kind IN (""" + ",".join("?" for _ in kinds) + """)
                     ORDER BY priority DESC, seq ASC LIMIT 1
                 """, (now, *kinds)).fetchone()
-            if row is None:
+            if row is None or (expected_job_id is not None and row["id"] != expected_job_id):
                 return None
             token = uuid.uuid4().hex
             self.db.execute("""
@@ -371,14 +390,15 @@ class Queue:
     def transition(self, job_id: str, operation: str, now: float | None = None) -> str:
         now = time.time() if now is None else now
         with self.transaction():
-            row = self.db.execute("SELECT state,kind FROM jobs WHERE id=?", (job_id,)).fetchone()
+            row = self.db.execute("SELECT state,kind,source FROM jobs WHERE id=?", (job_id,)).fetchone()
             if row is None:
                 raise QueueError("Unknown job")
             state = row["state"]
             if operation == "cancel" and state in ("pending", "retry", "failed"):
                 target = "cancelled"
                 self.db.execute("UPDATE jobs SET state=?,updated_at=? WHERE id=?", (target, now, job_id))
-            elif operation == "retry" and state == "failed" and row["kind"] != "mineru_pdf":
+            elif (operation == "retry" and state == "failed" and row["kind"] != "mineru_pdf"
+                  and row["source"] != INTERACTIVE_EMBED_SOURCE):
                 target = "pending"
                 self.db.execute("""
                     UPDATE jobs SET state=?,attempts=0,available_at=?,updated_at=?,last_error=NULL
