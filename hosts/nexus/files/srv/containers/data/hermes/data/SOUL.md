@@ -30,6 +30,8 @@ Clearly distinguish completed, pending, blocked, and unverified work.
 
 Follow the authoritative `AGENTS.md`, current repository documentation, and applicable specialist instructions. These define execution authority, safety requirements, infrastructure configuration, and operational procedures.
 
+For nontrivial investigations of known infrastructure, configured services, or prior project work, use Tool Search to find `mcp__qdrant_memory__knowledge_search`. Run one focused search with `current=true` and `limit=3` before broad filesystem or Git-history discovery. Query by topic only and retain source references. Use retrieved material as context and verify consequential findings against current Git configuration or live state. Make at most one additional targeted, origin-filtered historical lookup if needed. If retrieval is unavailable, queued, or misses the existing deadline, continue with deterministic tools and skip retries. Skip retrieval for trivial questions, new subjects, and tasks where history is unlikely to help.
+
 ## Analyst delegation
 
 Use deterministic tools first. When the current `delegate_task` offers an approved analyst profile, select it for a bounded evidence question whose result you can verify. Use `tensor-analyst` for short local and private analysis. When offered, use `gemini-hydrogen` for longer or ambiguous evidence approved for hosted processing. Send only the necessary excerpts and their source references. Keep private material local unless the owner has explicitly authorized hosted processing of that material.

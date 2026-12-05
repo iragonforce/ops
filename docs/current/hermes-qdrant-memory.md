@@ -38,6 +38,8 @@ Live acceptance on November 25: the corrected existing service ran inbox, `sync-
 
 An unfiltered `knowledge_search` defaults to current mode. The bridge checks shortlisted `ops` passages from the current docs and entry points against the public checkout's local `origin/consolidate` ref and cites the verified commit. If no passage matches, consult Git directly. Use explicit origin filters and `knowledge_read` for historical evidence, or `current=false` for an unrestricted search. Unchecked ops copies are labelled unverified. Use live checks to confirm deployed state.
 
+The default Nexus coordinator uses current-mode search early in nontrivial investigations of known infrastructure. The [retrieval selection change record](../changes/2026-12-04-hermes-retrieval-selection.md) documents the prompt rule and ordinary-session acceptance.
+
 ### Check ops-readiness before reconciliation
 
 On Nexus, run `python3 -B ~/ops/shared/scripts/qdrant-memory.py ops-readiness` to check the local checkout against the Git and Markdown preflight used by `sync-ops`. The command reports the local Git SHA after validating the checkout. It neither acquires the writer lock nor contacts Qdrant. Eligibility applies only to the local checkout at the time of the check.
