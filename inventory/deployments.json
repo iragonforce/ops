@@ -14352,7 +14352,9 @@
       "baseline_sha256": null,
       "allow_create": true,
       "mode": 420,
-      "deployed": false,
+      "deployed": true,
+      "deployed_sha256": "2f02f36a98428db9daa63cd421dda161326dea83c0c7a6310cf1ec40e889802b",
+      "verified_at": "2026-12-04",
       "policy": "create only if absent; thereafter require recorded digest"
     },
     {
@@ -14362,7 +14364,9 @@
       "baseline_sha256": null,
       "allow_create": true,
       "mode": 493,
-      "deployed": false,
+      "deployed": true,
+      "deployed_sha256": "df95cf38018b85258ee5632b09c5e2899228cfa99f115844012db3e28a0b56d2",
+      "verified_at": "2026-12-04",
       "policy": "create only if absent; thereafter require recorded digest"
     },
     {
@@ -14372,7 +14376,9 @@
       "baseline_sha256": null,
       "allow_create": true,
       "mode": 420,
-      "deployed": false,
+      "deployed": true,
+      "deployed_sha256": "71a47a51e8634a2722be5d5fde2ce498efa64cc72df4ce64519b25063284140f",
+      "verified_at": "2026-12-04",
       "policy": "create only if absent; thereafter require recorded digest"
     },
     {
@@ -14382,7 +14388,9 @@
       "baseline_sha256": null,
       "allow_create": true,
       "mode": 420,
-      "deployed": false,
+      "deployed": true,
+      "deployed_sha256": "c516d169a104eca398cebb411b54dd368c3cada20f25864d8553947529dcfa95",
+      "verified_at": "2026-12-04",
       "policy": "create only if absent; thereafter require recorded digest"
     }
   ],
