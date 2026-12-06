@@ -91,3 +91,16 @@ Hermes made five model requests and retained 33,642 bytes across 16 file-tool re
 The installer-fixture analysis fit the bounded tool-free analyst route. The route was enabled, and its installed schema requires the model to invoke delegation and supply relevant excerpts. The ordinary session only read files. It issued no delegate call or Tensor job, so local inference and dispatch coordination were zero. The coordinator's private routing rationale was unavailable, and GPU admission was never attempted. The direct path passed the output checks. Automatic offloading on suitable real work remains unverified.
 
 Hermes used 43.31% fewer uncached input tokens and 28.20% more total tokens with cache reads included. Visible session quota read 31%, 33% and 36% before, between and after the two arms. Weekly quota read 5%, 5% and 6%. Rounded account counters and uncontrolled cache and account activity leave allowance savings inconclusive.
+
+## Cohort entry 3 — CraftControl staged-panel readiness, 2026-12-06
+
+Both fresh GPT-6 Sol arms received the same eight byte-verified input files, pinned to the CraftControl fork at `1aca9ee4fd09cd6108dc9946c061e4706185d958` and Ops at `4ad12d2`. Independent source checks verified both owners-only GET routes and their permission, the five mocked handler cases and four browser cases, and the separate deployment and restore boundaries. The useful outcome is a cited no-go for production rollout and a short disposable-environment validation checklist. Neither arm ran the staged tests, deployed the panel or performed restore work.
+
+| Run | Wall time | Uncached input | Cache reads | Cache writes | Output | Reasoning within output | Total input and output |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ordinary Hermes | 36.40 s | 21,991 | 41,856 | 0 | 1,267 | 185 | 65,114 |
+| Direct Codex | 38.58 s | 19,192 | 106,112 | 0 | 1,772 | 343 | 127,076 |
+
+The ordinary prompt named the task and snapshot without choosing a route. Despite the deployed source-reference handoff, Hermes read the source directly. There was one repeated, narrower server-test read. Three model requests and ten file-tool results carried 32,998 evidence bytes. Codex used ten successful commands with 33,005 result bytes. Neither queried Qdrant or made a local-model call. No frontier model prepared the source files or checked the final citations outside the two measured arms. Snapshot preparation was deterministic and not separately timed. Independent verification used one source and citation readback, including a deterministic check of the four gates.
+
+Visible session quota moved 67% → 69% → 72% and weekly quota 10% → 11% → 11% across the two arms. Account activity and rounding were uncontrolled. There is no demonstrated delegation or allowance saving. The separate implementation smoke check produced one source-bound pending receipt, recovered it in a fresh provider process, and cancelled only that job without any inference attempt. It is not counted as ordinary delegation. Tensor was in standby recovery and NVML could not initialize because the active kernel module and installed userspace library versions differed. This is a live inference blocker, not evidence about the reason Hermes chose direct execution. The real-task cohort stays open.

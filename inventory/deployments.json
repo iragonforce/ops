@@ -9065,8 +9065,8 @@
       "purpose": "Receive bounded local requests in the isolated Tensor worker and use the existing durable Qwen broker.",
       "group": "scripts-extra",
       "help_added": true,
-      "deployed_sha256": "6d569e40284f1112662a3cd2d30c969dec5896e091e297af8c3384cdc7e7db80",
-      "verified_at": "2026-12-03"
+      "deployed_sha256": "2d38bd57a88e30be0a9a6133622cc0472229006129d26dab0b5158ed67aa74e1",
+      "verified_at": "2026-12-06"
     },
     {
       "host": "nexus",
@@ -14071,8 +14071,8 @@
       "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "allow_create": false,
-      "deployed_sha256": "09eec46fc151f8ddb5efe787f54a5d032777b95797cef41c5fc1cd55a89f7a57",
-      "verified_at": "2026-12-04"
+      "deployed_sha256": "6b71af0677557f581d93f5df72abf171cf6f5b88f014f49deff5a746e5e6ca3a",
+      "verified_at": "2026-12-06"
     },
     {
       "host": "nexus",
@@ -14131,8 +14131,8 @@
       "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Send bounded native analyst briefs to the isolated Tensor worker over its local socket.",
-      "deployed_sha256": "de505f261961cef45b1d9772e143258dd3dd3dabc6344313225c2498060afb9d",
-      "verified_at": "2026-12-04"
+      "deployed_sha256": "83b90924473c6d91943751288f05c1466358d4af1143d83d74900f338cb069f8",
+      "verified_at": "2026-12-06"
     },
     {
       "host": "nexus",

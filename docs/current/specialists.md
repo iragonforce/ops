@@ -30,6 +30,24 @@ available. See [the handoff manual](../../man/nexus/hermes-tensor-handoff.1).
 Snapshots are operator-staged from reviewed Git files into the worker's
 read-only adapter mount, without repository metadata or host credentials.
 
+Nexus deployed the source-reference adapter, worker handoff and coordinator
+instructions from `00bde91`. Only the Tensor route description changed in
+the live coordinator config. The existing gateway plugin reload rewired
+five adapters. The worker reload changed only the dedicated Unix handoff.
+The live path rejected a wrong revision before inference. The approved
+`craftcontrol-panel` snapshot contains five exact public files from
+`1aca9ee4fd09cd6108dc9946c061e4706185d958`. A live request produced a
+source-bound receipt, and a fresh provider process recovered the same
+pending job. It was cancelled unclaimed. Completed-result and citation
+recovery passed in the isolated test. Live Qwen completion remained blocked
+by the NVIDIA kernel module/userspace mismatch, and the ordinary cohort
+turn took the direct route.
+
+For rollback, restore the three owned deployed files and the Tensor route
+description from `4ad12d2` using guarded deployment and the same reloads.
+Retain the approved snapshot, receipts, Qdrant state and existing Tensor
+queue so any already accepted work stays recoverable.
+
 ## Production acceptance — 2026-12-01
 
 Native board `hermes-reliability-closeout` tracks parent `t_61ee3491`. The bounded pilot cards are `t_3e1e45ce` (implement and commit a read-only `ops-readiness` help improvement), `t_d7aa9589` (recover the Git handoff in a fresh worker and verify after one recoverable error), and `t_d60b7760` (verify the chain). The production cards track coordinator acceptance. Worker execution runs on a disposable board with equivalent dependencies. The earlier `hermes-execution-pilot` used supervised handoffs. A separate offline test exercised native dispatch, a standalone Git commit and task completion at UID 28081; it used a fixture in place of model inference.
