@@ -64,3 +64,15 @@ and no matched end-to-end Codex token samples at this checkpoint. The earlier
 52.42% result measures the verification stage. The publication readback is
 gate evidence. Use the next approved real task for cohort entry 1 and keep
 absent runtime measurements unknown. [n8n publication](changes/2026-12-02-n8n-tensor-enrichment-publication.md)
+
+## Cohort entry 1 — Minecraft/CraftControl backup readiness, 2026-12-06
+
+Read-only Nexus timer and journal evidence closed the outstanding scheduled-firing check. Both fresh GPT-6 Sol sessions received the same evidence and two public Git sources pinned to `4118241`. Independent readback verified all four criteria: scheduled execution, staged panel and frontend validation status, restore and gameplay boundaries, and the next owner decision. The ordinary Hermes CLI used one terminal tool result for its Git reads and retained final verification. Direct Codex issued three successful commands. Neither run required a correction or retry. Hermes chose direct Git work, so there were zero Tensor jobs, local tokens, delegation overhead or worker failures in this sample. [Backup follow-up](changes/2026-12-04-minecraft-coordinated-backups.md#scheduled-follow-up--2026-12-06)
+
+| Run | Wall time | Uncached input | Cache reads | Cache writes | Output | Total input and output |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ordinary Hermes | 27.96 s | 15,846 | 20,224 | 0 | 789 | 36,859 |
+| Direct Codex | 29.79 s | 13,653 | 99,072 | 0 | 1,188 | 113,913 |
+| Fresh Hermes Kanban continuation | 27.10 s | 28,182 | 66,688 | 0 | 375 | 95,245 |
+
+The fresh Hermes session read handoff `t_7ffb06a7`, recovered the verified gate and owner decision, and repeated no Git or host checks. Its one Kanban read followed tool discovery and a skill lookup. Including this extra continuation, the two Hermes sessions used 132,104 tokens in 55.06 seconds. The matched initial Hermes turn reported 67.64% fewer total tokens including cache reads, and 2,193 more uncached input tokens. The visible Codex session window rose from 12% to 14% after Hermes and to 16% after the direct run, while the weekly window displayed 2% through both. The shared, rounded account counters do not establish allowance savings. No production deployment or privileged restore was attempted.
