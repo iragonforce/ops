@@ -25,6 +25,7 @@ BRIEF_BYTES = 8192
 PENDING_SECONDS = 9
 RUNNING_SECONDS = 125
 RECOVERY_GOAL = re.compile(r"Recover Tensor job ([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})")
+SOURCE_PREFIX = "Tensor source v1\n"
 STATES = {"pending", "retry", "running", "completed", "failed", "cancelled"}
 
 
@@ -55,7 +56,13 @@ def _run(brief, closed):
     recovery = RECOVERY_GOAL.fullmatch(brief)
     job_id = str(UUID(recovery[1])) if recovery else None
     request = {"op": "result", "job_id": job_id}
-    if job_id is None:
+    if job_id is None and brief.startswith(SOURCE_PREFIX):
+        try:
+            spec = json.loads(brief[len(SOURCE_PREFIX):])
+        except (ValueError, RecursionError):
+            return "Tensor source handoff requires a single valid JSON object. No inference submitted."
+        request = {"op": "source", "source": spec}
+    elif job_id is None:
         # Same model and exact brief are one operation, including after an ambiguous transport failure.
         fingerprint = hashlib.sha256(f"nexus-tensor-analyst-v1\0{MODEL}\0{brief}".encode()).digest()
         request = {"op": "submit", "request_id": str(UUID(bytes=fingerprint[:16], version=4)), "prompt": brief}
@@ -65,6 +72,10 @@ def _run(brief, closed):
         try:
             response = _exchange(request)
             if "error" in response:
+                if request["op"] == "source" or job_id:
+                    error = response["error"]
+                    if isinstance(error, str) and len(error) <= 620:
+                        return f"Tensor analyst: {error}. No model evidence was returned."
                 return _status(job_id, "unavailable") if job_id else "Tensor analyst unavailable. No model evidence was returned."
             returned_id, state = response["job_id"], response["state"]
             if not isinstance(returned_id, str) or str(UUID(returned_id)) != returned_id:

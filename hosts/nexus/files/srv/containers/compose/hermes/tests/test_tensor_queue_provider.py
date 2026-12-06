@@ -1,6 +1,7 @@
 """Verify the native Tensor model adapter against bounded worker responses."""
 
 import importlib.util
+import json
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -76,6 +77,26 @@ class TensorProviderTest(unittest.TestCase):
         }
         with delegated_analyst_scope():
             self.assertIn("unavailable", self.request(f"Recover Tensor job {JOB}"))
+
+    @patch.object(provider, "_exchange")
+    def test_source_goal_dispatch_and_fresh_receipt_recovery(self, exchange):
+        spec = {"snapshot": "fixture", "revision": "a" * 40}
+        exchange.side_effect = [
+            {"job_id": JOB, "state": "completed"},
+            {"job_id": JOB, "state": "completed", "result": "Git-cited finding [S1]."},
+            {"job_id": JOB, "state": "completed", "result": "Git-cited finding [S1]."},
+        ]
+        with delegated_analyst_scope():
+            self.assertEqual(self.request(provider.SOURCE_PREFIX + json.dumps(spec)), "Git-cited finding [S1].")
+            self.assertEqual(self.request(f"Recover Tensor job {JOB}"), "Git-cited finding [S1].")
+        self.assertEqual(exchange.call_args_list[0].args[0], {"op": "source", "source": spec})
+        self.assertEqual([call.args[0] for call in exchange.call_args_list[1:]], [{"op": "result", "job_id": JOB}] * 2)
+
+    @patch.object(provider, "_exchange", side_effect=OSError("unavailable"))
+    def test_source_unavailable_does_not_retry(self, exchange):
+        with delegated_analyst_scope():
+            self.assertIn("unavailable", self.request(provider.SOURCE_PREFIX + "{}"))
+        exchange.assert_called_once()
 
 
 if __name__ == "__main__":

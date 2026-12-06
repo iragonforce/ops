@@ -8,4 +8,4 @@ delegation:
     profile_routes:
       profiles:
         - name: tensor-analyst
-          description: Local tool-free Qwen for bounded work on supplied excerpts, including private task material. Set one source-referenced question per job. Tensor may defer while the GPU is in use.
+          description: Local Qwen for independent, verifiable analysis. An approved snapshot can be analyzed with a Tensor source v1 goal using revision and selectors. The isolated worker reads the sources. Do not collect or paste those files first. Short supplied excerpts still work. Tensor may defer while the GPU is in use.

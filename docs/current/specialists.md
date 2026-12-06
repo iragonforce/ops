@@ -20,6 +20,16 @@ session. The existing
 [native Kanban completion path](../changes/2026-12-04-hermes-context-efficiency.md)
 remains available for board-tracked work.
 
+For an approved source snapshot, the existing Tensor analyst can delegate the
+source read to the isolated worker. The coordinator sends a question and
+selectors with the snapshot ID and full Git revision. The worker validates
+paths and file digests, packs bounded numbered excerpts, and returns cited
+findings and coverage gaps. Source receipt metadata stays in worker-private
+state. The existing excerpt route and `Recover Tensor job <UUID>` remain
+available. See [the handoff manual](../../man/nexus/hermes-tensor-handoff.1).
+Snapshots are operator-staged from reviewed Git files into the worker's
+read-only adapter mount, without repository metadata or host credentials.
+
 ## Production acceptance — 2026-12-01
 
 Native board `hermes-reliability-closeout` tracks parent `t_61ee3491`. The bounded pilot cards are `t_3e1e45ce` (implement and commit a read-only `ops-readiness` help improvement), `t_d7aa9589` (recover the Git handoff in a fresh worker and verify after one recoverable error), and `t_d60b7760` (verify the chain). The production cards track coordinator acceptance. Worker execution runs on a disposable board with equivalent dependencies. The earlier `hermes-execution-pilot` used supervised handoffs. A separate offline test exercised native dispatch, a standalone Git commit and task completion at UID 28081; it used a fixture in place of model inference.

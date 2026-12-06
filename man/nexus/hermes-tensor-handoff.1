@@ -23,6 +23,21 @@ and
 Prompts must be nonempty and at most 8192 UTF-8 bytes. The selected model is
 qwen3.8-27b-iq3 with a 256-token output limit and tool use disabled.
 .PP
+For source-backed work, the analyst sends
+.B op=source
+and a source object containing snapshot, revision, objective, selectors,
+deliverable and acceptance. Use the exact first line
+.B Tensor source v1
+and the JSON object as the bare native delegation goal.
+The isolated worker resolves references below its read-only
+.I approved-snapshots
+directory. Each approved snapshot contains a manifest with the full Git
+revision and SHA-256 for each allowed relative file. Selectors restrict paths,
+basenames, literal matches or line ranges. The worker derives the request ID
+from the task and manifest digest and returns citation labels and coverage gaps.
+Source receipt metadata is kept in the worker's protected state so the same
+result can be recovered in a new session.
+.PP
 A submission returns the durable job ID and queue state. Reissuing the exact
 same request UUID and prompt can recover a lost receipt without another job.
 A result request supplies
