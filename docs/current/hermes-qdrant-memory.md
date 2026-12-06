@@ -14,6 +14,14 @@ applied on the next queue inspection or claim. A running lease stays fenced
 under the existing worker lifecycle. Scheduled indexing keeps its existing
 deduplicated writer receipts and checkpoint rules.
 
+On December 6, the configured Nexus MCP entry point and the installed Tensor
+handoff and queue files matched the reviewed `4118241` contents. One ordinary
+MCP lookup returned `queue_timeout` with `fallback=git` and `retry=false`
+in 28.57 seconds. Tensor row 164 was cancelled as `interactive_deadline`
+after 30.59 seconds with zero attempts. This verifies the interactive
+retrieval deadline and abandoned-job fencing through the deployed embedding
+route.
+
 Scope: default Hermes profile only. The main session database at container `/opt/data/state.db` (Nexus `/srv/containers/data/hermes/data/state.db`) is opened in SQLite read-only/query-only mode. The exporter `shared/scripts/hermes-compaction-export.py` selects parent sessions with `end_reason=compression` and summary-marked messages in their child sessions. Incomplete parent/child lineages are ignored until a later sync; a single read transaction gives the lineage query a consistent snapshot. Existing profiles' databases, `MEMORY.md`, `USER.md`, compression engine, and existing Qdrant origins are untouched.
 
 `shared/scripts/qdrant-memory.py sync-hermes` uses the existing Qdrant collection and Tensor `qwen3-embedding:8b-fp16` model (4096 dimensions). It splits summary sections into individual Markdown list items, rejects oversized, multi-topic, sensitive, personal/financial and ambiguous items, and requires an exact public Git-tracked source path before indexing. Both existing credential expressions are applied. Rejected items are counted by reason but their text is never logged; they remain in the original protected session store only. This deliberately sacrifices recall rather than auto-publishing unreviewed private summary contents. A Git path is a traceability gate, **not proof that an agent assertion was true**. Automatically indexed points are tagged `agent_summary_historical_unverified`, `historical_only=true`, low confidence, original observation date and session/compaction/message IDs; the separately reviewed backfill has explicit review/verification labels. Before acting, consult current ops documentation and inspect live state. A path and a summary do not establish current configuration.

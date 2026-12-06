@@ -76,3 +76,18 @@ Read-only Nexus timer and journal evidence closed the outstanding scheduled-firi
 | Fresh Hermes Kanban continuation | 27.10 s | 28,182 | 66,688 | 0 | 375 | 95,245 |
 
 The fresh Hermes session read handoff `t_7ffb06a7`, recovered the verified gate and owner decision, and repeated no Git or host checks. Its one Kanban read followed tool discovery and a skill lookup. Including this extra continuation, the two Hermes sessions used 132,104 tokens in 55.06 seconds. The matched initial Hermes turn reported 67.64% fewer total tokens including cache reads, and 2,193 more uncached input tokens. The visible Codex session window rose from 12% to 14% after Hermes and to 16% after the direct run, while the weekly window displayed 2% through both. The shared, rounded account counters do not establish allowance savings. No production deployment or privileged restore was attempted.
+
+## Cohort entry 2 — CraftControl Docker fallback audit, 2026-12-06
+
+The two read-only GPT-6 Sol arms used seven byte-identical public inputs at CraftControl `ffbce19` and Ops `2c4626c`, with the same observation that the local Node image was absent. Both passed the launcher, cache and receipt, fixture-coverage, and safe-acceptance checks. Hermes proposed a separate offline negative test. The independent review reduced the real acceptance procedure to one default run, which already starts offline. Neither arm ran Docker or npm, retried work, or changed production. [Audit and remaining acceptance](changes/2026-12-05-hermes-git-handoff-and-craftcontrol-validation.md#craftcontrol)
+
+| Run | Wall time | Uncached input | Cache reads | Cache writes | Output | Reasoning within output | Total input and output |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ordinary Hermes | 46.49 s | 11,668 | 85,760 | 0 | 1,471 | 257 | 98,899 |
+| Direct Codex | 33.63 s | 20,582 | 55,040 | 0 | 1,521 | 545 | 77,143 |
+
+Hermes made five model requests and retained 33,642 bytes across 16 file-tool results, including nine directory listings. Codex returned 31,545 command-output bytes from one listing and seven reads. Each arm read each file once. Neither queried Qdrant in this comparison. Returned evidence bytes are a context-growth proxy. Exact rendered per-request context sizes were unavailable. One independent source and citation review covered both briefs, including a four-check cross-check. No new host probe was needed for that review.
+
+The installer-fixture analysis fit the bounded tool-free analyst route. The route was enabled, and its installed schema requires the model to invoke delegation and supply relevant excerpts. The ordinary session only read files. It issued no delegate call or Tensor job, so local inference and dispatch coordination were zero. The coordinator's private routing rationale was unavailable, and GPU admission was never attempted. The direct path passed the output checks. Automatic offloading on suitable real work remains unverified.
+
+Hermes used 43.31% fewer uncached input tokens and 28.20% more total tokens with cache reads included. Visible session quota read 31%, 33% and 36% before, between and after the two arms. Weekly quota read 5%, 5% and 6%. Rounded account counters and uncontrolled cache and account activity leave allowance savings inconclusive.

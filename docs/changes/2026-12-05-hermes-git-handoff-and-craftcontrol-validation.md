@@ -68,6 +68,26 @@ used the existing offline cache. The network fallback and Docker
 argument forwarding were verified in fixtures. A real Docker fallback run
 was unavailable because the local `node:22-alpine` image was absent.
 
+The December 6 fallback audit verified the published fork at `ffbce19`.
+The Docker fixture substitutes a command-printing stub. It covers image and
+argument selection. The install fixtures cover the offline miss and bounded
+network branch. Neither observes npm, filesystem ownership or Jest inside
+the real image. The wrapper mounts the checkout writable under the invoking
+UID:GID. Its `/tmp/npm-cache` ends with the container, while receipts and
+reports are written to the checkout. See `bin/check-frontend:19–38`,
+`bin/lib/check-frontend.mjs:90–142` and
+`bin/tests/check-frontend.test.mjs:113–139,168–183` at that fork revision.
+
+Once an approved `node:22-alpine` image is available, run the default fallback
+once in a disposable checkout without host Node or npm on its launcher path
+and without a matching install receipt. The default command already tries
+offline first and permits one network install only after `ENOTCACHED`.
+Authorize that registry access separately if needed. Capture Docker
+selection, each phase result, exit status, report freshness and ownership.
+Stop on a failed phase or unexpected pull or retry. The image was still
+absent on Nexus on December 6. No Docker validation or panel rollout ran
+during the audit.
+
 The fork's main branch, staged panel branch and production checkout were
 left in place. To roll back the validation change, revert `ffbce19` in
 the consuming CraftControl branch. No Minecraft or panel service rollback
