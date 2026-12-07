@@ -97,6 +97,21 @@ class InteractiveRetrieval(unittest.TestCase):
         self.assertNotIn("private exception", json.dumps(reply))
         post.assert_not_called()
 
+    def test_missing_published_git_ref_reports_error_before_embedding(self):
+        for args in ({}, {"current": True, "origins": ["ops"]},
+                     {"scope": {"project": "ops"}, "limit": 3}):
+            with self.subTest(args=args), \
+                    patch.object(mcp, "published_ops_revision", return_value=None), \
+                    patch.object(mcp, "interactive_embed") as embed, \
+                    patch.object(mcp, "post") as post:
+                reply = mcp.dispatch(lookup(**args))
+                self.assertEqual((reply["jsonrpc"], reply["id"]), ("2.0", "lookup"))
+                self.assertTrue(reply["result"]["isError"])
+                self.assertEqual(reply["result"]["structuredContent"],
+                                 {"status": "git_unavailable", "fallback": "git", "retry": False})
+                embed.assert_not_called()
+                post.assert_not_called()
+
     def test_completed_embedding_queries_qdrant_and_verifies_git(self):
         payload = {"origin": "ops", "source": "docs/current/sample.md", "text": "Backup timer"}
         hit = {"id": "fixture", "score": 1, "payload": payload}

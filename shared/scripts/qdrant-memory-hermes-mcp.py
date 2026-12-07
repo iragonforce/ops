@@ -257,6 +257,10 @@ def scoped_records(hits, scope, revision, limit):
     return sorted(records, key=lambda record: record['authority'] == 'historical_git')[:limit]
 
 
+class GitVerificationUnavailable(RuntimeError):
+    """The approved published Ops ref is missing or could not be verified."""
+
+
 def search(args):
     started = time.monotonic()
     query = args.get('query', '')
@@ -290,9 +294,7 @@ def search(args):
         origins = ['ops']
         revision = published_ops_revision()
         if not revision:
-            if scope:
-                return {'status': 'git_unavailable', 'records': []}
-            return 'Current ops verification is unavailable. Check the public ops Git checkout directly.'
+            raise GitVerificationUnavailable
 
     # Reserve time for a structured reply even when the embedding is still queued.
     embedding = interactive_embed([query.strip()], deadline=started + INTERACTIVE_SECONDS - 1)
@@ -437,6 +439,8 @@ def search_result(args):
     try:
         try:
             value = search(args)
+        except GitVerificationUnavailable:
+            status, value = 'git_unavailable', 'Current public Ops Git verification is unavailable.'
         except EmbeddingQueueTimeout:
             status, value = 'queue_timeout', 'Tensor embedding did not finish within the interactive budget.'
         except HandoffError:
