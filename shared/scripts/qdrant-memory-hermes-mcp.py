@@ -140,6 +140,12 @@ def source_label(p):
     return str(p.get('source') or p.get('file_path') or '?')[:450]
 
 
+def is_superseded(payload):
+    fingerprint = payload.get('content_sha256')
+    return (isinstance(fingerprint, str) and payload.get('memory_audit_superseded_by') is not None
+            and payload.get('memory_audit_superseded_hash') == fingerprint)
+
+
 def format_point(hit, *, full=False, verified_commit=None):
     p = hit.get('payload') or {}
     text = clean_text(p.get('text', ''), MAX_READ_CHARS if full else MAX_PASSAGE_CHARS)
@@ -148,7 +154,7 @@ def format_point(hit, *, full=False, verified_commit=None):
         f"id={hit.get('id', '?')} score={hit.get('score', 'n/a')}",
         f"source={source_label(p)} origin={p.get('origin', '?')} authority={authority}",
     ]
-    if p.get('memory_audit_superseded_hash') == p.get('content_sha256') and p.get('memory_audit_superseded_by'):
+    if is_superseded(p):
         lines.append(f"superseded_by={str(p['memory_audit_superseded_by'])[:80]}")
     if verified_commit:
         lines.append(f'verified_git_commit={verified_commit}')
@@ -235,7 +241,7 @@ def scoped_records(hits, scope, revision, limit):
         payload = hit.get('payload') or {}
         path = payload.get('source')
         text = payload.get('text')
-        if (payload.get('origin') != 'ops' or not isinstance(path, str)
+        if (is_superseded(payload) or payload.get('origin') != 'ops' or not isinstance(path, str)
                 or not isinstance(text, str) or not 0 < len(text) <= 20000
                 or SENSITIVE.search(text)):
             continue
@@ -322,8 +328,7 @@ def search(args):
         payload = hit.get('payload') or {}
         if payload.get('origin') not in ALLOWED_ORIGINS:
             continue
-        if (current and payload.get('memory_audit_superseded_by')
-                and payload.get('memory_audit_superseded_hash') == payload.get('content_sha256')):
+        if current and is_superseded(payload):
             continue
         src_key = str(payload.get('origin')) + ':' + source_label(payload)
         if by_source[src_key] >= 2:

@@ -817,6 +817,23 @@ def sync_atomic(*, discover, limit):
     print('ATOMIC ' + json.dumps(metrics, sort_keys=True), flush=True)
 
 
+def audit_memory(args):
+    from hermes_memory_audit import run_audit
+
+    def review(instructions, data):
+        usage = {}
+        response = chat.gemini_json(instructions, data, usage=usage)
+        return response, usage
+
+    metrics = run_audit(request=request, qdrant=QDRANT, collection=COLLECTION,
+                        state_dir=STATE, ops_repo=atomic.DEFAULT_REPO, limit=args.limit,
+                        model_limit=args.model_limit, gemini=review,
+                        public_allowed=lambda text: atomic.safe_public(text) and not SENSITIVE.search(text),
+                        apply_ids=args.supersede, new_cycle=args.new_cycle,
+                        review_verified=args.review_verified)
+    print('AUDIT ' + json.dumps(metrics, sort_keys=True), flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     sub = ap.add_subparsers(dest='cmd', required=True)
@@ -882,6 +899,9 @@ def main():
     if args.cmd == 'update' and args.dry_run:
         run_update(args.target, dry_run=True)
         return
+    if args.cmd == 'audit' and not args.supersede:
+        audit_memory(args)
+        return
     with os.fdopen(lock(), 'r+') as _held_lock:
         if args.cmd == 'sync-inbox':
             update_inbox(allow_empty=args.allow_empty, prune_manifest=args.prune_manifest)
@@ -890,13 +910,7 @@ def main():
         elif args.cmd == 'sync-chat':
             sync_chat(bootstrap=args.bootstrap, limit=args.limit)
         elif args.cmd == 'audit':
-            from hermes_memory_audit import run_audit
-            metrics = run_audit(request=request, qdrant=QDRANT, collection=COLLECTION,
-                                state_dir=STATE, ops_repo=atomic.DEFAULT_REPO, limit=args.limit,
-                                model_limit=args.model_limit, gemini=chat.gemini_json,
-                                public_allowed=atomic.safe_public, apply_ids=args.supersede,
-                                new_cycle=args.new_cycle, review_verified=args.review_verified)
-            print('AUDIT ' + json.dumps(metrics, sort_keys=True), flush=True)
+            audit_memory(args)
         elif args.cmd == 'sync-atomic':
             sync_atomic(discover=args.discover_reports, limit=args.limit)
         elif args.cmd == 'sync-ops':

@@ -119,6 +119,30 @@ class MemoryAuditTest(unittest.TestCase):
         self.assertEqual(second['model_status'], 'invalid_response')
         self.assertEqual(sum(url.endswith('/scroll') for url, _, _ in self.calls), 1)
 
+    def test_baseline_queues_all_verified_records_and_prioritizes_changed_spans(self):
+        alternate = self.public + '\n# Second section\n\nAnother stable statement from the source.\n'
+        (self.repo / self.path).write_text(alternate)
+        self.git('-c', 'user.email=audit@example.com', '-c', 'user.name=Audit fixture',
+                 'commit', '-qam', 'second section')
+        self.git('update-ref', 'refs/remotes/origin/consolidate', 'HEAD')
+        excerpt = '# Second section\n\nAnother stable statement from the source.\n'
+        second = dict(self.payload(excerpt), heading='Second section', line_start=5, line_end=7,
+                      content_sha256=hashlib.sha256(f'Second section\n5\n{excerpt}'.encode()).hexdigest())
+        self.points[5] = {'id': 5, 'payload': second}
+        self.run_audit(model_limit=0)
+        excerpts_verified = []
+
+        def gemini(_instructions, data):
+            excerpts_verified.extend(item['indexed_span_verified'] for item in data['evidence'])
+            return {'findings': [{'index': item['index'], 'status': 'review_needed'}
+                                 for item in data['evidence']]}
+
+        checked = self.run_audit(review_verified=True, model_limit=24, gemini=gemini,
+                                 public_allowed=lambda text: True)
+        self.assertEqual(excerpts_verified, [False, True, True])
+        self.assertEqual(checked['model_reviewed'], 3)
+        self.assertEqual(checked['model_pending'], 0)
+
     def test_exact_supersession_backs_up_before_write_and_is_idempotent(self):
         old = self.payload(self.public)
         old.update(line_start=2, line_end=4,
@@ -177,11 +201,51 @@ class MemoryAuditTest(unittest.TestCase):
         self.points[5] = {'id': 5, 'payload': dict(atomic, source=self.path)}
         self.points[6] = {'id': 6, 'payload': dict(atomic, source=historical_path)}
         self.points[7] = {'id': 7, 'payload': dict(atomic, source=self.path, line_start=2, line_end=2)}
-        report = self.run_audit()
+        (self.repo / historical_path).write_text(self.public.replace('20', '75'))
+        self.git('-c', 'user.email=audit@example.com', '-c', 'user.name=Audit fixture',
+                 'commit', '-qam', 'revise historical notes')
+        self.git('update-ref', 'refs/remotes/origin/consolidate', 'HEAD')
+        evidence = []
+
+        def gemini(_instructions, data):
+            evidence.extend(data['evidence'])
+            return {'findings': [{'index': item['index'], 'status': 'review_needed'}
+                                 for item in data['evidence']]}
+
+        report = self.run_audit(review_verified=True, gemini=gemini, public_allowed=lambda text: True)
         self.assertEqual(report['source_types']['hermes_atomic_excerpt'], 3)
         self.assertEqual(report['classifications']['verified_public'], 2)
         self.assertEqual(report['classifications']['verified_public_historical'], 1)
         self.assertEqual(report['classifications']['atomic_provenance_unverified'], 1)
+        historical = next(item for item in evidence if item['source'] == historical_path)
+        self.assertEqual(historical['revision'], atomic['indexed_snapshot_commit'])
+        self.assertIn('20 minutes', historical['public_excerpt'])
+        self.assertNotIn('75 minutes', historical['public_excerpt'])
+
+    def test_cross_origin_exact_public_corroboration_reuses_model_review(self):
+        private_source = 'private obsidian fixture path'
+        self.points[5] = {'id': 5, 'payload': {'origin': 'obsidian_history', 'source': private_source,
+                                             'text': self.public}}
+        prompts = []
+
+        def gemini(_instructions, data):
+            prompts.append(json.dumps(data))
+            return ({'findings': [{'index': item['index'], 'status': 'consistent'}
+                                  for item in data['evidence']]},
+                    {'prompt_tokens': 100, 'completion_tokens': 20, 'total_tokens': 120})
+
+        report = self.run_audit(review_verified=True, gemini=gemini, public_allowed=lambda text: True)
+        self.assertEqual(report['public_text_corroborated'], {'obsidian_history': 1})
+        self.assertEqual(report['public_text_model_reviewed'], {'obsidian_history': 1})
+        self.assertEqual(report['model_batches']['total_tokens'], 120)
+        self.assertEqual(len(prompts), 1)
+        self.assertEqual(prompts[0].count('20 minutes'), 2)
+        self.assertNotIn(private_source, prompts[0])
+        with sqlite3.connect(self.state / 'hermes-memory-audit.sqlite3') as conn:
+            self.assertEqual(conn.execute('SELECT point_id, public_id, model_status FROM corroborations').fetchone(),
+                             ('5', '2', 'consistent'))
+            self.assertEqual(conn.execute("SELECT disposition FROM findings WHERE id='5'").fetchone()[0],
+                             'historical_source_unverified')
 
 
 if __name__ == '__main__':

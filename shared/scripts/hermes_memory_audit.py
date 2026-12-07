@@ -17,9 +17,11 @@ import re
 import sqlite3
 import stat
 import subprocess
+import time
 from uuid import UUID
 
 from heading_chunk_filter import heading_only
+from hermes_atomic_memory import valid_source
 
 
 CHECKPOINT = 'hermes-memory-audit.sqlite3'
@@ -114,12 +116,25 @@ def checkpoint(state_dir):
                     first_line INTEGER, last_line INTEGER, model_status TEXT);
                 CREATE INDEX IF NOT EXISTS audit_replacements
                     ON findings(cycle, source, disposition, text_hash, heading_hash);
+                CREATE INDEX IF NOT EXISTS audit_text_corroboration
+                    ON findings(cycle, text_hash, disposition, origin);
                 CREATE TABLE IF NOT EXISTS backups (
                     id TEXT NOT NULL, original_hash TEXT NOT NULL,
                     original TEXT NOT NULL, replacement TEXT NOT NULL,
                     revision TEXT NOT NULL,
                     applied INTEGER NOT NULL DEFAULT 0,
                     PRIMARY KEY (id, original_hash));
+                CREATE TABLE IF NOT EXISTS model_batches (
+                    id INTEGER PRIMARY KEY, cycle INTEGER NOT NULL, status TEXT NOT NULL,
+                    requested INTEGER NOT NULL, reviewed INTEGER NOT NULL,
+                    elapsed_ms INTEGER NOT NULL, prompt_tokens INTEGER,
+                    completion_tokens INTEGER, total_tokens INTEGER,
+                    recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+                CREATE TABLE IF NOT EXISTS corroborations (
+                    point_id TEXT PRIMARY KEY, cycle INTEGER NOT NULL,
+                    public_id TEXT NOT NULL, model_status TEXT);
+                CREATE TABLE IF NOT EXISTS evidence_revisions (
+                    point_id TEXT PRIMARY KEY, cycle INTEGER NOT NULL, revision TEXT NOT NULL);
             """)
             yield conn
     finally:
@@ -151,7 +166,7 @@ class PublicOps:
         return ref.decode() if GIT_SHA.fullmatch(ref) else None
 
     def lines(self, revision, source):
-        if not revision or not isinstance(source, str) or not SOURCE_PATH.fullmatch(source):
+        if not revision or not isinstance(source, str) or not (SOURCE_PATH.fullmatch(source) or valid_source(source)):
             return []
         path = PurePosixPath(source)
         if path.is_absolute() or '..' in path.parts or path.as_posix() != source:
@@ -160,7 +175,7 @@ class PublicOps:
         if key not in self.blobs:
             ref = f'{revision}:{source}'
             size = self.git('cat-file', '-s', ref).strip()
-            # A gitlink or symlink does not constitute a public Markdown blob.
+            # A gitlink or symlink is not an independently verifiable source blob.
             entry = self.git('ls-tree', revision, '--', source)
             if (entry.startswith((b'100644 blob ', b'100755 blob ')) and
                     size.isdigit() and 0 < int(size) <= 256 * 1024):
@@ -213,7 +228,7 @@ def verified_text(payload, lines):
 def atomic_revision(public, revision, payload):
     pinned = payload.get('indexed_snapshot_commit')
     source = payload.get('source')
-    if (isinstance(source, str) and source.startswith(('docs/current/', 'docs/changes/')) and
+    if (valid_source(source) and
             public.includes(revision, pinned) and verified_text(payload, public.lines(pinned, source))):
         return pinned
     return None
@@ -238,7 +253,7 @@ def inventory_point(point, public, revision):
         content_hash = None
     heading = payload.get('heading')
     heading_hash = digest(heading) if isinstance(heading, str) and heading else None
-    source, first, last = None, None, None
+    source, first, last, evidence_revision = None, None, None, None
     if not text_hash:
         label = 'missing_text'
     elif content_hash and payload.get(MARKER_HASH) == content_hash and MARKER in payload:
@@ -260,14 +275,15 @@ def inventory_point(point, public, revision):
                 first, last = None, None
             if historical(payload) and (pinned or verified_text(payload, lines)):
                 label = 'verified_public_historical'
+                evidence_revision = pinned
             else:
                 label = 'verified_public' if verified_text(payload, lines) else 'source_span_changed'
             if origin == 'ops' and heading_only(text):
                 label = 'heading_only'
         else:
             label = 'public_source_unavailable'
-    return (str(point_id(point['id'])), origin, label, digest(encode(payload)), text_hash,
-            content_hash, source, heading_hash, first, last)
+    return ((str(point_id(point['id'])), origin, label, digest(encode(payload)), text_hash,
+             content_hash, source, heading_hash, first, last), evidence_revision)
 
 
 def result(request, url, data):
@@ -299,13 +315,13 @@ def inventory_page(conn, request, base, public, current, limit, review_verified)
         raise RuntimeError('STOP: invalid Qdrant audit page')
     values = [inventory_point(point, public, current['revision']) for point in points]
     cycle = current['cycle']
-    pending = conn.execute(
+    first_probe = cycle == 1 and conn.execute(
         "SELECT 1 FROM findings WHERE cycle = ? AND model_status IS NOT NULL LIMIT 1",
         (cycle,)).fetchone() is None
     complete = next_offset is None
     final_count = collection_count(request, base) if complete else None
     with conn:
-        for value in values:
+        for value, evidence_revision in values:
             label, source, first = value[2], value[6], value[8]
             safe_path = bool(source and (source.startswith('docs/current/') or
                              source in {'AGENTS.md', 'docs/START-HERE.md', 'docs/workflow.md'}))
@@ -315,37 +331,51 @@ def inventory_page(conn, request, base, public, current, limit, review_verified)
             changed = cycle > 1 and (prior is None or prior['payload_hash'] != value[3])
             needs_review = first is not None and (
                 (safe_path and label == 'source_span_changed') or
-                (verified and (review_verified or changed or (pending and safe_path))))
+                (verified and (review_verified or changed or (first_probe and safe_path))))
             model_status = 'pending' if needs_review else None
             if not needs_review and verified and prior and prior['payload_hash'] == value[3]:
                 model_status = prior['model_status']
             conn.execute('INSERT OR REPLACE INTO findings VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
                          (value[0], cycle, *value[1:], model_status))
-            pending = pending and not needs_review
+            if evidence_revision:
+                conn.execute('INSERT OR REPLACE INTO evidence_revisions VALUES (?,?,?)',
+                             (value[0], cycle, evidence_revision))
+            first_probe = first_probe and not needs_review
         conn.execute('UPDATE checkpoints SET cursor = ?, complete = ?, count_at_end = ? WHERE id = 1',
                      (None if complete else encode(point_id(next_offset)), complete, final_count))
         if complete:
             conn.execute('DELETE FROM findings WHERE cycle < ?', (cycle,))
+            conn.execute('DELETE FROM evidence_revisions WHERE cycle < ?', (cycle,))
     return len(points)
 
 
 def review_page(conn, public, cycle, revision, gemini, model_limit, public_allowed):
     if gemini is None or model_limit == 0 or public_allowed is None:
-        return 'disabled', 0
-    rows = conn.execute("""SELECT * FROM findings WHERE cycle = ? AND model_status = 'pending'
-                          ORDER BY disposition != 'source_span_changed', id LIMIT ?""",
+        return 'disabled', 0, None
+    rows = conn.execute("""SELECT f.*, e.revision AS evidence_revision FROM findings f
+                          LEFT JOIN evidence_revisions e ON f.id = e.point_id AND f.cycle = e.cycle
+                          WHERE f.cycle = ? AND f.model_status = 'pending'
+                          ORDER BY f.disposition != 'source_span_changed', f.id LIMIT ?""",
                         (cycle, model_limit)).fetchall()
     evidence, keys, excluded = [], {}, []
     for row in rows:
-        lines = public.lines(revision, row['source'])
+        evidence_revision = row['evidence_revision']
+        if (row['origin'] == 'hermes_atomic' and row['disposition'] == 'verified_public_historical'
+                and not evidence_revision):
+            excluded.append(row['id'])
+            continue
+        evidence_revision = evidence_revision or revision
+        lines = public.lines(evidence_revision, row['source'])
         first, last = row['first_line'], row['last_line']
-        excerpt = ''.join(lines[first - 1:min(last, first + 12)])[:1050]
+        excerpt = ''.join(lines[first - 1:min(last, first + 12)])
+        truncated = len(excerpt) > 1050 or last > first + 12
+        excerpt = excerpt[:1050]
         if not excerpt.strip() or not public_allowed(excerpt):
             excluded.append(row['id'])
             continue
         index = len(keys) + 1
-        evidence.append({'index': index, 'source': row['source'], 'revision': revision,
-                         'line_start': first, 'public_excerpt': excerpt,
+        evidence.append({'index': index, 'source': row['source'], 'revision': evidence_revision,
+                         'line_start': first, 'public_excerpt': excerpt, 'excerpt_truncated': truncated,
                          'indexed_span_verified': row['disposition'] in (
                              'verified_public', 'verified_public_historical')})
         keys[index] = row['id']
@@ -353,29 +383,77 @@ def review_page(conn, public, cycle, revision, gemini, model_limit, public_allow
         conn.executemany("UPDATE findings SET model_status = 'public_evidence_unavailable' WHERE id = ?",
                          ((key,) for key in excluded))
     if not evidence:
-        return ('no_public_evidence' if rows else 'idle'), 0
+        return ('no_public_evidence' if rows else 'idle'), 0, None
+    start = time.monotonic()
+    usage = None
     try:
         response = gemini(INSTRUCTIONS, {'evidence': evidence})
     except Exception:
-        return 'provider_error', 0
+        accepted, status = {}, 'provider_error'
+    else:
+        if isinstance(response, tuple) and len(response) == 2:
+            response, usage = response
+        accepted = accepted_model_findings(response, keys)
+        status = 'invalid_response' if accepted is None else 'ok'
+        accepted = accepted or {}
+    elapsed = round((time.monotonic() - start) * 1000)
+    usage = usage if isinstance(usage, dict) else {}
+    tokens = [usage.get(key) for key in ('prompt_tokens', 'completion_tokens', 'total_tokens')]
+    tokens = [value if type(value) is int and 0 <= value < 10**9 else None for value in tokens]
+    with conn:
+        conn.executemany('UPDATE findings SET model_status = ? WHERE id = ?',
+                         ((label, keys[index]) for index, label in accepted.items()))
+        conn.execute('''INSERT INTO model_batches (cycle, status, requested, reviewed, elapsed_ms,
+                     prompt_tokens, completion_tokens, total_tokens) VALUES (?,?,?,?,?,?,?,?)''',
+                     (cycle, status, len(evidence), len(accepted), elapsed, *tokens))
+    return status, len(accepted), elapsed
+
+
+def accepted_model_findings(response, keys):
     if not isinstance(response, dict) or set(response) != {'findings'}:
-        return 'invalid_response', 0
+        return None
     findings = response['findings']
     if not isinstance(findings, list) or len(findings) != len(keys):
-        return 'invalid_response', 0
+        return None
     accepted = {}
     for item in findings:
         if not isinstance(item, dict) or set(item) != {'index', 'status'}:
-            return 'invalid_response', 0
+            return None
         index, status = item['index'], item['status']
         if (type(index) is not int or index not in keys or index in accepted or
                 not isinstance(status, str) or status not in MODEL_LABELS):
-            return 'invalid_response', 0
+            return None
         accepted[index] = status
+    return accepted
+
+
+def public_corroboration(conn, cycle):
+    # Use a matching public passage for the advisory result while preserving
+    # each original point's source and review disposition.
+    reviewed = ('consistent', 'historical_context', 'conflict_candidate', 'review_needed')
     with conn:
-        conn.executemany('UPDATE findings SET model_status = ? WHERE id = ?',
-                         ((status, keys[index]) for index, status in accepted.items()))
-    return 'ok', len(accepted)
+        conn.execute('DELETE FROM corroborations')
+        conn.execute('''INSERT INTO corroborations
+            WITH public AS (
+                SELECT id, origin, text_hash, model_status,
+                       CASE WHEN model_status IN (?,?,?,?) THEN 1 ELSE 0 END AS reviewed
+                FROM findings WHERE cycle = ? AND disposition IN ('verified_public', 'verified_public_historical')
+            ), linked AS (
+                SELECT f.id AS point_id, p.id AS public_id,
+                       CASE WHEN p.reviewed THEN p.model_status END AS public_status,
+                       row_number() OVER (PARTITION BY f.id ORDER BY p.reviewed DESC, p.id) AS preference
+                FROM findings f JOIN public p ON f.text_hash = p.text_hash AND f.origin != p.origin
+                WHERE f.cycle = ? AND f.disposition IN ('historical_source_unverified', 'source_unverified')
+            )
+            SELECT point_id, ?, public_id, public_status FROM linked WHERE preference = 1''',
+                     (*reviewed, cycle, cycle, cycle))
+    matches, model_reviewed = {}, {}
+    for origin, matched, model in conn.execute('''SELECT f.origin, count(*), count(c.model_status)
+            FROM corroborations c JOIN findings f ON c.point_id = f.id GROUP BY f.origin'''):
+        matches[origin] = matched
+        if model:
+            model_reviewed[origin] = model
+    return matches, model_reviewed
 
 
 def exact_point(request, base, pid, *, vector=False):
@@ -549,8 +627,9 @@ def run_audit(*, request, qdrant, collection, state_dir, ops_repo, limit=64, mod
                 conn.execute("""UPDATE findings SET model_status = 'pending' WHERE cycle = ?
                              AND model_status IS NULL AND first_line IS NOT NULL AND disposition IN
                              ('verified_public', 'verified_public_historical')""", (cycle,))
-        model_status, model_reviewed = review_page(conn, public, cycle, current['revision'],
-                                                    gemini, model_limit, public_allowed)
+        model_status, model_reviewed, model_elapsed = review_page(conn, public, cycle, current['revision'],
+                                                                  gemini, model_limit, public_allowed)
+        public_matches, public_reviewed = public_corroboration(conn, cycle)
         current = conn.execute('SELECT * FROM checkpoints WHERE id = 1').fetchone()
         origins, classifications, source_types = Counter(), Counter(), Counter()
         for origin, label, count in conn.execute(
@@ -567,8 +646,14 @@ def run_audit(*, request, qdrant, collection, state_dir, ops_repo, limit=64, mod
         total = sum(origins.values())
         labels = dict(conn.execute('''SELECT model_status, count(*) FROM findings WHERE cycle = ?
                                     AND model_status IS NOT NULL GROUP BY model_status''', (cycle,)))
+        model_batches = conn.execute('''SELECT count(*) AS calls, count(total_tokens) AS calls_with_usage,
+            COALESCE(sum(elapsed_ms), 0) AS elapsed_ms, sum(prompt_tokens) AS prompt_tokens,
+            sum(completion_tokens) AS completion_tokens, sum(total_tokens) AS total_tokens
+            FROM model_batches WHERE cycle = ?''', (cycle,)).fetchone()
         return {'cycle': cycle, 'page_points': rolled, 'inventoried': total, 'origins': dict(origins),
                 'source_types': dict(source_types), 'model_findings': labels,
+                'public_text_corroborated': public_matches, 'public_text_model_reviewed': public_reviewed,
+                'model_elapsed_ms': model_elapsed, 'model_batches': dict(model_batches),
                 'classifications': dict(classifications), 'exact_duplicate_copies': duplicates,
                 'inventory_complete': bool(current['complete']), 'published_git_revision': current['revision'],
                 'count_at_start': current['count_at_start'], 'count_at_end': current['count_at_end'],
