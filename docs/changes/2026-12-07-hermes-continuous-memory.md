@@ -145,3 +145,24 @@ repository policy update retrieved the learned timer setting before one
 terminal verification. That run recorded five provider calls, 14,618 input
 tokens, 388 output tokens, and 70,144 cache-read tokens. Tensor identified
 the recovered backup-report embedding as FIFO 252 with one completed attempt.
+
+## Initial audit checkpoint at provider quota
+
+Hydrogen High reviewed 400 of the 2,116 records eligible for direct model
+review. It labelled 214 consistent, 127 historical context, 13 possible
+conflicts and 46 needing review. Screening excluded 58 for unavailable
+eligible evidence. The remaining 1,658 are durably pending. Of the 311
+exact Obsidian-to-public text matches, 58 had an advisory model verdict
+from the corresponding public excerpt. The durable batch ledger recorded
+20 calls, including two consecutive failed provider calls, and 577,960
+reported tokens. A minimal authenticated probe confirmed the quota limit.
+The original cron schedule resumes the same checkpoint as quota becomes
+available. Unsupported origins remain in the inventory with their recorded
+provenance and limitations.
+
+The final live collection check counted 5,180 points across eight origins,
+including 12 feature points and 2,145 Ops passages. The rollout corrected
+one production point through the authoritative repository and exact upsert.
+The isolated supersession check used separate test copies. The protected
+collection snapshot and exact production preimage remain available for
+targeted recovery.
