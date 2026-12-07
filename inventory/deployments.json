@@ -10541,7 +10541,7 @@
       "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Tensor restricted SSH inference broker for the existing GPU queue and lease.",
-      "deployed_sha256": "c9a5f4f6e8b47443875aed26033d997c2965aa4e080b53ab7bf1d274f7379b40",
+      "deployed_sha256": "46232c4e758638f8933a8d146e364d21e5d52a4fa2557349f9d95614c43546ca",
       "verified_at": "2026-12-07"
     },
     {
@@ -10568,7 +10568,7 @@
       "purpose": "Foreground and queued VoxCPM2 narration manual.",
       "group": "scripts-extra",
       "deployed_sha256": "82b17c1e7dd419d6fac415b5c667497b6650435e5903e77a2f026628b09ee753",
-      "verified_at": "2026-12-02"
+      "verified_at": "2026-12-07"
     },
     {
       "host": "tensor",
@@ -10580,8 +10580,8 @@
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Guarded one-shot MinerU PDF adapter for the shared Tensor worker.",
       "group": "scripts-extra",
-      "deployed_sha256": "cabb11f7c803467c9f58a9f66c17b4b8802aa1eedd6c1632a598593a21d93ee7",
-      "verified_at": "2026-12-02"
+      "deployed_sha256": "7c6c3684a87a0b199b5aa4ecc02a5ac10f9b866f51efa5822852c6d8cd0220a0",
+      "verified_at": "2026-12-07"
     },
     {
       "host": "tensor",
@@ -10650,7 +10650,7 @@
       "purpose": "Document the read-only and standby reclamation paths.",
       "group": "manuals",
       "deployed_sha256": "aedb16c3288f13f645c78b10db5add63d49072e470c88a6ab4d3a25955a4ca10",
-      "verified_at": "2026-12-04"
+      "verified_at": "2026-12-07"
     },
     {
       "host": "nexus",
@@ -14445,7 +14445,7 @@
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Reclaim idle GPU allocations and drain managed model services.",
       "group": "tensor-gpu-scheduler",
-      "deployed_sha256": "f126dc869d1319ea79ce7fb1d7446b4096b0598343d49ecb85a44d04fb8616eb",
+      "deployed_sha256": "3a9696419a4cf3d5edb5bc096d7e741bddbaf6e15c57bb64f08d65855c7a9e3f",
       "verified_at": "2026-12-07"
     },
     {
@@ -14454,11 +14454,13 @@
       "source": "shared/scripts/tensor-gpu-lifecycle-guard.py",
       "baseline_sha256": null,
       "mode": 420,
-      "deployed": false,
+      "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Verify the live lease owner before llama model startup.",
       "group": "tensor-gpu-scheduler",
-      "allow_create": true
+      "allow_create": true,
+      "deployed_sha256": "33a82ddf667007e5bb1f326769a66433b9ebb40f0e19a4455b4cf6f134e00efc",
+      "verified_at": "2026-12-07"
     },
     {
       "host": "tensor",

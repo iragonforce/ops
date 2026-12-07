@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import stat
 import subprocess
+import sys
 import tempfile
 from typing import Callable
 
@@ -243,6 +244,13 @@ def native_child():
     parser.add_argument('job_id')
     parser.add_argument('output_root', type=Path)
     args = parser.parse_args()
+    path = Path(__file__).with_name('tensor-gpu-lifecycle-guard.py')
+    spec = importlib.util.spec_from_file_location('tensor_pdf_owner_guard', path)
+    guard = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = guard
+    spec.loader.exec_module(guard)
+    if not guard.owner_verified(guard.DEFAULT_DB, 'mineru-standard', os.getppid()):
+        raise SystemExit('The MinerU GPU parser requires its FIFO worker lease')
     os.umask(0o077)
     from mineru.parser import parse
     from mineru.kit.gradio.artifacts import persist_parse_result

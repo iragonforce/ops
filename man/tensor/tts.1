@@ -12,8 +12,8 @@ tts \- generate VoxCPM2 narration in the foreground or on the shared GPU queue
 .I JOB_ID
 .SH DESCRIPTION
 Foreground mode accepts the existing text, text file, Markdown and PDF
-arguments. It can run while the desktop is awake if GPU ownership checks
-pass. Output naming and collision handling remain in the native synthesizer.
+arguments. It admits in IDLE when the FIFO has no work ahead. Use --queue
+to persist work for a later admission. Output naming and collision handling remain in the native synthesizer.
 .PP
 Background mode snapshots a regular UTF-8 text file of at most 1200 bytes
 and returns an opaque job ID. Equal content and synthesizer revision reuse
@@ -22,8 +22,7 @@ standby. Query the job ID for state and, on completion, a verified private WAV
 path, frame count and sample rate. Result lookup does not wake the worker.
 .PP
 Both modes use the shared worker lock, then the VoxCPM2 inference lock, then
-the existing GPU lease. The lease controls Wallpaper Engine and is only
-released after the child exits and the GPU check passes. A background result
+the existing GPU lease. The lease covers the child process through completion. A background result
 is linked without replacement and recorded after cleanup.
 .SH DEPENDENCIES
 Existing VoxCPM2 environment under

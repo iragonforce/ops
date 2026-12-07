@@ -7,6 +7,7 @@ See tensor-gpu-lifecycle-guard(1). Requires Python and Linux /proc.
 from __future__ import annotations
 
 import argparse
+from contextlib import closing
 from dataclasses import dataclass
 import json
 import os
@@ -118,19 +119,20 @@ def inspect_process(identity: OwnerIdentity, *, proc: Path = Path('/proc'), boot
     return 'live'
 
 
-def llama_start_allowed(db: Path) -> bool:
-    """Check the exact owner in one durable snapshot before systemd executes llama."""
+def owner_verified(db: Path, resource: str, pid: int | None = None) -> bool:
+    """Check the exact live model owner in one durable snapshot."""
     _secure_regular(db)
     uri = 'file:' + quote(str(db.resolve()), safe='/') + '?mode=ro'
-    with sqlite3.connect(uri, uri=True, timeout=2) as conn:
+    with closing(sqlite3.connect(uri, uri=True, timeout=2)) as conn:
         owners = conn.execute("""
             SELECT owner_boot_id, owner_pid, owner_start_ticks
             FROM gpu_leases
             WHERE (SELECT mode FROM gpu_lease_state WHERE id=1)='reserved'
-                AND resource='qwen3.8-27b-iq3'
+                AND resource=?
                 AND (SELECT COUNT(*) FROM gpu_leases)=1
-        """).fetchall()
+        """, (resource,)).fetchall()
     return (len(owners) == 1 and all(owners[0])
+            and (pid is None or owners[0][1] == pid)
             and inspect_process(OwnerIdentity(*owners[0])) == 'live')
 
 
@@ -144,7 +146,7 @@ def main() -> int:
     args = parser.parse_args()
     if args.check_llama_start:
         try:
-            return 0 if llama_start_allowed(args.db) else 1
+            return 0 if owner_verified(args.db, 'qwen3.8-27b-iq3') else 1
         except (GuardError, OSError, sqlite3.Error):
             return 1
     try:

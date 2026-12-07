@@ -1,6 +1,7 @@
 """Exercise the live three-state lease with an isolated FIFO and fake GPU."""
 
 from contextlib import contextmanager
+from unittest.mock import Mock
 import importlib.util
 from pathlib import Path
 import sys
@@ -19,6 +20,7 @@ def load(name, filename):
 
 lease = load("test_scheduler_lease", "tensor-gpu-lease.py")
 queue = load("test_scheduler_queue", "tensor-gpu-queue.py")
+adapter = load("test_scheduler_backend", "tensor-gpu-systemd-adapter.py")
 
 
 class GPU:
@@ -156,3 +158,35 @@ class ReclamationTest(unittest.TestCase):
             jobs.refuse_interactive()
             self.assertEqual(jobs.summary()["counts"], {"cancelled": 1, "pending": 1})
             self.assertEqual(jobs.fifo_head()["id"], durable)
+
+
+    def test_missing_ollama_with_no_cuda_owners_does_not_block_cleanup(self):
+        probe = Mock()
+        probe.compute_pids.return_value = []
+        backend = adapter.TensorSchedulerBackend(lease.LeaseError, run=Mock(), probe=probe,
+                                                 purge=Mock(), guard=Mock())
+        backend._drain_ollama = Mock(side_effect=OSError("Ollama unavailable"))
+        self.assertTrue(backend.recover_workload("ollama:embedding"))
+        backend._drain_ollama.assert_not_called()
+
+    def test_display_reclamation_reblanks_under_same_idle_epoch(self):
+        probe = Mock()
+        probe.service_state.return_value = "inactive"
+        probe.gpu_memory.return_value = {"free_mib": 0}
+        probe.compute_pids.return_value = []
+        purge = Mock()
+        purge.StandbyEnded = RuntimeError
+        purge.standby_guard.side_effect = self.gpu.idle_guard
+        purge.reclaim.side_effect = [0, 2]
+        self.gpu.idle = True
+        backend = adapter.TensorSchedulerBackend(lease.LeaseError, run=Mock(), probe=probe,
+                                                 purge=purge, guard=Mock())
+        model = self.path.parent / "fake-model.gguf"
+        model.write_bytes(b"model")
+        backend.LLAMA_MODEL = model
+        desktop = Mock()
+        backend._load = Mock(return_value=desktop)
+        backend.prepare(backend.LLAMA_RESOURCE, 1)
+        desktop.dispatch.assert_called_once_with('hl.dsp.dpms({action="off"})')
+        self.assertEqual(purge.standby_guard.call_count, 2)
+        purge.reclaim.assert_called_with(backend.RUN_DIR, 1, display_only=True)

@@ -250,6 +250,8 @@ def chat_result(db, handoff, job_id):
         raise Rejected('unknown Qwen job')
     if row['state'] == 'completed':
         return handoff.read_private(db.parent, row['result_ref'])
+    if row['state'] in ('pending', 'retry') and not handoff._idle():
+        return json_bytes({'error': 'Tensor is in USER', 'retryable': False})
     if row['state'] in ('pending', 'retry', 'running'):
         handoff._start_worker(db)
     return json_bytes({'job_id': job_id, 'state': row['state']})
@@ -324,11 +326,12 @@ def serve():
         except Exception as exc:
             busy = (isinstance(exc.__cause__, BlockingIOError)
                     or (type(exc).__name__ == 'OperatorError' and str(exc) in {
-                        'Tensor is outside visual standby',
                         'GPU queue paused or has unfinished work',
                         'Existing GPU owner or llama service activity',
                     }))
-            if busy:
+            if type(exc).__name__ == 'OperatorError' and str(exc) == 'Tensor is outside visual standby':
+                answer = json_bytes({'error': 'Tensor is in USER', 'retryable': False})
+            elif busy:
                 answer = json_bytes({'error': 'Tensor GPU admission busy', 'retryable': True})
             else:
                 print('Admitted chat failed:', type(exc).__name__, file=sys.stderr)

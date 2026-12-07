@@ -212,21 +212,24 @@ class TensorSchedulerBackend:
                     count += displays
                     # The existing seat supervisor restarts Hyprland. Reapply
                     # standby DPMS to the new compositor, if still IDLE.
-                    with self.idle_guard(epoch):
-                        try:
-                            desktop = self._load('tensor_vram_desktop', self.CONTROL / 'desktop.py')
-                            desktop.dispatch('hl.dsp.dpms({action="off"})')
-                        except (OSError, subprocess.SubprocessError) as exc:
-                            print(f'Standby display check deferred: {type(exc).__name__}',
-                                  file=sys.stderr, flush=True)
+                    self.reblank_display(epoch)
             if count:
                 print(f'IDLE VRAM reclamation signaled {count} desktop GPU clients', file=sys.stderr, flush=True)
-            if self.probe.compute_pids(self.run) or self.probe.ollama_models():
+            if self.probe.compute_pids(self.run):
                 raise self.lease_error('An unowned compute workload is still resident')
         except self.purge.StandbyEnded as exc:
             raise self.lease_error('Tensor is outside visual standby') from exc
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             raise self.lease_error('GPU preparation will be retried') from exc
+
+    def reblank_display(self, epoch):
+        with self.idle_guard(epoch):
+            try:
+                desktop = self._load('tensor_vram_desktop', self.CONTROL / 'desktop.py')
+                desktop.dispatch('hl.dsp.dpms({action="off"})')
+            except (OSError, subprocess.SubprocessError) as exc:
+                print(f'Standby display check deferred: {type(exc).__name__}',
+                      file=sys.stderr, flush=True)
 
     def inspect_owner(self, identity):
         return self.guard.inspect_process(identity)
@@ -239,7 +242,8 @@ class TensorSchedulerBackend:
                     self._ctl('stop', self.LLAMA_UNIT)
                 return self._service(self.LLAMA_UNIT) in ('inactive', 'failed')
             if resource and resource.startswith('ollama:'):
-                return self._drain_ollama(resource.split(':', 1)[1])
+                return (not self.probe.compute_pids(self.run)
+                        or self._drain_ollama(resource.split(':', 1)[1]))
             # TTS and MinerU execute synchronously in the worker control group.
             # systemd stops remaining children before restarting the worker.
             return True

@@ -1,5 +1,6 @@
 """Stage 2D read-only policy tests; no real services or GPU accessed."""
 import importlib.util
+import os
 from pathlib import Path
 from contextlib import closing
 import sqlite3
@@ -69,6 +70,24 @@ class GuardTest(unittest.TestCase):
         self.build()
         self.db.chmod(0o644)
         with self.assertRaises(mod.GuardError): mod.read_state(self.db)
+
+    def test_managed_start_requires_exact_live_owner(self):
+        self.build('reserved', 1, resource='mineru-standard')
+        boot = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+        _, ticks = mod.parse_proc_stat(Path('/proc/self/stat').read_text())
+        with closing(sqlite3.connect(self.db)) as conn:
+            conn.executescript("""
+                ALTER TABLE gpu_leases ADD COLUMN resource TEXT;
+                ALTER TABLE gpu_leases ADD COLUMN owner_boot_id TEXT;
+                ALTER TABLE gpu_leases ADD COLUMN owner_pid INTEGER;
+                ALTER TABLE gpu_leases ADD COLUMN owner_start_ticks INTEGER;
+            """)
+            conn.execute('UPDATE gpu_leases SET resource=?,owner_boot_id=?,owner_pid=?,owner_start_ticks=?',
+                         ('mineru-standard', boot, os.getpid(), ticks))
+            conn.commit()
+        self.assertTrue(mod.owner_verified(self.db, 'mineru-standard', os.getpid()))
+        self.assertFalse(mod.owner_verified(self.db, 'mineru-standard', os.getpid() + 1))
+        self.assertFalse(mod.owner_verified(self.db, 'qwen3.8-27b-iq3'))
 
     def test_pid_reuse_is_dead(self):
         proc = Path(self.temp.name) / 'proc'
