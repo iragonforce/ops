@@ -41,6 +41,15 @@ The request ID binds the task, manifest digest and response contract.
 Source receipt metadata is kept in the worker's protected state so the same
 result can be recovered in a new session.
 .PP
+The coordinator's native local_intelligence tool sends
+.B op=intelligence
+with a knowledge, analyze, draft or verify mode and its bounded evidence.
+The existing worker can also resolve an explicitly approved pinned snapshot.
+Evidence is quoted as data in a tool-free JSON request. Only draft can return
+an artifact. The worker validates output shape and citation labels before
+returning findings, source references, gaps and token usage. The coordinator
+verifies material findings and owns final acceptance.
+.PP
 A submission returns the durable job ID and queue state. Reissuing the exact
 same request UUID and prompt can recover a lost receipt without another job.
 A result request supplies
@@ -48,7 +57,8 @@ A result request supplies
 and
 .BR job_id .
 Both IDs are canonical UUIDs. Treat them and the text as private. A result
-returns the current state, with the answer text included upon completion.
+returns the current state, with the legacy answer text or structured
+local intelligence result included upon completion.
 States are pending, retry, running, completed, failed, and cancelled. Tensor
 may defer work until visual standby, so a pending receipt is a normal outcome.
 .SH OPERATIONS

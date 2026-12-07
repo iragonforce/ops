@@ -9065,8 +9065,8 @@
       "purpose": "Receive bounded local requests in the isolated Tensor worker and use the existing durable Qwen broker.",
       "group": "scripts-extra",
       "help_added": true,
-      "deployed_sha256": "ac6c300d5ec293809d8ea07f98d9d894655f78f2d927fa1b79cb24024fa762f9",
-      "verified_at": "2026-12-06"
+      "deployed_sha256": "42f91885ee9886f0e493fadf37133acff33605466bcacf3e106c363a4eee88cf",
+      "verified_at": "2026-12-07"
     },
     {
       "host": "nexus",
@@ -14085,8 +14085,8 @@
       "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "allow_create": false,
-      "deployed_sha256": "36d6321404727186fd0eedf0c424bf091f2fc6aca00c052f7d1baf51055b6b16",
-      "verified_at": "2026-12-06"
+      "deployed_sha256": "1a6372e74e252a68a8ba81880f5ffcfe0b69e264057381d54484837e492a1d5a",
+      "verified_at": "2026-12-07"
     },
     {
       "host": "nexus",
@@ -14100,8 +14100,8 @@
       "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Bound terminal output and select fresh provider context after an accepted project checkpoint.",
-      "deployed_sha256": "ed7c0f1b6859663675a8e1a00438f160538ecce62b1702df118765882cc878b4",
-      "verified_at": "2026-12-05"
+      "deployed_sha256": "7233c034159bd9974b3d2683cd3d2ddf8fa00f2d23275d57d4efbb0582baea9f",
+      "verified_at": "2026-12-07"
     },
     {
       "host": "nexus",
@@ -14115,8 +14115,8 @@
       "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Declare the optional Nexus coordinator context-efficiency plugin.",
-      "deployed_sha256": "e9e10722f1a1c53c9a117e17d48fc9bcd1fe73ccc15735ef886dd35a09b4975c",
-      "verified_at": "2026-12-04"
+      "deployed_sha256": "63776d5dc2d57d6c60c92da2d272c31640da0c02290504c50e2edcf0675c8ef5",
+      "verified_at": "2026-12-07"
     },
     {
       "host": "nexus",
@@ -14127,9 +14127,11 @@
       "mode": 384,
       "uid": 10000,
       "gid": 10000,
-      "deployed": false,
+      "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
-      "purpose": "Resolve coordinator-approved Git, Qdrant and artifact evidence for the existing Tensor worker."
+      "purpose": "Resolve coordinator-approved Git, Qdrant and artifact evidence for the existing Tensor worker.",
+      "deployed_sha256": "fb461db7caa433ff8b8e1173a694142c207aeb8d6b78020243a3a1e8255c4eb4",
+      "verified_at": "2026-12-07"
     },
     {
       "host": "nexus",

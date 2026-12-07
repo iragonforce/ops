@@ -303,3 +303,15 @@ The cohort stays at 3/10. Readiness for entry 4 requires an ordinary
 session to select and use completed local findings before redundant
 reads. Different cache states and zero local activity in the two runs
 leave any Codex allowance savings unmeasured.
+
+## Native local intelligence — 2026-12-07
+
+An ordinary Nexus Hermes task selected the new scoped tool to inspect a
+real MCP defect and then to review before/after evidence. GPT-6 Sol
+corrected a local finding, implemented the change, and verified the
+published status and fallback contract. A single direct comparison
+showed fewer frontier tokens and a longer assisted turn. Both arms
+still read substantial direct evidence. The commissioning retries and
+account allowance limitations are in the
+[deployment and acceptance record](changes/2026-12-07-hermes-local-intelligence.md).
+The earlier cohort stays at 3/10.

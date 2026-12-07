@@ -87,6 +87,56 @@ description from `4ad12d2` using guarded deployment and the same reloads.
 Retain the approved snapshot, receipts, Qdrant state and existing Tensor
 queue so any already accepted work stays recoverable.
 
+## Coordinator local intelligence
+
+The ordinary coordinator offers the native \`local_intelligence\` tool through
+the existing Context Efficiency plugin. Its four operations share the
+same approved evidence reader, isolated Tensor transport, FIFO and durable
+receipt handling.
+
+| Operation | Evidence and result |
+| --- | --- |
+| \`knowledge\` | Scoped Qdrant retrieval, approved public Git references, historical decisions and coverage gaps |
+| \`analyze\` | Patterns, errors and qualified explanations from Git, snapshots or approved evidence files |
+| \`draft\` | A small cited script, test, function or configuration proposal for coordinator review |
+| \`verify\` | Cited before/after differences and missing checks against explicit acceptance criteria |
+
+Supply the question, project and optional host or component facet. For
+explicit Git sources, list the repo-relative paths and use a literal anchor
+or numbered range when useful. Default Ops evidence uses the latest
+fetched public ref. Explicit historical revisions must be ancestors of
+that ref. Other projects can use an operator-staged approved snapshot, a
+full revision and selectors. The coordinator does not need the file
+bodies or Qdrant excerpts before calling the tool. For a check that takes
+a single deterministic command, use the direct tool.
+
+Approved logs, test output or metrics can be staged as private regular
+files below \`/opt/data/runtime/local-intelligence/evidence\` by the
+coordinator. Set file permissions to `0600` after staging, including
+when the parent has a default ACL. Supply the basename and SHA-256, and
+mark explicit before and after selectors when comparing. The adapter runs no collection
+command, reads no arbitrary path and refuses symlinks, credential-like
+material and oversized files. A source reference has the public Git
+revision and line ranges, the snapshot reference, or the artifact
+digest and line range. Qdrant results also give the exact point ID.
+Keep original artifact files private so the coordinator can independently
+read the cited lines, and remove task-specific captures after their
+retention is no longer needed.
+
+Tensor receives a bounded, quoted evidence packet and a tool-free model
+request. Results identify their sources, coverage gaps and local token
+usage. Verify consequential findings against the exact Git, point or
+artifact references and check live behavior when required. Proposed
+artifacts require coordinator review and execution. A pending receipt
+can be recovered using the same operation and \`job_id\` without a new
+submission. The ordinary wait for a pending job is ten seconds and the
+inference polling deadline is 65 seconds. Qdrant has its own 29.5-second
+deadline. Continue with targeted direct evidence on timeout or refusal.
+Native \`delegate_task\` remains available for larger independent work.
+
+See the [deployment and acceptance record](../changes/2026-12-07-hermes-local-intelligence.md)
+and [Qdrant scope rules](hermes-qdrant-memory.md#local-intelligence-scope).
+
 ## Production acceptance — 2026-12-01
 
 Native board `hermes-reliability-closeout` tracks parent `t_61ee3491`. The bounded pilot cards are `t_3e1e45ce` (implement and commit a read-only `ops-readiness` help improvement), `t_d7aa9589` (recover the Git handoff in a fresh worker and verify after one recoverable error), and `t_d60b7760` (verify the chain). The production cards track coordinator acceptance. Worker execution runs on a disposable board with equivalent dependencies. The earlier `hermes-execution-pilot` used supervised handoffs. A separate offline test exercised native dispatch, a standalone Git commit and task completion at UID 28081; it used a fixture in place of model inference.

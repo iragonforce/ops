@@ -5,8 +5,12 @@ Ordinary Nexus Hermes uses the Git-owned MCP search adapter at
 Search submits one interactive embedding through the existing Tensor FIFO.
 Its 29.5-second deadline covers submission, polling, Qdrant and Git verification.
 A queued timeout or embedding failure returns a structured error and the
-coordinator continues with Git under its existing one-search policy. A
-completed search with no accepted passages returns a successful empty result.
+coordinator continues with Git under its existing one-search policy.
+Current mode returns `git_unavailable` with `fallback=git` and
+`retry=false` when the approved published ref cannot be verified. The
+reply preserves the request ID and exits before embedding or querying
+Qdrant. A completed search with no accepted passages returns successful
+`no_matches`. An explicitly historical lookup keeps its own eligibility.
 
 Interactive embeddings have separate queue identities and a single attempt.
 An unclaimed interactive row is eligible for cancellation after 30 seconds,
@@ -28,7 +32,7 @@ Scope: default Hermes profile only. The main session database at container `/opt
 
 Each record uses a deterministic UUID based on the lineage and item ordinal, a SHA-256 hash of the screened text, and `origin=hermes_session`. The separate origin is filtered independently. Embedding batches are bounded to three; Qdrant upserts wait for acknowledgment and are read back before the per-compaction checkpoint advances. The checkpoint is an atomic, mode-0600 JSON file under the private Hermes container state path `/opt/data/state/qdrant-memory/hermes-compaction-checkpoint.json`; it contains IDs and an integrity digest, no transcript. A process lock in the same mode-0700 directory rejects concurrent runs. An interrupted temporary checkpoint file is safely replaced on the next locked run. Reconciliation compares IDs/hashes with Qdrant even after checkpoint completion, so interrupted upserts or missing points retry. No automatic pruning occurs. Qdrant or Ollama failure leaves the checkpoint at the last confirmed compaction; the next scheduled run retries. Do not expose private session data through the manual inbox or public Git.
 
-The Nexus `qdrant-memory.timer` (one hour after previous inactivity, plus the existing path watcher) starts `qdrant-memory.service`. The existing inbox command still runs as `iragonforce`; two `ExecStartPost=+` commands use root only to enter the **existing** `hermes` container, executing compaction and chat syncs as UID 10000, which owns the session database. The container uses `http://qdrant:6333`; the host inbox still uses its existing localhost endpoint. This is not a new scheduler or service. If the inbox command fails, systemd skips ExecStartPost and the next timer run must recover; monitor the unit result. The MCP source `shared/scripts/qdrant-memory-hermes-mcp.py` deploys to `/opt/data/mcp/qdrant-memory-hermes-mcp.py` in the container; it admits `hermes_session` and `hermes_chat` or the tool silently filters out those results. New TUI sessions discover the updated MCP schema; an existing session may need `/reload-mcp`.
+The Nexus `qdrant-memory.timer` (one hour after previous inactivity, plus the existing path watcher) starts `qdrant-memory.service`. The existing inbox command still runs as `iragonforce`; two `ExecStartPost=+` commands use root only to enter the **existing** `hermes` container, executing compaction and chat syncs as UID 10000, which owns the session database. The container uses `http://qdrant:6333`; the host inbox still uses its existing localhost endpoint. This is not a new scheduler or service. If the inbox command fails, systemd skips ExecStartPost and the next timer run must recover; monitor the unit result. The historical rollout staged a copy at `/opt/data/mcp/qdrant-memory-hermes-mcp.py`. The current MCP command runs the file from the public Ops Git checkout above. Direct MCP searches can explicitly select `hermes_session` and `hermes_chat`. Existing TUI sessions may need `/reload-mcp` to pick up a changed schema.
 
 Operator checks: `sync-hermes --dry-run` requires `QDRANT_MEMORY_INDEXERS`, `QDRANT_MEMORY_OPS`, and `QDRANT_MEMORY_QDRANT` set to the container paths/URL when run inside Hermes; `sync-chat --dry-run` also needs `QDRANT_MEMORY_STATE`. Live automated runs use the unit's explicit environment. Review only protected staged findings, never whole summaries or transcripts in terminal logs. Qdrant `/points/count` with an origin filter and `/points` exact IDs verify write effects; `knowledge_search` with `origins=["hermes_session"]` or `["hermes_chat"]` and `knowledge_read` verify retrieval and provenance. A deliberately conservative selector may index **zero** findings from a turn or compaction; that is safer than treating an unverified statement as an approved fact.
 
@@ -133,3 +137,25 @@ failures before acknowledgement and after acknowledgement but before result
 collection. In each case, confirm autonomous recovery before the hourly tick,
 one logical queue job and one indexed point per input, and deferral while GPU
 admission denies work. Acceptance does not require rebooting Tensor.
+
+## Local intelligence scope
+
+The existing coordinator MCP interface remains available for direct
+\`knowledge_search\` and exact \`knowledge_read\`. The Context Efficiency
+plugin uses the same read-only server and embedding FIFO with a narrow
+\`scope\` request and a maximum of three passages. Scope fixes the origin
+to the public Ops index, requires a task project and supports literal
+host and component facets. Where the index lacks authoritative facet
+metadata, the adapter checks the supplied literals in Git-verified paths,
+headings or passage text. Other projects have matches only where a public
+Ops document covers them. Private indexed conversations, sessions,
+inbox entries and external snapshots are outside this scope.
+
+Current passages must match the fetched public Git ref and exact indexed
+lines. Knowledge recovery may also return matching \`docs/changes\`
+passages with historical provenance. The worker sees only the selected
+passages, source revisions and point IDs. Documented behavior and historical
+observations can guide a live check. An empty or unavailable lookup
+returns a coverage gap and the tool can continue from approved sources.
+The scoped records array is present on successful scoped searches.
+Retrieval errors use the shared status, fallback and retry fields.
