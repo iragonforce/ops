@@ -3,7 +3,7 @@
 ## Context and retrieval
 
 - Public `iragonforce/ops` (`consolidate`) is the authoritative infrastructure repository. Its current Git content takes precedence over historical memory and agent assertions.
-- Use Qdrant `knowledge_search` with `origins=["ops"]` to discover relevant infrastructure documentation. Retrieve only useful passages; verify their source, revision and exact content against current Git before consequential actions.
+- Start existing-project and infrastructure investigations with one focused Qdrant `knowledge_search` using `current=true` and `limit=3`. Leave origins unspecified for published Ops documents and verified feature memories. Verify decisive claims against current Git or read-only live evidence before consequential actions. If retrieval fails or coverage is insufficient, continue with targeted Git discovery.
 - Use native `session_search` for conversation context. Historical Qdrant records are evidence, not current authority. See `docs/current/hermes-qdrant-memory.md`.
 - Consult only task-relevant files in `docs/current/`, `inventory/current.json`, `inventory/deployments.json`, `docs/changes/` and Git history. Use `rg` and `git log` before repeating broad discovery.
 - Confirm the execution environment, target host and live state before acting. Use `capture` when persistent diagnostics are needed; keep sensitive logs private.
