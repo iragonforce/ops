@@ -10527,8 +10527,8 @@
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Tensor shared GPU queue and operator CLI.",
       "group": "scripts-extra",
-      "deployed_sha256": "bac3104d66e6cfa575e78cbea37a5bcb6e55eb44ce049863075dac4a9e83964f",
-      "verified_at": "2026-12-06"
+      "deployed_sha256": "577db6ce5da8fbc8362ca003f5a597a129b14b65185837f2163b8e9b4b80a798",
+      "verified_at": "2026-12-07"
     },
     {
       "host": "tensor",
@@ -10541,7 +10541,7 @@
       "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Tensor restricted SSH inference broker for the existing GPU queue and lease.",
-      "deployed_sha256": "46232c4e758638f8933a8d146e364d21e5d52a4fa2557349f9d95614c43546ca",
+      "deployed_sha256": "1d1ffb72dc415db81f76261b660e58afd6f678b3d153098266af1512cd7f4626",
       "verified_at": "2026-12-07"
     },
     {
@@ -10554,8 +10554,8 @@
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Tensor transient shared FIFO worker and protected workload handoff.",
       "group": "scripts-extra",
-      "deployed_sha256": "d79cfae3a8bc018e988b7dc63a0bb1f2014e7e59d98afae1a4b9f2090fd05d7f",
-      "verified_at": "2026-12-04"
+      "deployed_sha256": "412a359d59233685774f13bb91a2043dba0ded7e9c648516a3b972e1307bd917",
+      "verified_at": "2026-12-07"
     },
     {
       "host": "tensor",
@@ -10567,7 +10567,7 @@
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Foreground and queued VoxCPM2 narration manual.",
       "group": "scripts-extra",
-      "deployed_sha256": "82b17c1e7dd419d6fac415b5c667497b6650435e5903e77a2f026628b09ee753",
+      "deployed_sha256": "a63bc61791bb5d781763eb2dd4510a5eef02a13c2f10f5010aa0819359d3eea9",
       "verified_at": "2026-12-07"
     },
     {
@@ -10580,7 +10580,7 @@
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Guarded one-shot MinerU PDF adapter for the shared Tensor worker.",
       "group": "scripts-extra",
-      "deployed_sha256": "7c6c3684a87a0b199b5aa4ecc02a5ac10f9b866f51efa5822852c6d8cd0220a0",
+      "deployed_sha256": "d4ce65cb5f40e7ed509dca860d9f3ac3dc3546d92139931dae14c85dd8812e09",
       "verified_at": "2026-12-07"
     },
     {
@@ -10593,8 +10593,8 @@
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Native MinerU queue maintenance and recovery manual.",
       "group": "scripts-extra",
-      "deployed_sha256": "96ae8af9e6ec9c2f79a2894c5018caebf89b4baed9f2a8f0b3c95e2dca7bf7d8",
-      "verified_at": "2026-12-02"
+      "deployed_sha256": "1ca2a27889f216f2dad56b48db5fa1bfc78018fd495ef0662512177c8ab34981",
+      "verified_at": "2026-12-07"
     },
     {
       "host": "tensor",
@@ -10607,8 +10607,8 @@
       "purpose": "Control visual standby while retaining live processes, network and SSH.",
       "group": "scripts-extra",
       "help_added": true,
-      "deployed_sha256": "f4ab4d8eb931228323c2df0e9e8ec2aa4b4f3ec1ad307413beb4ac0b3c8c6454",
-      "verified_at": "2026-12-04"
+      "deployed_sha256": "5b43d81a6de6c5936de0de96ffcffa6c3587f90a51c4db988926577fbbe95a38",
+      "verified_at": "2026-12-07"
     },
     {
       "host": "tensor",
@@ -10635,8 +10635,8 @@
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Check the native standby state immediately before bounded process signaling.",
       "group": "scripts-extra",
-      "deployed_sha256": "9b2acab845abc76b934c753e118457b80caf09fecfed5373ac750a5310222c8a",
-      "verified_at": "2026-12-04"
+      "deployed_sha256": "d2d8b09d196fb3543e94ae446800c053a9a9bfa52237609dca059c168d30f5ce",
+      "verified_at": "2026-12-07"
     },
     {
       "host": "tensor",
@@ -10649,7 +10649,7 @@
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Document the read-only and standby reclamation paths.",
       "group": "manuals",
-      "deployed_sha256": "aedb16c3288f13f645c78b10db5add63d49072e470c88a6ab4d3a25955a4ca10",
+      "deployed_sha256": "43fac185c1c2c5406f152f12004d20e76de416a09acd8b37e45b27114d97f7d7",
       "verified_at": "2026-12-07"
     },
     {
@@ -14432,7 +14432,7 @@
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Hold exclusive GPU ownership and recover interrupted jobs.",
       "group": "tensor-gpu-scheduler",
-      "deployed_sha256": "d551d7e7489dd504508bbc17271e4b62fd14c365a655d52227fabf909b23cd06",
+      "deployed_sha256": "4c937403a07d2d361996de61cda35cdcb6fc437a4a7232085633a4aba5c4c559",
       "verified_at": "2026-12-07"
     },
     {
@@ -14445,7 +14445,7 @@
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Reclaim idle GPU allocations and drain managed model services.",
       "group": "tensor-gpu-scheduler",
-      "deployed_sha256": "3a9696419a4cf3d5edb5bc096d7e741bddbaf6e15c57bb64f08d65855c7a9e3f",
+      "deployed_sha256": "23d6d3d705898ee8ea447dbd954f28227dd29e606b761d25912c99ed770f959a",
       "verified_at": "2026-12-07"
     },
     {
@@ -14459,7 +14459,7 @@
       "purpose": "Verify the live lease owner before llama model startup.",
       "group": "tensor-gpu-scheduler",
       "allow_create": true,
-      "deployed_sha256": "33a82ddf667007e5bb1f326769a66433b9ebb40f0e19a4455b4cf6f134e00efc",
+      "deployed_sha256": "9449f54af2cd6134ea96b8db35badf6c2982825ac0693344cd920762697d30bb",
       "verified_at": "2026-12-07"
     },
     {
@@ -14472,7 +14472,7 @@
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Apply the scheduler to native Hermes local requests.",
       "group": "tensor-gpu-scheduler",
-      "deployed_sha256": "a3261b19333a8a023cf084e7c78ffedf8b162b8c1fde45cddb387cd96b76b205",
+      "deployed_sha256": "57505a1270babcb609aa9c79ff6e5632156d794040c2e6f78a93f1ba4065df31",
       "verified_at": "2026-12-07"
     },
     {
@@ -14481,11 +14481,13 @@
       "source": "hosts/tensor/files/.config/systemd/user/hermes-llama.service.d/40-gpu-scheduler.conf",
       "baseline_sha256": null,
       "mode": 420,
-      "deployed": false,
+      "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Require the existing GPU lease before starting the model.",
       "group": "tensor-gpu-scheduler",
-      "allow_create": true
+      "allow_create": true,
+      "deployed_sha256": "873a773140f1595482f023b35a2388aff5c1eb1e164b34723578eea505369409",
+      "verified_at": "2026-12-07"
     },
     {
       "host": "tensor",
@@ -14498,7 +14500,7 @@
       "purpose": "Keep the WebUI on CPU and dedicate GPU conversion to the common FIFO.",
       "group": "tensor-gpu-scheduler",
       "allow_create": true,
-      "deployed_sha256": "489bb71610384e40d19ef734dfe954068054a2ca6a7467c8c085fcf28b2f4490",
+      "deployed_sha256": "563522bd1e8c18543ff767586f2442c78aca5d9ca1282e2b83c914df9d641614",
       "verified_at": "2026-12-07"
     },
     {
@@ -14507,11 +14509,13 @@
       "source": "hosts/tensor/files/.config/systemd/user/wallpaper-engine-sync.service.d/40-gpu-scheduler.conf",
       "baseline_sha256": null,
       "mode": 420,
-      "deployed": false,
+      "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Keep desktop rendering stopped in standby.",
       "group": "tensor-gpu-scheduler",
-      "allow_create": true
+      "allow_create": true,
+      "deployed_sha256": "edb155be6d1df5055935d53d4b70670063532e3518d25a66b3d592f6c6c474f1",
+      "verified_at": "2026-12-07"
     },
     {
       "host": "tensor",
@@ -14519,11 +14523,13 @@
       "source": "man/tensor/tensor_gpu_embedding.1",
       "baseline_sha256": null,
       "mode": 420,
-      "deployed": false,
+      "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Document the Tensor GPU scheduler component.",
       "group": "tensor-gpu-scheduler",
-      "allow_create": true
+      "allow_create": true,
+      "deployed_sha256": "792e88a9ec19f1ae5564a4c7a2587b011db2cb2512e3d5be8833ac44ea0a90d1",
+      "verified_at": "2026-12-07"
     },
     {
       "host": "tensor",
@@ -14531,11 +14537,13 @@
       "source": "man/tensor/tensor-gpu-lease.1",
       "baseline_sha256": null,
       "mode": 420,
-      "deployed": false,
+      "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Document the Tensor GPU scheduler component.",
       "group": "tensor-gpu-scheduler",
-      "allow_create": true
+      "allow_create": true,
+      "deployed_sha256": "ba04650b8cce3c63e7e0b34f9ab13cda0a0a2b9003129db29c58824e975523f6",
+      "verified_at": "2026-12-07"
     },
     {
       "host": "tensor",
@@ -14543,11 +14551,13 @@
       "source": "man/tensor/tensor-gpu-systemd-adapter.1",
       "baseline_sha256": null,
       "mode": 420,
-      "deployed": false,
+      "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Document the Tensor GPU scheduler component.",
       "group": "tensor-gpu-scheduler",
-      "allow_create": true
+      "allow_create": true,
+      "deployed_sha256": "97af505223c28c94e5f37741d4673dce50ff5d692f24af3e3c8133ee3121b770",
+      "verified_at": "2026-12-07"
     },
     {
       "host": "tensor",
@@ -14555,11 +14565,13 @@
       "source": "man/tensor/tensor-gpu-lifecycle-guard.1",
       "baseline_sha256": null,
       "mode": 420,
-      "deployed": false,
+      "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Document the Tensor GPU scheduler component.",
       "group": "tensor-gpu-scheduler",
-      "allow_create": true
+      "allow_create": true,
+      "deployed_sha256": "0829feda16e1271278bc9a1601737a2e5741a795cdedaf049a4efc6e46cc16ec",
+      "verified_at": "2026-12-07"
     }
   ],
   "excluded": [
