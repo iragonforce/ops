@@ -1,6 +1,7 @@
 """Exercise the worker's bounded Qwen request and result protocol."""
 
 import importlib.util
+from importlib.machinery import SourceFileLoader
 import hashlib
 import json
 from pathlib import Path
@@ -9,7 +10,7 @@ import sys
 import tempfile
 import types
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 
 SOURCE = (Path(__file__).resolve().parents[1] /
@@ -24,6 +25,13 @@ SPEC = importlib.util.spec_from_file_location('fixture_tensor_ssh.__main__', SOU
 HANDOFF = importlib.util.module_from_spec(SPEC)
 with patch.dict(sys.modules, {'fixture_tensor_ssh': PROVIDER}):
     SPEC.loader.exec_module(HANDOFF)
+
+BROKER_PATH = (Path(__file__).resolve().parents[2] /
+               'hosts/tensor/files/usr/local/libexec/hermes-tensor-inference')
+BROKER_LOADER = SourceFileLoader('fixture_tensor_broker', str(BROKER_PATH))
+BROKER_SPEC = importlib.util.spec_from_loader(BROKER_LOADER.name, BROKER_LOADER)
+BROKER = importlib.util.module_from_spec(BROKER_SPEC)
+BROKER_LOADER.exec_module(BROKER)
 
 
 class TensorWorkerHandoffTest(unittest.TestCase):
@@ -99,7 +107,9 @@ class TensorWorkerHandoffTest(unittest.TestCase):
 
     def test_source_resolution_replay_and_fresh_result(self):
         _, req = self.set_up_snapshot({'src/a.txt': b'header\nverify input\nend\n', 'unselected.txt': b'skipped'})
-        completion = {'choices': [{'finish_reason': 'stop', 'message': {'content': 'Checks input [S1].'}}],
+        completion = {'choices': [{'finish_reason': 'stop', 'message': {'content': json.dumps({
+            'findings': [{'text': 'Checks input.', 'citations': ['S1']}], 'coverage_gaps': [],
+        })}}],
                       'usage': {'prompt_tokens': 8, 'completion_tokens': 4, 'total_tokens': 12}}
         with patch.object(HANDOFF, 'exchange', return_value={'job_id': JOB_ID, 'state': 'pending'}) as first:
             self.assertEqual(HANDOFF.dispatch(req)['job_id'], JOB_ID)
@@ -107,15 +117,64 @@ class TensorWorkerHandoffTest(unittest.TestCase):
             self.assertEqual(first.call_args_list[0], first.call_args_list[1])
             payload = json.loads(first.call_args.args[0])
             self.assertIn('2: verify input', payload['request']['messages'][1]['content'])
+            self.assertEqual(payload['request']['response_format'], {'type': 'json_object'})
+            self.assertEqual(payload['request']['max_tokens'], 512)
             self.assertNotIn('tools', payload['request'])
         with patch.object(HANDOFF, 'exchange', return_value=completion) as restarted:
             reply = HANDOFF.dispatch({'op': 'result', 'job_id': JOB_ID})
             self.assertIn('2: verify input', reply['result'])
             self.assertIn('1 approved files not represented', reply['result'])
+            self.assertIn('Coverage: incomplete', reply['result'])
+            self.assertIn('Checks input. [S1]', reply['result'])
             self.assertIn('"total_tokens": 12', reply['result'])
             self.assertEqual(json.loads(restarted.call_args.args[0]), {'job_id': JOB_ID})
-            completion['choices'][0]['message']['content'] = 'Outside scope [S2].'
+            completion['choices'][0]['message']['content'] = json.dumps({
+                'findings': [{'text': 'Outside scope.', 'citations': ['S2']}], 'coverage_gaps': [],
+            })
             self.assertIn('out-of-scope', HANDOFF.dispatch({'op': 'result', 'job_id': JOB_ID})['error'])
+            completion['choices'][0]['message']['content'] = 'Unstructured claim [S1].'
+            self.assertIn('invalid structured', HANDOFF.dispatch({'op': 'result', 'job_id': JOB_ID})['error'])
+
+    def test_long_source_requires_a_range_or_literal_instead_of_sending_its_header(self):
+        _, req = self.set_up_snapshot({'src/a.txt': b'irrelevant header\n' * 99 + b'verify the actual behavior\n'})
+        req['source']['selectors'] = [{'filename': 'a.txt'}]
+        with patch.object(HANDOFF, 'exchange', return_value={'job_id': JOB_ID, 'state': 'pending'}) as broker:
+            self.assertIn('range or literal', HANDOFF.dispatch(req)['error'])
+            broker.assert_not_called()
+            req['source']['selectors'][0]['contains'] = 'verify the actual behavior'
+            self.assertEqual(HANDOFF.dispatch(req)['job_id'], JOB_ID)
+            payload = json.loads(broker.call_args.args[0])
+            self.assertIn('100: verify the actual behavior', payload['request']['messages'][1]['content'])
+
+    def test_model_can_report_that_no_finding_is_supported(self):
+        _, req = self.set_up_snapshot({'src/a.txt': b'verify declared option'})
+        with patch.object(HANDOFF, 'exchange', return_value={'job_id': JOB_ID, 'state': 'pending'}):
+            self.assertEqual(HANDOFF.dispatch(req)['state'], 'pending')
+        result = HANDOFF.source_result(JOB_ID, json.dumps({
+            'findings': [], 'coverage_gaps': ['The implementation is not in the supplied source.'],
+        }), None)
+        self.assertIn('Coverage: incomplete', result)
+        self.assertIn('No supported findings.', result)
+        self.assertIn('Missing evidence:', result)
+
+    def test_broker_passes_tool_free_json_and_identifies_length_as_terminal(self):
+        chat = {'model': PROVIDER.MODEL, 'messages': [{'role': 'user', 'content': 'fixture'}],
+                'max_tokens': 512, 'tool_choice': 'none', 'response_format': {'type': 'json_object'}}
+        body = BROKER.request_body(json.dumps(chat))
+        self.assertEqual(json.loads(body)['response_format'], chat['response_format'])
+        self.assertEqual(json.loads(body)['chat_template_kwargs'], {'enable_thinking': False})
+        with self.assertRaises(BROKER.Rejected):
+            BROKER.request_body(json.dumps(chat | {'response_format': {'type': 'json_schema'}}))
+        with self.assertRaises(BROKER.Rejected):
+            BROKER.request_body(json.dumps(chat | {'tool_choice': 'auto'}))
+        response = MagicMock(status=200)
+        response.read.return_value = json.dumps({
+            'model': PROVIDER.MODEL, 'choices': [{'finish_reason': 'length'}],
+        }).encode()
+        with patch.object(BROKER.http.client, 'HTTPConnection') as connection:
+            connection.return_value.getresponse.return_value.__enter__.return_value = response
+            with self.assertRaises(BROKER.GenerationLimit):
+                BROKER.post(body)
 
     def test_rejects_revision_escape_symlinks_and_changed_evidence(self):
         snapshot, req = self.set_up_snapshot({'src/a.txt': b'verify original'})

@@ -26,12 +26,16 @@ MAX_WIRE = 128 * 1024
 MAX_TOKENS = 1024
 # The socket service bounds the broker at 540 s plus a 100 s stop window.
 RELAY_TIMEOUT = 645
-REQUEST_FIELDS = {'model', 'messages', 'tools', 'tool_choice', 'max_tokens'}
+REQUEST_FIELDS = {'model', 'messages', 'tools', 'tool_choice', 'max_tokens', 'response_format'}
 NAME = re.compile(r'[A-Za-z0-9_-]{1,64}')
 
 
 class Rejected(ValueError):
     """A reason safe to return without quoting the request."""
+
+
+class GenerationLimit(Rejected):
+    """An incomplete answer that should not be replayed with the same cap."""
 
 
 @contextlib.contextmanager
@@ -129,6 +133,9 @@ def request_body(raw):
         tool_schema(fn['parameters'])
     if req.get('tool_choice', 'auto') not in ('auto', 'none', 'required'):
         raise Rejected('unsupported tool choice')
+    if 'response_format' in req and (
+            req['response_format'] != {'type': 'json_object'} or tools or req.get('tool_choice') != 'none'):
+        raise Rejected('response format must be a tool-free JSON object')
     return json_bytes(req | {'max_tokens': tokens, 'stream': False,
                              'chat_template_kwargs': {'enable_thinking': False}})
 
@@ -152,6 +159,8 @@ def post(body):
     if not isinstance(choices, list) or len(choices) != 1 or reply.get('model') != MODEL:
         raise Rejected('invalid upstream completion')
     choice = choices[0]
+    if choice.get('finish_reason') == 'length':
+        raise GenerationLimit('completion reached its generation limit')
     if choice.get('finish_reason') not in ('stop', 'tool_calls'):
         raise Rejected('completion stopped without a complete answer or tool call')
     usage = reply.get('usage', {})
@@ -282,8 +291,11 @@ def run_queued_chat(db, queue, idle, private_file, read_private):
             raise
         if path is not None:
             path.unlink(missing_ok=True)
+        limited = isinstance(exc, GenerationLimit)
         queue.finish(claim['id'], QUEUE_WORKER, attempt=claim['attempt'],
-                     lease_token=claim['lease_token'], error='qwen_chat_failed')
+                     lease_token=claim['lease_token'],
+                     error='qwen_completion_limit' if limited else 'qwen_chat_failed',
+                     retryable=not limited)
     return True
 
 

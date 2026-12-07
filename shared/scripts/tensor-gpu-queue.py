@@ -348,7 +348,8 @@ class Queue:
 
     def finish(self, job_id: str, worker: str, now: float | None = None,
                error: str | None = None, *, attempt: int | None = None,
-               lease_token: str | None = None, result_ref: str | None = None) -> str:
+               lease_token: str | None = None, result_ref: str | None = None,
+               retryable: bool = True) -> str:
         now = time.time() if now is None else now
         with self.transaction():
             row = self.db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
@@ -374,7 +375,7 @@ class Queue:
                     _token(error, "error code")
                 if result_ref is not None:
                     raise QueueError("Failed jobs cannot carry a result")
-                state = ("retry" if row["kind"] != "mineru_pdf" and
+                state = ("retry" if retryable and row["kind"] != "mineru_pdf" and
                          row["attempts"] < row["max_attempts"] else "failed")
                 due = now + RETRY_BASE_SECONDS * 2 ** max(0, row["attempts"] - 1)
                 result_ref = None

@@ -140,6 +140,18 @@ class QueueTest(unittest.TestCase):
         self.assertEqual('pending', self.q.transition(job_id,'retry',now=1000))
         self.assertEqual('retries',self.q.claim('idle','w',now=1000)['source'])
 
+    def test_permanent_chat_failure_advances_fifo_without_retry(self):
+        job, _ = self.q.submit_typed('qwen_chat', 'v1', 'a' * 64, 'chat', now=10)
+        other, _ = self.q.submit_typed('embedding_batch', 'v1', 'b' * 64, 'embed', now=11)
+        claim = self.q.claim('idle', 'chat-worker', now=12, kinds=('qwen_chat',), fifo=True)
+        self.assertEqual('failed', self.q.finish(
+            job, 'chat-worker', now=13, error='qwen_completion_limit', retryable=False,
+            attempt=claim['attempt'], lease_token=claim['lease_token'],
+        ))
+        self.assertEqual(other, self.q.claim(
+            'idle', 'embedder', now=13, kinds=('embedding_batch',), fifo=True,
+        )['id'])
+
     def test_stale_lease_recovery_not_assumed_successful(self):
         job_id, _ = self.q.submit('crash', now=100)
         self.q.claim('idle','dead-worker',now=100,lease_seconds=10)

@@ -33,8 +33,11 @@ The isolated worker resolves references below its read-only
 .I approved-snapshots
 directory. Each approved snapshot contains a manifest with the full Git
 revision and SHA-256 for each allowed relative file. Selectors restrict paths,
-basenames, literal matches or line ranges. The worker derives the request ID
-from the task and manifest digest and returns citation labels and coverage gaps.
+basenames, literal matches or line ranges. Files longer than 30 lines require
+a literal anchor or an explicit range. The worker requests up to 512 generated
+tokens for structured findings and checks each finding's citation labels.
+The result marks incomplete coverage and identifies missing evidence.
+The request ID binds the task, manifest digest and response contract.
 Source receipt metadata is kept in the worker's protected state so the same
 result can be recovered in a new session.
 .PP
