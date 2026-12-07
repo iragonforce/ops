@@ -19,7 +19,7 @@ import sys
 import time
 from urllib.parse import urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from http.client import HTTPConnection, HTTPException
 
 SCRIPTS = Path.home() / '.local/share/tensor-gpu'
@@ -81,20 +81,10 @@ def _wait_health():
                 if response.status == 200:
                     return
         except OSError:
-            pass
+            if _llama_stopped(_llama_state()):
+                raise OperatorError('Admitted llama exited during startup') from None
         time.sleep(1)
-    raise RuntimeError('Admitted llama failed to become healthy')
-
-
-def _stop_ollama_model(model):
-    # OpenAI-compatible completions cannot set Ollama keep_alive. Never force
-    # stop a model that an unguarded direct client might also be using. Wait
-    # through Ollama's normal idle unload, retaining the lease if it persists.
-    for _ in range(120):
-        if model not in [x.get('name') for x in _ollama_metadata('/api/ps').get('models', [])]:
-            return
-        time.sleep(3)
-    raise RuntimeError('Admitted Ollama model remains resident; GPU lease retained')
+    raise OperatorError('Admitted llama failed to become healthy')
 
 
 def _llama_state():
@@ -108,91 +98,37 @@ def _llama_stopped(state):
             and state['MainPID'] == '0' and state['Job'] == '')
 
 
+def _start_llama():
+    with _stage('startup'):
+        if not _llama_stopped(_llama_state()):
+            raise OperatorError('llama ownership changed before startup')
+        _systemctl('start', LLAMA_UNIT)
+        _wait_health()
+
+
 def _admitted_call(request, next_call, *, platform: str, ollama_model: str | None = None,
-                   operator: bool = False, queued_jobs=None, prepare=None):
-    """Run inference under the GPU lease; queued callers hold worker.lock."""
-    if (queued_jobs is None) != (prepare is None) or (queued_jobs is not None and not operator):
-        raise ValueError('Queued inference requires a prepare callback and operator admission')
-    queue = _module('tensor_gpu_queue_runtime', 'tensor-gpu-queue.py')
-    lease = _module('tensor_gpu_lease_runtime', 'tensor-gpu-lease.py')
-    desktop = _module('tensor_gpu_systemd_runtime', 'tensor-gpu-systemd-adapter.py')
-    # Opening the existing queue creates its protected directory. The existing
-    # worker.lock serializes interactive calls with admitted embedding/PDF work.
-    jobs_context = queue.Queue(STATE / 'queue.sqlite3') if queued_jobs is None else nullcontext(queued_jobs)
-    lock = queue.worker_lock(STATE, wait=not operator) if queued_jobs is None else nullcontext()
-    with jobs_context as jobs:
-        with lock:
-            with lease.LeaseManager(LEASE_DB, desktop.TensorSleepAwareBackend(),
-                                    require_identity=True) as manager:
-                # A CLI request is explicit foreground use. Remote/background
-                # work needs the existing visual-standby marker; not a guess
-                # from a systemd active state or absence of Ollama models.
-                foreground = platform == 'cli'
-                activity = ('idle' if Path('/run/user/1000/tensor-visual-standby.json').exists()
-                            else 'active')
-                with _stage('acquire'):
-                    if operator:
-                        standby = subprocess.run(
-                            [str(Path.home() / '.local/bin/hibernate'), 'status'],
-                            capture_output=True, text=True, check=True, timeout=5)
-                        if standby.stdout.strip() != 'visual standby' or activity != 'idle':
-                            raise OperatorError('Tensor is outside visual standby')
-                        if jobs.paused() or (queued_jobs is None and jobs.db.execute(
-                                "SELECT 1 FROM jobs WHERE state IN ('pending','retry','running') LIMIT 1"
-                        ).fetchone()):
-                            raise OperatorError('GPU queue paused or has unfinished work')
-                        lease_status = manager.status()
-                        if (lease_status['mode'] != 'normal' or lease_status['leases']
-                                or not _llama_stopped(_llama_state())):
-                            raise OperatorError('Existing GPU owner or llama service activity')
-                    token = manager.acquire('operator-one-shot' if operator else 'hermes-local',
-                                            'ollama:' + ollama_model if ollama_model else LLAMA_MODEL,
-                                            activity=activity, foreground=foreground,
-                                            identity=_identity(lease))
-                invocation = None
-                try:
-                    if prepare is not None and not prepare():
-                        return None
-                    with _stage('startup'):
-                        if not ollama_model:
-                            if operator:
-                                if not _llama_stopped(_llama_state()):
-                                    raise OperatorError('llama ownership changed before startup')
-                                _systemctl('start', LLAMA_UNIT)
-                                state = _llama_state()
-                                if state['ActiveState'] != 'active' or not state['InvocationID']:
-                                    raise OperatorError('Could not establish llama invocation ownership')
-                                invocation = state['InvocationID']
-                            else:
-                                state = _systemctl('show', LLAMA_UNIT, '--property=ActiveState', '--value')
-                                if state not in ('active', 'inactive', 'failed'):
-                                    raise RuntimeError('Unverified llama service state')
-                                if state != 'active':
-                                    _systemctl('start', LLAMA_UNIT)
-                            _wait_health()
-                        manager.enforce()
+                   operator: bool = False):
+    """Synchronous compatibility path. Durable callers submit to the FIFO."""
+    handoff = _module('tensor_gpu_fifo_worker', 'tensor_gpu_embedding.py')
+    if not handoff._idle():
+        raise OperatorError('Tensor is outside visual standby')
+    db = STATE / 'queue.sqlite3'
+    queue = handoff.queue_module
+    lease, desktop = handoff.scheduler_modules()
+    with queue.Queue(db) as jobs, queue.worker_lock(STATE):
+        if jobs.paused() or jobs.fifo_head() is not None:
+            raise OperatorError('GPU queue paused or has unfinished work')
+        with handoff.scheduler(db, lease, desktop) as manager:
+            try:
+                with manager.job('operator-one-shot' if operator else 'hermes-local',
+                                 'ollama:' + ollama_model if ollama_model else LLAMA_MODEL,
+                                 _identity(lease)):
+                    if not ollama_model:
+                        _start_llama()
                     with _stage('provider'):
                         return next_call(request)
-                finally:
-                    # Do not restore wallpaper until systemd has actually
-                    # released GPU model memory. On a failed stop the durable
-                    # lease remains reserved for explicit recovery.
-                    with _stage('cleanup'):
-                        if ollama_model:
-                            _stop_ollama_model(ollama_model)
-                        elif operator:
-                            state = _llama_state()
-                            if not _llama_stopped(state):
-                                if not invocation or state['InvocationID'] != invocation:
-                                    raise OperatorError('llama ownership uncertain; GPU lease retained')
-                                _systemctl('stop', LLAMA_UNIT)
-                                if not _llama_stopped(_llama_state()):
-                                    raise OperatorError('llama shutdown unconfirmed; GPU lease retained')
-                        else:
-                            _systemctl('stop', LLAMA_UNIT)
-                        released = manager.release(token)
-                        if operator and released != 'normal':
-                            raise OperatorError('GPU lifecycle did not return to normal')
+            except lease.LeaseError as exc:
+                raise OperatorError(str(exc)) from exc
 
 
 def llm_execution(*, request, next_call, provider='', base_url='', platform='', model='', **_):
@@ -227,12 +163,14 @@ def tensor_gpu_status(_args, **_):
                               '--format=csv,noheader,nounits'], capture_output=True, text=True,
                              timeout=4, check=True).stdout.strip()
         models = [x.get('name', '') for x in _ollama_metadata('/api/ps').get('models', [])]
-        return json.dumps({'gpu_used_free_utilization': gpu[:100],
+        handoff = _module('tensor_gpu_fifo_worker', 'tensor_gpu_embedding.py')
+        with handoff.scheduler(STATE / 'queue.sqlite3', *handoff.scheduler_modules()) as manager:
+            state = manager.scheduler_state()
+        return json.dumps({'gpu_state': state, 'gpu_used_free_utilization': gpu[:100],
                            'llama': _systemctl('show', 'hermes-llama.service',
                                                '--property=ActiveState', '--value'),
                            'wallpaper': _systemctl('show', 'wallpaper-engine-sync.service',
                                                    '--property=ActiveState', '--value'),
-                           'visual_standby': Path('/run/user/1000/tensor-visual-standby.json').exists(),
                            'ollama_resident': models[:16]})
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         return f'Tensor status unavailable ({type(exc).__name__})'

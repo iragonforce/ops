@@ -264,15 +264,25 @@ class Queue:
         with self.transaction():
             self.db.execute("UPDATE settings SET value=? WHERE key='paused'", ("1" if value else "0",))
 
-    def recover_stale(self, now: float | None = None) -> int:
-        """Requeue expired ownership; side-effect idempotency is adapter's duty."""
+    def recover_stale(self, now: float | None = None, *, worker_stopped: bool = False,
+                      saved_result=None) -> int:
+        """Recover expired claims, or typed claims under verified exclusive worker ownership."""
         now = time.time() if now is None else now
         with self.transaction():
             rows = self.db.execute("""
-                SELECT id,kind,attempts,max_attempts FROM jobs
-                WHERE state='running' AND lease_until<=?
-            """, (now,)).fetchall()
+                SELECT * FROM jobs
+                WHERE state='running' AND (lease_until<=? OR (? AND kind!='synthetic'))
+            """, (now, worker_stopped)).fetchall()
             for row in rows:
+                result_ref = saved_result(row) if saved_result is not None else None
+                if result_ref is not None:
+                    _token(result_ref, "recovered result_ref")
+                    self.db.execute("""
+                        UPDATE jobs SET state='completed',updated_at=?,available_at=?,
+                            lease_owner=NULL,lease_until=NULL,lease_token=NULL,result_ref=?,last_error=NULL
+                        WHERE id=?
+                    """, (now, now, result_ref, row['id']))
+                    continue
                 # A PDF conversion may have crossed the external POST boundary;
                 # its outcome is unknown until explicitly reconciled.
                 failed = row["kind"] == "mineru_pdf" or row["attempts"] >= row["max_attempts"]
@@ -284,6 +294,13 @@ class Queue:
                 """, ("failed" if failed else "retry", now,
                       now + RETRY_BASE_SECONDS * 2 ** max(0, row["attempts"] - 1), row["id"]))
             return len(rows)
+
+    def refuse_interactive(self) -> None:
+        """USER withdraws pending interactive requests; durable and running jobs stay."""
+        self.db.execute("""
+            UPDATE jobs SET state='cancelled', updated_at=?, last_error='tensor_user'
+            WHERE kind='embedding_batch' AND source=? AND state='pending' AND attempts=0
+        """, (time.time(), INTERACTIVE_EMBED_SOURCE))
 
     def expire_interactive(self, now: float) -> None:
         """Fence expired search jobs before claim. Durable and running jobs are excluded."""

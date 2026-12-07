@@ -9,15 +9,15 @@ The submit command accepts JSON containing model and up to three inputs on
 standard input. It stores private input bytes beside the existing queue and
 returns an opaque job ID. The result command accepts a job ID on standard
 input; it returns a completed, validated vector batch or a pending status.
-Submit can start the transient Tensor systemd user worker. The native visual
-standby transition invokes wake for pending work. While the desktop is awake,
-the transient worker exits and leaves pending jobs on disk.
-The worker serves local Ollama embedding batches and durable broker Qwen chat
-after the existing GPU owner and visual standby checks. The restricted broker
-provides the Qwen submission and result interface. A queued PDF ahead of an embedding waits for
-the separate MinerU integration instead of being skipped.
-An older running or retry-delayed job holds its FIFO position. The worker
-rechecks visual standby after GPU lease acquisition, before claiming the job.
+Submit starts the existing transient systemd user worker. The native visual
+standby transition wakes it for pending work. In USER, interactive submit
+returns a user-state response and the worker leaves durable jobs on disk.
+The worker serves embeddings, broker Qwen chat, VoxCPM2 and MinerU in strict
+FIFO order. It acquires the exclusive GPU lease before starting a model and
+retains ownership through cleanup. An earlier running or delayed job keeps
+its FIFO position.
+.B gpu-state
+prints USER, IDLE or ACTIVE.
 No raw text or vectors are passed in command-line arguments or public Git.
 .SH CLIENT MODE
 Existing Nexus Qdrant writers and the Hermes knowledge-search MCP can opt
@@ -46,12 +46,5 @@ readback and cursor rules; an embedding result alone never advances them.
 .SH FILES
 Private queue.sqlite3, payload-* and result-* files under the queue's
 caller-owned mode-0700 directory. Never synchronize these files to public Git.
-.SH LIMITATIONS
-The Tensor worker and one local sample were deployed and verified on November
-27. Nexus writer transport, real Qdrant upsert/readback, and MinerU dispatch
-have not passed acceptance. Direct Ollama and MinerU clients still bypass this
-queue. The worker does not force-stop a model possibly serving another client;
-if it remains resident after the bounded poll, the lease is held for operator
-recovery. Do not enable all Nexus clients before validating the SSH path.
 .SH SEE ALSO
 ~/ops/man/tensor/tensor-gpu-queue.1

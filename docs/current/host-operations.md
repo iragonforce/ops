@@ -40,7 +40,15 @@ Sonoff = Zigbee2MQTT; Nordic = Thread/OTBR; ZBT-1 = spare. Do not share a radio 
 
 ## Tensor and terminals
 
-`hibernate` puts Tensor in visual standby while keeping processes, networking, and SSH available. The owner has authorized the GPU FIFO to reclaim VRAM from desktop applications in confirmed visual standby. Each signal requires the same current standby transition under the controller lock. USER mode and incomplete recovery cancel that authorization. The lease manager retains ownership of inference and Wallpaper Engine. Preserve Hyprland and normal desktop recovery. Keep AIO cooling and the Off curve's 75°C safety ramp. The portrait AMD-connected 4K display still needs physical validation of the staged cross-GPU workaround after a fresh Hyprland session. [Standby reclamation](../changes/2026-12-04-tensor-standby-vram-reclamation.md)
+`hibernate` puts Tensor in visual standby while leaving SSH and networking available.
+The GPU FIFO may reclaim owner-approved desktop GPU allocations on every IDLE
+admission. The controller lock and standby epoch guard each destructive action.
+An ACTIVE workload keeps exclusive ownership through completion. Desktop
+resume prevents further reclamation and new admissions. See the
+[Tensor scheduler deployment](../changes/2026-12-07-tensor-three-state-gpu-scheduler.md).
+Keep AIO cooling and the Off curve's 75°C safety ramp. The portrait
+AMD-connected 4K display still needs physical validation of the staged
+cross-GPU workaround after a fresh Hyprland session.
 
 Tmux primary sessions are Qubit `main`, Tensor `1`, and Nexus `nexus`. Login fills only missing windows: 1 zsh, 2 nvim, 8 superfile, 9 btop. Preserve other windows and running applications. The interactive `ssh` wrapper detaches the source tmux client, and `exit` in a zsh pane with an SSH-backed tmux client detaches that remote client so the source reattaches. Tmux mouse capture is on on all three hosts for pane clicks and mouse-aware apps such as Neovim. Mouse drag and wheel do not enter tmux copy mode; shell-pane wheel events do not scroll tmux history. Use Shift-drag for terminal-native text selection. On Qubit/Tensor Ghostty, Super+Shift+M toggles mouse reporting off for plain-drag selection and native terminal scrollback, then back on for pane/Neovim mouse actions. New tmux client attachments load the primary-screen override; existing clients may need to reattach to gain native scrollback. Cmd+C/V use native Ghostty clipboard actions; Cmd+C/X also send Shift-F1/F2 for Neovim visual copy/cut through SSH. Zsh absorbs those keys outside tmux. Neovim mouse capture is on. Tensor Hyprland sends Cmd+C/V/X to Ghostty and translates them to Ctrl+C/V/X in other apps. Ctrl+C remains normal. Do not restore clipboard watchers.
 

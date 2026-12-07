@@ -112,10 +112,9 @@ class StandbyReclamationTests(unittest.TestCase):
         load.assert_not_called()
         reclaim.assert_not_called()
 
-    def test_manual_requires_empty_normal_lease_under_both_existing_locks(self):
+    def test_manual_requires_no_active_lease_under_both_existing_locks(self):
         events = []
         holders = ['live job']
-        mode = 'normal'
         lease_dir = self.run_dir / 'tensor-gpu-lease'
         lease_dir.mkdir()
         (lease_dir / 'queue.sqlite3').touch()
@@ -146,9 +145,6 @@ class StandbyReclamationTests(unittest.TestCase):
                 finally:
                     events.append('lease released')
 
-            def _state(self):
-                return {'mode': mode}
-
             def _holders(self):
                 return holders
 
@@ -178,12 +174,6 @@ class StandbyReclamationTests(unittest.TestCase):
             self.assertEqual(events, ['worker', 'lease', 'lease released', 'worker released'])
             events.clear()
             holders.clear()
-            mode = 'restore_pending'
-            with self.assertRaises(purge.GPUUnavailable):
-                purge.operator_reclaim(self.run_dir, state_dir=self.run_dir)
-            self.assertEqual(events, ['worker', 'lease', 'lease released', 'worker released'])
-            events.clear()
-            mode = 'normal'
             self.assertEqual(purge.operator_reclaim(self.run_dir, state_dir=self.run_dir), 1)
             self.assertEqual(events, ['worker', 'lease', 'reclaim', 'lease released', 'worker released'])
 

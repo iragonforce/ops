@@ -1,22 +1,23 @@
 #!/usr/bin/env python3
-"""Scoped Tensor GPU/systemd backend, with read-only CLI (Stage 2C).
+"""Tensor GPU evidence, IDLE reclamation and managed systemd model cleanup.
 
-The command-line interface only prints evidence. The DesktopBackend methods
-are available for injected, test-only calls; there is intentionally no live
-acquire, release, stop, start, or unattended worker entrypoint at this stage.
-
-Source of truth: iragonforce/ops. Usage: tensor-gpu-systemd-adapter.py --help
+The CLI prints read-only probe evidence. The live worker uses
+TensorSchedulerBackend with the scheduler lease and the visual standby lock.
+See tensor-gpu-systemd-adapter(1).
 """
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import importlib.util
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 from typing import Callable
+from urllib.request import ProxyHandler, Request, build_opener
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 PROBE_FILE = SCRIPT_DIR / 'tensor-gpu-probe.py'
@@ -151,6 +152,108 @@ class TensorDesktopBackend:
         report = self.snapshot()
         return report.get('admission_candidate') is True and not report['reasons']
 
+
+
+class TensorSchedulerBackend:
+    """Tensor's live IDLE reclamation and managed service cleanup."""
+
+    RUN_DIR = Path('/run/user/1000')
+    CONTROL = Path.home() / '.local/share/tensor-control'
+    LLAMA_UNIT = 'hermes-llama.service'
+    LLAMA_RESOURCE = 'qwen3.8-27b-iq3'
+    LLAMA_MODEL = Path.home() / '.local/share/llama.cpp/models/Qwen3.8-27B-UD-IQ3_XXS.gguf'
+
+    def __init__(self, lease_error, *, run=None, purge=None, probe=None, guard=None):
+        self.lease_error = lease_error
+        self.probe = probe if probe is not None else load_probe()
+        self.run = run if run is not None else self.probe.command
+        self.purge = purge if purge is not None else self._load(
+            'tensor_vram_purge_runtime', self.CONTROL / 'vram_purge.py')
+        self.guard = guard if guard is not None else self._load(
+            'tensor_gpu_owner_guard', SCRIPT_DIR / 'tensor-gpu-lifecycle-guard.py')
+
+    @staticmethod
+    def _load(name, path):
+        spec = importlib.util.spec_from_file_location(name, path)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+        return module
+
+    @contextmanager
+    def idle_guard(self, epoch=None):
+        try:
+            with self.purge.standby_guard(self.RUN_DIR, epoch) as current:
+                yield current
+        except self.purge.StandbyEnded as exc:
+            raise self.lease_error('Tensor is outside visual standby') from exc
+
+    def _ctl(self, *args):
+        return self.run(['/usr/bin/systemctl', '--user', *args])
+
+    def _service(self, unit):
+        return self.probe.service_state(unit, self.run)
+
+    def prepare(self, resource, epoch):
+        """Reclaim every admission; leave sizing and offload to the model runtime."""
+        try:
+            with self.idle_guard(epoch):
+                if self._service(self.LLAMA_UNIT) not in ('inactive', 'failed'):
+                    raise self.lease_error('Unowned llama service is still running')
+                if self._service(WALLPAPER_UNIT) not in ('inactive', 'failed'):
+                    self._ctl('stop', WALLPAPER_UNIT)
+            count = self.purge.reclaim(self.RUN_DIR, epoch)
+            # The GGUF size is a reclaim hint only. GPU residency depends on
+            # the layers and buffers selected by llama.cpp at startup.
+            if (resource == self.LLAMA_RESOURCE
+                    and self.probe.gpu_memory(self.run)['free_mib'] * 1024**2 < self.LLAMA_MODEL.stat().st_size):
+                count += self.purge.reclaim(self.RUN_DIR, epoch, display_only=True)
+            if count:
+                print(f'IDLE VRAM reclamation signaled {count} desktop GPU clients', file=sys.stderr, flush=True)
+            if self.probe.compute_pids(self.run) or self.probe.ollama_models():
+                raise self.lease_error('An unowned compute workload is still resident')
+        except self.purge.StandbyEnded as exc:
+            raise self.lease_error('Tensor is outside visual standby') from exc
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            raise self.lease_error('GPU preparation will be retried') from exc
+
+    def inspect_owner(self, identity):
+        return self.guard.inspect_process(identity)
+
+    def recover_workload(self, resource):
+        """Drain only the service/model owned by the interrupted or finished job."""
+        try:
+            if resource == self.LLAMA_RESOURCE:
+                if self._service(self.LLAMA_UNIT) not in ('inactive', 'failed'):
+                    self._ctl('stop', self.LLAMA_UNIT)
+                return self._service(self.LLAMA_UNIT) in ('inactive', 'failed')
+            if resource and resource.startswith('ollama:'):
+                return self._drain_ollama(resource.split(':', 1)[1])
+            # TTS and MinerU execute synchronously in the worker control group.
+            # systemd stops remaining children before restarting the worker.
+            return True
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return False
+
+    @staticmethod
+    def _drain_ollama(model):
+        opener = build_opener(ProxyHandler({}))
+
+        def loaded():
+            with opener.open('http://127.0.0.1:11434/api/ps', timeout=3) as response:
+                return any(m['name'] == model for m in json.load(response)['models'])
+
+        if not loaded():
+            return True
+        data = json.dumps({'model': model, 'keep_alive': 0}).encode()
+        with opener.open(Request('http://127.0.0.1:11434/api/generate', data=data,
+                                 headers={'Content-Type': 'application/json'}), timeout=5) as response:
+            response.read(65536)
+        for _ in range(5):
+            if not loaded():
+                return True
+            time.sleep(0.2)
+        return False
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)

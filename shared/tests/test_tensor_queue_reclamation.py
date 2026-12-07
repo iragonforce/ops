@@ -1,85 +1,138 @@
-"""Test standby reclamation through the existing FIFO and lease checks."""
+"""Exercise the live three-state lease with an isolated FIFO and fake GPU."""
 
-from contextlib import nullcontext
+from contextlib import contextmanager
 import importlib.util
 from pathlib import Path
-import subprocess
+import sys
 import tempfile
 import unittest
-from unittest.mock import Mock, patch
 
 
-SOURCE = Path(__file__).resolve().parents[1] / "scripts/tensor_gpu_embedding.py"
-spec = importlib.util.spec_from_file_location("tested_tensor_gpu_worker", SOURCE)
-worker = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(worker)
+def load(name, filename):
+    path = Path(__file__).resolve().parents[1] / "scripts" / filename
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+lease = load("test_scheduler_lease", "tensor-gpu-lease.py")
+queue = load("test_scheduler_queue", "tensor-gpu-queue.py")
+
+
+class GPU:
+    idle = False
+    reclaimed = 0
+    owner = "live"
+    cleanup_ok = True
+    fail_prepare = False
+    return_during_prepare = False
+
+    @contextmanager
+    def idle_guard(self, epoch=None):
+        if not self.idle:
+            raise lease.LeaseError("Tensor is in USER")
+        yield 1
+
+    def prepare(self, resource, epoch):
+        self.reclaimed += 1
+        if self.fail_prepare:
+            raise RuntimeError("interrupted reclamation")
+        if self.return_during_prepare:
+            self.idle = False
+
+    def inspect_owner(self, identity):
+        return self.owner
+
+    def recover_workload(self, resource):
+        return self.cleanup_ok
 
 
 class ReclamationTest(unittest.TestCase):
     def setUp(self):
-        directory = self.enterContext(tempfile.TemporaryDirectory())
-        self.queue_path = Path(directory) / "queue.sqlite3"
-        self.queue = self.enterContext(worker.Queue(self.queue_path))
-        self.embedding = self.queue.submit_typed("embedding_batch", "v1", "a" * 64, "first")[0]
-        self.chat = self.queue.submit_typed("qwen_chat", "v1", "b" * 64, "last")[0]
-        self.manager = Mock()
-        self.manager._guard.side_effect = nullcontext
-        self.manager._state.return_value = {"mode": "normal"}
-        self.manager._holders.return_value = []
-        self.backend = Mock()
-        self.backend.preflight.return_value = False
-        self.backend.snapshot.return_value = {"reasons": ["cuda_compute_processes_present"]}
-        self.epoch = self.enterContext(patch.object(worker, "_standby_epoch", return_value="123"))
-        self.purge = self.enterContext(patch.object(worker, "_run_reclaim", return_value=0))
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.path = root / "lease" / "queue.sqlite3"
+        self.jobs = root / "fifo" / "queue.sqlite3"
+        self.gpu = GPU()
+        self.manager = self.enterContext(lease.SchedulerLease(self.path, self.gpu))
+        self.identity = lease.OwnerIdentity("12345678-abcd-1234-abcd-123456789abc", 100, 10)
 
-    def check(self, queue=None):
-        queue = queue or self.queue
-        return worker._prepare_fifo_head(queue, queue.fifo_head(), self.manager, self.backend)
+    def acquire(self):
+        return self.manager.acquire_job("worker", "qwen", self.identity)
 
-    def test_awake_and_leases_prevent_cleanup(self):
-        self.epoch.return_value = None
-        self.assertFalse(self.check())
-        self.epoch.return_value = "123"
-        self.manager._holders.return_value = [object()]
-        self.assertFalse(self.check())
-        self.purge.assert_not_called()
-        self.backend.preflight.assert_not_called()
+    def test_user_to_idle_reclaims_then_exclusive_active_and_user_after_finish(self):
+        self.assertEqual(self.manager.scheduler_state(), "USER")
+        with self.assertRaises(lease.LeaseError):
+            self.acquire()
+        self.assertEqual(self.gpu.reclaimed, 0)
+        self.gpu.idle = True
+        self.assertEqual(self.manager.scheduler_state(), "IDLE")
+        token = self.acquire()
+        self.assertEqual(self.gpu.reclaimed, 1)
+        self.assertEqual(self.manager.scheduler_state(), "ACTIVE")
+        with self.assertRaises(lease.LeaseError):
+            self.acquire()
+        self.gpu.idle = False
+        self.assertEqual(self.manager.scheduler_state(), "ACTIVE")
+        self.manager.release_job(token)
+        self.assertEqual(self.manager.scheduler_state(), "USER")
 
-    def test_preflight_and_admission_preserve_fifo(self):
-        self.backend.preflight.side_effect = [False, True]
-        self.assertTrue(self.check())
-        self.purge.assert_called_once_with("123")
-        self.assertEqual(self.queue.fifo_head()["id"], self.embedding)
-        self.assertIsNone(self.queue.claim("idle", "test", fifo=True, kinds=("qwen_chat",)))
+    def test_interrupted_legacy_preparation_and_repeated_reclamation(self):
+        self.gpu.idle = True
+        self.manager._set_state("preparing", "embedding", True)
+        for count in (1, 2):
+            with lease.SchedulerLease(self.path, self.gpu) as restarted:
+                self.assertEqual(restarted.scheduler_state(), "IDLE")
+                token = restarted.acquire_job("worker", "qwen", self.identity)
+                self.assertEqual(restarted.scheduler_state(), "ACTIVE")
+                restarted.release_job(token)
+                self.assertEqual(restarted.scheduler_state(), "IDLE")
+                self.assertEqual(self.gpu.reclaimed, count)
 
-    def test_user_transition_withdraws_admission(self):
-        self.backend.preflight.side_effect = [False, True]
-        self.epoch.side_effect = ["123", "123", None]
-        self.assertFalse(self.check())
-        self.purge.assert_called_once_with("123")
+    def test_user_return_during_prepare_denies_active_transition(self):
+        self.gpu.idle = self.gpu.return_during_prepare = True
+        with self.assertRaises(lease.LeaseError):
+            self.acquire()
+        self.assertEqual(self.manager.scheduler_state(), "USER")
+        self.assertEqual(self.manager.status()["leases"], 0)
 
-    def test_failed_cleanup_is_fenced_across_worker_restarts(self):
-        self.purge.side_effect = subprocess.TimeoutExpired("vram-purge", 15)
-        self.assertFalse(self.check())
-        with worker.Queue(self.queue_path) as reopened:
-            self.assertIsNone(self.check(reopened))
-        self.purge.assert_called_once_with("123")
-        self.assertEqual(self.queue.fifo_head()["attempts"], 0)
-        self.epoch.return_value = "124"
-        self.purge.side_effect = None
-        self.backend.preflight.side_effect = [False, True]
-        self.assertTrue(self.check())
-        self.assertEqual(self.purge.call_count, 2)
+    def test_interrupted_reclaim_and_failed_startup_leave_pending_work(self):
+        self.gpu.idle = True
+        with queue.Queue(self.jobs) as jobs:
+            first = jobs.submit_typed("embedding_batch", "v1", "a" * 64, "first")[0]
+            second = jobs.submit_typed("qwen_chat", "v1", "b" * 64, "second")[0]
+        self.gpu.fail_prepare = True
+        with self.assertRaises(RuntimeError):
+            self.acquire()
+        self.gpu.fail_prepare = False
+        with queue.Queue(self.jobs) as jobs:
+            self.assertEqual(jobs.fifo_head()["id"], first)
+            self.assertEqual(jobs.fifo_head()["attempts"], 0)
+            token = self.acquire()
+            current = jobs.claim("idle", "worker", kinds=("embedding_batch",), fifo=True)
+            self.assertIsNone(jobs.claim("idle", "worker-2", kinds=("qwen_chat",), fifo=True))
+            jobs.finish(first, "worker", attempt=current["attempt"], lease_token=current["lease_token"],
+                        error="startup_failed", retryable=False)
+            self.manager.release_job(token)
+            self.assertEqual(self.manager.scheduler_state(), "IDLE")
+            token = self.acquire()
+            current = jobs.claim("idle", "worker", kinds=("qwen_chat",), fifo=True)
+            self.assertEqual(current["id"], second)
+            jobs.finish(second, "worker", attempt=current["attempt"], lease_token=current["lease_token"],
+                        result_ref="result")
+            self.manager.release_job(token)
+            self.assertEqual(self.manager.scheduler_state(), "IDLE")
 
-    def test_paused_and_superseded_heads_do_not_purge(self):
-        stale = self.queue.fifo_head()
-        self.queue.set_paused(True)
-        self.assertFalse(self.check())
-        self.queue.set_paused(False)
-        self.queue.transition(self.embedding, "cancel")
-        self.assertFalse(worker._prepare_fifo_head(self.queue, stale, self.manager, self.backend))
-        self.purge.assert_not_called()
-
-
-if __name__ == "__main__":
-    unittest.main()
+    def test_stale_owner_requires_cleanup_and_never_ignores_a_live_owner(self):
+        self.gpu.idle = True
+        self.acquire()
+        with lease.SchedulerLease(self.path, self.gpu) as restarted:
+            self.assertFalse(restarted.recover_interrupted())
+            self.gpu.owner = "dead"
+            self.gpu.cleanup_ok = False
+            self.assertFalse(restarted.recover_interrupted())
+            self.assertEqual(restarted.status()["leases"], 1)
+            self.gpu.cleanup_ok = True
+            self.assertTrue(restarted.recover_interrupted())
+            self.assertEqual(restarted.scheduler_state(), "IDLE")

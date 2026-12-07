@@ -17,11 +17,11 @@ import time
 RUN_DIR = Path('/run/user/1000')
 NVIDIA = '/usr/bin/nvidia-smi'
 PROTECTED = {
-    'Hyprland', 'Xwayland', 'Xorg', 'systemd', 'dbus-daemon', 'dbus-broker',
-    'login', 'sshd', 'polkitd', 'linux-wallpaper', 'llama-server', 'ollama',
-    'openrgb', 'OpenLinkHub', 'hypridle', 'hyprlock',
+    'systemd', 'dbus-daemon', 'dbus-broker', 'login', 'sshd', 'polkitd',
+    'llama-server', 'ollama', 'openrgb', 'OpenLinkHub', 'hypridle', 'hyprlock',
 }
-MANAGED_UNITS = {'wallpaper-engine-sync.service', 'hermes-llama.service', 'ollama.service'}
+DISPLAY = {'Hyprland', 'Xwayland', 'Xorg'}
+MANAGED_UNITS = {'hermes-llama.service', 'ollama.service', 'tensor-gpu-embedding-worker.service'}
 
 
 class StandbyEnded(RuntimeError):
@@ -54,7 +54,7 @@ def standby_guard(run_dir, epoch=None):
         raise StandbyEnded('Visual standby lock unavailable') from exc
     with lock:
         try:
-            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(lock.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
             with _open_controller_file(run_dir / 'tensor-visual-standby.json') as marker:
                 current_epoch = os.fstat(marker.fileno()).st_mtime_ns
                 if marker.read(16) != b'standby\n' or epoch not in (None, current_epoch):
@@ -82,7 +82,7 @@ def graphics_clients():
     return clients
 
 
-def targets():
+def targets(*, display_only=False):
     # Reject any PID whose current process was created during or after GPU
     # discovery. A pidfd then keeps both signal passes bound to that process.
     clock_ticks = os.sysconf('SC_CLK_TCK')
@@ -101,7 +101,8 @@ def targets():
             cgroup = (process / 'cgroup').read_text().replace('\n', '/').split('/')
             start = int((process / 'stat').read_text().rsplit(')', 1)[1].split()[19])
             eligible = (start < before and name not in PROTECTED and not name.startswith('tmux')
-                        and not MANAGED_UNITS.intersection(cgroup))
+                        and not MANAGED_UNITS.intersection(cgroup)
+                        and (name in DISPLAY) == display_only)
         except (FileNotFoundError, ProcessLookupError, PermissionError):
             continue
         finally:
@@ -118,12 +119,12 @@ def signal_target(descriptor, sig):
         pass
 
 
-def reclaim(run_dir, epoch):
+def reclaim(run_dir, epoch, *, display_only=False):
     with standby_guard(run_dir, epoch):
         pass
     signaled = []
     try:
-        for pid, descriptor in targets():
+        for pid, descriptor in (targets(display_only=True) if display_only else targets()):
             signaled.append((pid, descriptor))
             with standby_guard(run_dir, epoch):
                 signal_target(descriptor, signal.SIGTERM)
@@ -151,9 +152,9 @@ def load_scheduler_module(name):
     return module
 
 
-def operator_reclaim(run_dir, *, state_dir=None):
+def operator_reclaim(run_dir, *, state_dir=None, epoch=None):
     """Apply the same worker-lock and lease-lock ordering as the live FIFO."""
-    with standby_guard(run_dir) as epoch:
+    with standby_guard(run_dir, epoch) as epoch:
         pass
     if state_dir is None:
         state_dir = Path(pwd.getpwuid(os.geteuid()).pw_dir) / '.local/state'
@@ -165,8 +166,8 @@ def operator_reclaim(run_dir, *, state_dir=None):
     try:
         with queue.worker_lock(state_dir / 'tensor-gpu-queue'):
             with lease.LeaseManager(lease_db, None) as manager, manager._guard():
-                if manager._state()['mode'] != 'normal' or manager._holders():
-                    raise GPUUnavailable('GPU lease is active or requires recovery')
+                if manager._holders():
+                    raise GPUUnavailable('A managed GPU owner is present')
                 return reclaim(run_dir, epoch)
     except (queue.QueueError, lease.LeaseError, sqlite3.Error) as exc:
         raise GPUUnavailable('FIFO or GPU lease is unavailable') from exc
@@ -182,7 +183,9 @@ def main(args):
         print('VRAM reclamation requires the Tensor desktop UID', file=sys.stderr)
         return 1
     try:
-        count = operator_reclaim(RUN_DIR) if manual else reclaim(RUN_DIR, int(args[0]))
+        # CLI calls always take the worker and lease locks. The worker uses
+        # reclaim() in-process while already holding them.
+        count = operator_reclaim(RUN_DIR, epoch=None if manual else int(args[0]))
     except StandbyEnded as exc:
         print(f'VRAM reclamation stopped: {exc}', file=sys.stderr)
         return 3

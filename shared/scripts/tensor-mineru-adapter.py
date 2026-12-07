@@ -31,26 +31,8 @@ REVISION = 'mineru-4.2.3-native-standard-v1'
 ARTIFACTS = ('middle_json.json', 'markdown.md', 'structured_content.json')
 
 
-def maintenance_active() -> bool:
-    """Require native start inhibition as well as absence of a live WebUI."""
-    marker = Path(f'/run/user/{os.getuid()}/mineru-fifo-maintenance')
-    if not marker.is_file() or marker.is_symlink():
-        return False
-    properties = subprocess.check_output([
-        '/usr/bin/systemctl', '--user', 'show', 'mineru-webui.service',
-        '-p', 'ActiveState', '-p', 'MainPID', '-p', 'Job', '-p', 'RefuseManualStart',
-        '-p', 'ConditionResult', '-p', 'TriggeredBy',
-    ], text=True, timeout=5)
-    values = dict(line.split('=', 1) for line in properties.splitlines())
-    return (values.get('ActiveState') == 'inactive' and values.get('MainPID') == '0'
-            and not values.get('Job') and values.get('RefuseManualStart') == 'yes'
-            and not values.get('TriggeredBy'))
-
-
 def parse_native(staged: Path, job_id: str, output_root: Path) -> Path:
     """Start one local parser process with no router, listener or remote POST."""
-    if not maintenance_active():
-        raise QueueError('MinerU WebUI maintenance gate is not active')
     marker = staged.parent / 'native-result.json'
     if marker.exists() or marker.is_symlink():
         raise QueueError('Existing native result requires reconciliation')
@@ -189,8 +171,8 @@ class PDFAdapter:
                     raise QueueError("PDF is not safe to dispatch")
                 self._write(token, {**progress, "phase": "dispatch_unknown", "native_id": job["id"]})
                 result_ref, hashes = self._artifacts(convert(staged, job["id"]))
-            self._write(token, {**progress, "phase": "result_persisted", "native_id": job["id"],
-                                "result_ref": result_ref, "artifact_sha256": hashes})
+                self._write(token, {**progress, "phase": "result_persisted", "native_id": job["id"],
+                                    "result_ref": result_ref, "artifact_sha256": hashes})
             self.queue.finish(job["id"], worker, attempt=job["attempt"],
                               lease_token=job["lease_token"], result_ref=result_ref)
             return job["id"]
@@ -217,6 +199,27 @@ class PDFAdapter:
                           artifact_sha256=progress["artifact_sha256"])
         return result
 
+    def saved_result(self, job_id: str, token: str) -> str | None:
+        try:
+            progress = self._read(token)
+            if progress['native_id'] != job_id:
+                return None
+            if progress['phase'] == 'dispatch_unknown':
+                native = json.loads((self.root / token / 'native-result.json').read_text())
+                if native['native_id'] != job_id:
+                    return None
+                ref, hashes = self._artifacts(Path(native['root']))
+                self._write(token, {**progress, 'phase': 'result_persisted',
+                                    'result_ref': ref, 'artifact_sha256': hashes})
+                return ref
+            ref = progress['result_ref']
+            if (progress['phase'] == 'result_persisted'
+                    and self._artifacts(self.output_root / 'gradio' / ref) == (ref, progress['artifact_sha256'])):
+                return ref
+        except (OSError, ValueError, KeyError, QueueError):
+            return None
+        return None
+
     def reconcile(self, job_id: str) -> str:
         """Complete a failed record only from an already-durable result marker."""
         row = self.queue.db.execute("SELECT kind,state,payload_ref FROM jobs WHERE id=?", (job_id,)).fetchone()
@@ -240,8 +243,6 @@ def native_child():
     parser.add_argument('job_id')
     parser.add_argument('output_root', type=Path)
     args = parser.parse_args()
-    if not maintenance_active():
-        raise SystemExit('MinerU WebUI maintenance gate is not active')
     os.umask(0o077)
     from mineru.parser import parse
     from mineru.kit.gradio.artifacts import persist_parse_result

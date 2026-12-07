@@ -1,12 +1,8 @@
 #!/usr/bin/env python3
-"""Stage 2D read-only wallpaper admission and GPU owner-identity policy.
+"""Read Tensor GPU lease evidence and guard managed model unit startup.
 
-Does not start/stop services, evict a GPU process, or repair a lease.
-No production hook should use this predicate until the coordinator implements
-atomic start arbitration and owner registration/recovery.
-
-Usage: tensor-gpu-lifecycle-guard.py [--db PATH] [--check-wallpaper-start]
-Source: iragonforce/ops. Public copy: iragonforce/tensor after acceptance.
+The live llama check requires the scheduler's exclusive, live process owner.
+See tensor-gpu-lifecycle-guard(1). Requires Python and Linux /proc.
 """
 from __future__ import annotations
 
@@ -122,12 +118,35 @@ def inspect_process(identity: OwnerIdentity, *, proc: Path = Path('/proc'), boot
     return 'live'
 
 
+def llama_start_allowed(db: Path) -> bool:
+    """Check the exact owner in one durable snapshot before systemd executes llama."""
+    _secure_regular(db)
+    uri = 'file:' + quote(str(db.resolve()), safe='/') + '?mode=ro'
+    with sqlite3.connect(uri, uri=True, timeout=2) as conn:
+        owners = conn.execute("""
+            SELECT owner_boot_id, owner_pid, owner_start_ticks
+            FROM gpu_leases
+            WHERE (SELECT mode FROM gpu_lease_state WHERE id=1)='reserved'
+                AND resource='qwen3.8-27b-iq3'
+                AND (SELECT COUNT(*) FROM gpu_leases)=1
+        """).fetchall()
+    return (len(owners) == 1 and all(owners[0])
+            and inspect_process(OwnerIdentity(*owners[0])) == 'live')
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--db', type=Path, default=DEFAULT_DB)
     parser.add_argument('--check-wallpaper-start', action='store_true',
                         help='read-only conservative decision; NOT a live authorization or race-proof service hook')
+    parser.add_argument('--check-llama-start', action='store_true',
+                        help='systemd condition for the scheduler-owned llama unit')
     args = parser.parse_args()
+    if args.check_llama_start:
+        try:
+            return 0 if llama_start_allowed(args.db) else 1
+        except (GuardError, OSError, sqlite3.Error):
+            return 1
     try:
         state = read_state(args.db)
         allowed, reason = wallpaper_start_policy(state)

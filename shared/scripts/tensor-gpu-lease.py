@@ -1,15 +1,10 @@
 #!/usr/bin/env python3
-"""Stage 2 *synthetic-only* GPU lease state machine for Tensor.
+"""Tensor GPU ownership and recovery on the existing private lease database.
 
-No systemd, NVIDIA, Ollama, MinerU, or process-management backend is provided.
-The only supported runtime backend in this stage is an injected test fake.
+SchedulerLease implements exclusive live admission. The legacy restoration
+API remains available to the existing fixture and rollback readers.
 
-This module records desktop-restore intent BEFORE stopping a desktop helper,
-refuses competing GPU resources, and never restores until a backend explicitly
-confirms all inference allocations have been released.
-
-Usage: tensor-gpu-lease.py --help
-Source of truth: iragonforce/ops; reviewed public snapshot: iragonforce/tensor.
+Usage: tensor-gpu-lease.py --help. See tensor-gpu-lease(1).
 """
 from __future__ import annotations
 
@@ -22,6 +17,7 @@ import os
 from pathlib import Path
 import sqlite3
 import stat
+import sys
 import time
 import uuid
 from typing import Callable, Protocol
@@ -400,6 +396,86 @@ class LeaseManager:
                 return 'reserved'
             return state['mode']
 
+
+
+class SchedulerLease(LeaseManager):
+    """Exclusive live owner using the existing lease database and worker lock.
+
+    Legacy mode values are retained for old database readers and rollback.
+    Only a holder can represent ACTIVE. Preparation uses the flock, which
+    the kernel releases on process exit, without writing a new intent row.
+    """
+
+    def scheduler_state(self) -> str:
+        if self._holders():
+            return 'ACTIVE'
+        try:
+            with self.backend.idle_guard():
+                return 'IDLE'
+        except LeaseError:
+            return 'USER'
+
+    def _recover_interrupted(self) -> bool:
+        state = self._state()
+        holders = self._holders()
+        if holders:
+            identities = [OwnerIdentity(row['owner_boot_id'], row['owner_pid'],
+                                        row['owner_start_ticks']) for row in holders]
+            if any(not all((i.boot_id, i.pid, i.start_ticks))
+                   or self.backend.inspect_owner(i) != 'dead' for i in identities):
+                return False
+        if (holders or state['mode'] == 'restore_pending') and not self.backend.recover_workload(state['resource']):
+            return False
+        with self._transaction():
+            if holders:
+                self._conn.execute('DELETE FROM gpu_leases')
+            if state['mode'] != 'normal' or holders:
+                self._set_state('normal', None, False)
+        return True
+
+    def recover_interrupted(self) -> bool:
+        """Called with worker.lock held, including on worker startup."""
+        with self._guard():
+            return self._recover_interrupted()
+
+    def acquire_job(self, owner: str, resource: str, identity: OwnerIdentity) -> str:
+        validate_identity(identity)
+        with self.backend.idle_guard() as epoch:
+            pass
+        with self._guard():
+            if not self._recover_interrupted():
+                raise LeaseError('GPU workload still owns the lease')
+            self.backend.prepare(resource, epoch)
+            # The controller cannot withdraw IDLE between this check and the
+            # durable ACTIVE transition. Earlier reclamation can be cancelled
+            # by resume, since each destructive action checks the same epoch.
+            with self.backend.idle_guard(epoch), self._transaction():
+                token = str(uuid.uuid4())
+                self._insert_holder(token, owner, resource, identity)
+                self._set_state('reserved', resource, False)
+                return token
+
+    def release_job(self, token: str) -> None:
+        with self._guard():
+            holders = self._holders()
+            if len(holders) != 1 or holders[0]['token'] != token:
+                raise LeaseError('Unknown GPU job lease')
+            resource = holders[0]['resource']
+            clean = self.backend.recover_workload(resource)
+            with self._transaction():
+                self._conn.execute('DELETE FROM gpu_leases WHERE token=?', (token,))
+                self._set_state('normal' if clean else 'restore_pending',
+                                None if clean else resource, False)
+            if not clean:
+                print('GPU cleanup deferred to the existing worker', file=sys.stderr, flush=True)
+
+    @contextlib.contextmanager
+    def job(self, owner: str, resource: str, identity: OwnerIdentity):
+        token = self.acquire_job(owner, resource, identity)
+        try:
+            yield
+        finally:
+            self.release_job(token)
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)

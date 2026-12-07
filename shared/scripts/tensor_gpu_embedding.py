@@ -42,8 +42,6 @@ MAX_RESULT_BYTES = 1024 * 1024
 WORKER_UNIT = 'tensor-gpu-embedding-worker'
 QWEN_BROKER = Path('/usr/local/libexec/hermes-tensor-inference')
 STANDBY_COMMAND = Path.home() / '.local/bin/hibernate'
-RECLAIM_COMMAND = Path.home() / '.local/bin/vram-purge'
-RECLAIM_TIMEOUT = 15
 DB = Path(os.environ.get('TENSOR_GPU_EMBED_DB', str(queue_module.DEFAULT_DIR / 'queue.sqlite3')))
 
 TTS = Path.home() / '.local/share/voxcpm2'
@@ -77,20 +75,20 @@ def private_file(directory, name, data):
     path = directory / name
     if len(data) > MAX_RESULT_BYTES or path.is_symlink():
         raise HandoffError('Invalid protected handoff file')
-    old = os.umask(0o077)
+    fd, temporary = tempfile.mkstemp(prefix='.gpu-handoff-', dir=directory)
     try:
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, 'wb') as out:
             out.write(data)
             out.flush()
             os.fsync(out.fileno())
+        os.link(temporary, path, follow_symlinks=False)
         dirfd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
         try:
             os.fsync(dirfd)
         finally:
             os.close(dirfd)
     finally:
-        os.umask(old)
+        os.unlink(temporary)
     return path
 
 
@@ -227,7 +225,7 @@ def tts_result(db, job_id):
 
 
 @contextmanager
-def tts_admission(db, lease, desktop, *, foreground):
+def tts_admission(manager, lease, *, owner):
     """Call with worker.lock held. Retain the historical engine lock inside it."""
     lock = TTS / '.inference.lock'
     fd = os.open(lock, os.O_RDONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
@@ -239,16 +237,8 @@ def tts_admission(db, lease, desktop, *, foreground):
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise lease.LeaseError('VoxCPM2 already in use') from exc
-        with lease.LeaseManager(db.parent.parent / 'tensor-gpu-lease/queue.sqlite3',
-                                desktop.TensorSleepAwareBackend(), require_identity=True) as manager:
-            token = manager.acquire('tts-foreground' if foreground else 'tts-background',
-                                    'voxcpm2', activity='active' if foreground else 'idle',
-                                    foreground=foreground, identity=_identity(lease))
-            try:
-                yield fd
-            finally:
-                if manager.release(token) != 'normal':
-                    raise HandoffError('VoxCPM2 cleanup requires GPU owner recovery')
+        with manager.job(owner, 'voxcpm2', _identity(lease)):
+            yield fd
     finally:
         os.close(fd)
 
@@ -258,25 +248,28 @@ def tts_command(args):
 
 
 def foreground_tts(db, args):
-    lease = _module('tensor_gpu_tts_lease', 'tensor-gpu-lease.py')
-    desktop = _module('tensor_gpu_tts_desktop', 'tensor-gpu-systemd-adapter.py')
-    queue_module.ensure_private_state(db)
+    if not _idle():
+        raise HandoffError('Tensor is in USER')
+    lease, desktop = scheduler_modules()
     try:
-        with queue_module.worker_lock(db.parent):
-            with tts_admission(db, lease, desktop, foreground=True) as lock:
-                return subprocess.run(tts_command(args), pass_fds=(lock,)).returncode
+        with Queue(db) as queue, queue_module.worker_lock(db.parent):
+            if queue.paused() or queue.fifo_head() is not None:
+                raise HandoffError('Use tts --queue while other work is pending')
+            with scheduler(db, lease, desktop) as manager:
+                with tts_admission(manager, lease, owner='tts-foreground') as lock:
+                    return subprocess.run(tts_command(args), pass_fds=(lock,)).returncode
     except lease.LeaseError as exc:
-        raise HandoffError('GPU is unavailable for foreground VoxCPM2') from exc
+        raise HandoffError('GPU is unavailable for VoxCPM2') from exc
 
 
-def run_queued_tts(db, queue, lease, desktop):
+def run_queued_tts(db, queue, lease, manager):
     """Synthesize one claimed FIFO head and publish only after GPU cleanup."""
     worker = 'tts-background'
     claim = None
     with tempfile.TemporaryDirectory(prefix='tts-attempt-', dir=db.parent) as directory:
         try:
-            with tts_admission(db, lease, desktop, foreground=False) as lock:
-                claim = queue.claim('idle' if _idle() else 'active', worker,
+            with tts_admission(manager, lease, owner=worker) as lock:
+                claim = queue.claim('idle', worker,
                                     kinds=('tts_wav',), fifo=True, lease_seconds=600)
                 if claim is None:
                     return False
@@ -308,8 +301,6 @@ def run_queued_tts(db, queue, lease, desktop):
                          lease_token=claim['lease_token'], result_ref=ref)
         except (lease.LeaseError, HandoffError, OSError, subprocess.SubprocessError) as exc:
             if claim is None:
-                if isinstance(exc, lease.LeaseError):
-                    return False
                 raise
             queue.finish(claim['id'], worker, attempt=claim['attempt'],
                          lease_token=claim['lease_token'], error='tts_failed')
@@ -332,7 +323,7 @@ def run_admitted(db, claim, embed):
         inputs = json.loads(read_private(db.parent, row['payload_ref']))
         if set(inputs) != {'model', 'inputs'} or inputs['model'] != MODEL or digest(inputs['inputs']) != row['input_digest']:
             raise HandoffError('Embedding input integrity mismatch')
-        ref = 'result-' + uuid.uuid4().hex
+        ref = 'result-' + row['id']
         try:
             vectors = embed(inputs['inputs'], MODEL)
             validate_vectors(vectors, len(inputs['inputs']))
@@ -342,7 +333,8 @@ def run_admitted(db, claim, embed):
             queue.finish(row['id'], row['lease_owner'], attempt=claim['attempt'],
                          lease_token=claim['lease_token'], result_ref=ref)
         except Exception:
-            (db.parent / ref).unlink(missing_ok=True)
+            if (db.parent / ref).exists():
+                raise HandoffError('Embedding result saved for restart recovery') from None
             try:
                 queue.finish(row['id'], row['lease_owner'], attempt=claim['attempt'],
                              lease_token=claim['lease_token'], error='embedding_failed')
@@ -370,80 +362,21 @@ def _identity(lease):
 
 def _idle():
     try:
-        check = subprocess.run([str(STANDBY_COMMAND), 'status'], capture_output=True,
-                               text=True, timeout=5, check=True)
-        return check.stdout.strip() == 'visual standby'
-    except (OSError, subprocess.SubprocessError):
-        return False
-
-
-def _standby_epoch():
-    """Ask the standby controller for the current transition's identity."""
-    try:
         check = subprocess.run([str(STANDBY_COMMAND), 'standby-epoch'], capture_output=True,
                                text=True, timeout=5, check=True)
+        return check.stdout.strip().isascii() and check.stdout.strip().isdecimal()
     except (OSError, subprocess.SubprocessError):
-        return None
-    epoch = check.stdout.strip()
-    return epoch if epoch.isascii() and epoch.isdecimal() else None
-
-
-def _run_reclaim(epoch):
-    return subprocess.run([str(RECLAIM_COMMAND), '--standby', epoch], check=False,
-                          timeout=RECLAIM_TIMEOUT).returncode
-
-
-def _reserve_reclaim(queue, row, epoch):
-    """Persist the attempt before any signal so a crash cannot repeat it."""
-    ticket = f"{epoch}:{row['id']}"
-    with queue.transaction():
-        current = queue.fifo_head()
-        if (current is None or current['id'] != row['id'] or current['state'] not in ('pending', 'retry')
-                or current['available_at'] > time.time() or queue.paused()):
-            return False
-        return queue.db.execute("""
-            INSERT INTO settings(key,value) VALUES('standby_reclaim',?)
-            ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE value!=excluded.value
-        """, (ticket,)).rowcount == 1
-
-
-def _prepare_fifo_head(queue, row, manager, backend):
-    """Check ownership. None means reclaim was already tried and the worker should wait for a new wake."""
-    epoch = _standby_epoch()
-    if epoch is None or queue.paused():
         return False
-    current = queue.fifo_head()
-    if current is None or current['id'] != row['id']:
-        return False
-    # Caller holds worker.lock. Hold the same lease lock used by acquire()
-    # until the purge exits, so no GPU owner can appear during cleanup.
-    with manager._guard():
-        if manager._holders():
-            return False
-        if manager._state()['mode'] != 'normal' or backend.preflight():
-            # Preserve the usual admission and lease-recovery behavior.
-            return _standby_epoch() == epoch
-        if _standby_epoch() != epoch:
-            return False
-        if not _reserve_reclaim(queue, row, epoch):
-            return None
-        try:
-            status = _run_reclaim(epoch)
-        except (OSError, subprocess.SubprocessError) as exc:
-            print(f"Standby VRAM reclaim deferred: {type(exc).__name__}", file=sys.stderr, flush=True)
-            return False
-        if status != 0:
-            print(f"Standby VRAM reclaim deferred: purge exit {status}", file=sys.stderr, flush=True)
-            return False
-        if backend.preflight():
-            return _standby_epoch() == epoch
-        try:
-            reasons = ', '.join(backend.snapshot()['reasons'])
-        except (OSError, RuntimeError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
-            reasons = 'GPU evidence unavailable'
-        print(f"Standby VRAM reclaim deferred: admission still denied ({reasons})",
-              file=sys.stderr, flush=True)
-        return False
+
+
+def scheduler_modules():
+    return (_module('tensor_gpu_scheduler_lease', 'tensor-gpu-lease.py'),
+            _module('tensor_gpu_scheduler_desktop', 'tensor-gpu-systemd-adapter.py'))
+
+
+def scheduler(db, lease, desktop):
+    path = db.parent.parent / 'tensor-gpu-lease/queue.sqlite3'
+    return lease.SchedulerLease(path, desktop.TensorSchedulerBackend(lease.LeaseError))
 
 
 def _embed_local(inputs, model):
@@ -460,24 +393,12 @@ def _embed_local(inputs, model):
         raise HandoffError('Ollama embedding unavailable') from None
 
 
-def _unload_local_model():
-    opener = build_opener(ProxyHandler({}))
-    for _ in range(20):
-        with opener.open('http://127.0.0.1:11434/api/ps', timeout=5) as response:
-            resident = [m.get('name') for m in json.loads(response.read(65537)).get('models', [])]
-        if MODEL not in resident:
-            return
-        time.sleep(1)
-    # keep_alive=0 requests Ollama to unload when the request finishes. Never
-    # force-stop a model potentially shared with an uncoordinated active client.
-    raise HandoffError('Embedding model still resident; GPU lease retained')
-
-
 def _start_worker(db):
     if subprocess.run(['/usr/bin/systemctl', '--user', 'is-active', '--quiet',
                        WORKER_UNIT + '.service'], timeout=5).returncode == 0:
         return
     started = subprocess.run(['/usr/bin/systemd-run', '--user', '--collect', '--unit', WORKER_UNIT,
+                              '--property=Restart=on-failure', '--property=RestartSec=2s',
                               '/usr/bin/python3', str(Path(__file__).resolve()), '--db', str(db), 'worker'],
                              capture_output=True, timeout=10)
     if started.returncode and subprocess.run(['/usr/bin/systemctl', '--user', 'is-active',
@@ -490,96 +411,92 @@ def mineru_adapter(db, queue):
     return pdf, pdf.PDFAdapter(queue, db.parent / 'mineru', pdf.OUTPUT_ROOT)
 
 
-def run_queued_mineru(db, queue, lease, desktop):
+def run_queued_mineru(db, queue, lease, manager):
     pdf, adapter = mineru_adapter(db, queue)
-    if not pdf.maintenance_active():
-        raise HandoffError('Pending MinerU requires the WebUI maintenance gate')
-
-    @contextmanager
-    def admit():
-        with lease.LeaseManager(db.parent.parent / 'tensor-gpu-lease/queue.sqlite3',
-                                desktop.TensorSleepAwareBackend(), require_identity=True) as manager:
-            token = manager.acquire('mineru-background', 'mineru-standard', activity='idle',
-                                    identity=_identity(lease))
-            try:
-                yield
-            finally:
-                if manager.release(token) != 'normal':
-                    raise HandoffError('MinerU GPU cleanup requires owner recovery')
-
     try:
-        return adapter.run_one(admit=admit, activity=lambda: 'idle' if _idle() else 'active',
+        return adapter.run_one(admit=lambda: manager.job('mineru-background', 'mineru-standard',
+                                                        _identity(lease)),
+                               activity=lambda: 'idle',
                                convert=lambda path, job: pdf.parse_native(path, job, pdf.OUTPUT_ROOT))
-    except lease.LeaseError:
-        return None
     except (pdf.QueueError, QueueError, OSError, ValueError, subprocess.SubprocessError):
-        raise HandoffError('MinerU attempt fenced; inspect its private result before reconciliation') from None
+        print('MinerU attempt failed; durable conversion state retained', file=sys.stderr, flush=True)
+        return None
+
+
+def saved_job_result(db, queue, row):
+    """Verify the protected output left by a worker that exited before finishing its claim."""
+    job = row['id']
+    try:
+        if row['kind'] == 'embedding_batch':
+            ref = 'result-' + job
+            value = json.loads(read_private(db.parent, ref))
+            if value['revision'] != REVISION or value['digest'] != row['input_digest']:
+                return None
+            validate_vectors(value['vectors'])
+        elif row['kind'] == 'qwen_chat':
+            ref = 'chat-result-' + job
+            value = json.loads(read_private(db.parent, ref))
+            if value['model'] != 'qwen3.8-27b-iq3' or value['choices'][0]['finish_reason'] not in ('stop', 'tool_calls'):
+                return None
+        elif row['kind'] == 'tts_wav':
+            ref = 'tts-result-' + job + '.wav'
+            verify_wav(db.parent / ref)
+        elif row['kind'] == 'mineru_pdf':
+            _, adapter = mineru_adapter(db, queue)
+            ref = adapter.saved_result(job, row['payload_ref'])
+        else:
+            return None
+        return ref
+    except (OSError, ValueError, TypeError, IndexError, KeyError, HandoffError):
+        return None
 
 
 def worker(db):
-    """Drain eligible FIFO jobs only in verified visual standby under the shared GPU lease."""
-    lease = _module('tensor_gpu_embedding_lease', 'tensor-gpu-lease.py')
-    desktop = _module('tensor_gpu_embedding_desktop', 'tensor-gpu-systemd-adapter.py')
-    with Queue(db) as queue:
+    """Drain the existing FIFO through the exclusive scheduler lease."""
+    lease, desktop = scheduler_modules()
+    with Queue(db) as queue, scheduler(db, lease, desktop) as manager:
         while True:
             with queue_module.worker_lock(db.parent, wait=True):
-                queue.recover_stale()
-                row = queue.fifo_head()
-                if row is None or not _idle():
-                    return
-                ready = row['state'] in ('pending', 'retry') and row['available_at'] <= time.time() and not queue.paused()
-                if ready and row['kind'] == 'mineru_pdf':
-                    pdf, _ = mineru_adapter(db, queue)
-                    ready = pdf.maintenance_active()
-                if ready:
-                    gpu = desktop.TensorSleepAwareBackend()
-                    with lease.LeaseManager(db.parent.parent / 'tensor-gpu-lease/queue.sqlite3',
-                                            gpu, require_identity=True) as manager:
-                        ready = _prepare_fifo_head(queue, row, manager, gpu)
-                    if ready is None:
+                if manager.recover_interrupted():
+                    # No live lease can have a running FIFO claim while we
+                    # own worker.lock. Recover immediately after a restart.
+                    queue.recover_stale(worker_stopped=True, saved_result=lambda row: saved_job_result(db, queue, row))
+                    if manager.scheduler_state() == 'USER':
+                        queue.refuse_interactive()
                         return
-                if ready:
-                    if row['kind'] == 'qwen_chat':
-                        # The extensionless broker owns the bounded chat protocol and model lifecycle.
-                        loader = SourceFileLoader('tensor_gpu_chat_broker', str(QWEN_BROKER))
-                        spec = importlib.util.spec_from_loader(loader.name, loader)
-                        broker = importlib.util.module_from_spec(spec)
-                        loader.exec_module(broker)
-                        if broker.run_queued_chat(db, queue, _idle, private_file, read_private):
-                            continue
-                    elif row['kind'] == 'tts_wav':
-                        if run_queued_tts(db, queue, lease, desktop):
-                            continue
-                    elif row['kind'] == 'mineru_pdf':
-                        if run_queued_mineru(db, queue, lease, desktop):
-                            continue
-                    else:
-                        with lease.LeaseManager(db.parent.parent / 'tensor-gpu-lease/queue.sqlite3',
-                                                desktop.TensorSleepAwareBackend(),
-                                                require_identity=True) as manager:
-                            try:
-                                token = manager.acquire('embedding-worker', 'ollama:' + MODEL,
-                                                        activity='idle', identity=_identity(lease))
-                            except lease.LeaseError:
-                                if manager.status()['mode'] != 'normal':
-                                    raise HandoffError('Unresolved GPU lifecycle state; job retained') from None
+                    row = queue.fifo_head()
+                    if row is not None and not queue.paused() and row['available_at'] <= time.time():
+                        try:
+                            if row['kind'] == 'qwen_chat':
+                                loader = SourceFileLoader('tensor_gpu_chat_broker', str(QWEN_BROKER))
+                                spec = importlib.util.spec_from_loader(loader.name, loader)
+                                broker = importlib.util.module_from_spec(spec)
+                                loader.exec_module(broker)
+                                if broker.run_queued_chat(db, queue, manager, _identity(lease), private_file, read_private):
+                                    continue
+                            elif row['kind'] == 'tts_wav':
+                                if run_queued_tts(db, queue, lease, manager):
+                                    continue
+                            elif row['kind'] == 'mineru_pdf':
+                                if run_queued_mineru(db, queue, lease, manager):
+                                    continue
                             else:
-                                try:
-                                    # Desktop activity can resume during acquisition.
-                                    activity = 'idle' if _idle() else 'active'
-                                    claim = queue.claim(activity, 'embedding-worker',
+                                with manager.job('embedding-worker', 'ollama:' + MODEL, _identity(lease)):
+                                    claim = queue.claim('idle', 'embedding-worker',
                                                         kinds=('embedding_batch',), fifo=True,
                                                         expected_job_id=row['id'])
                                     if claim is not None:
                                         try:
                                             run_admitted(db, claim, _embed_local)
                                         except HandoffError:
-                                            pass  # The fenced queue records retry or terminal failure.
-                                        continue
-                                finally:
-                                    _unload_local_model()
-                                    manager.release(token)
-            time.sleep(5)
+                                            pass
+                                continue
+                        except lease.LeaseError as exc:
+                            print(f'GPU admission deferred: {exc}', file=sys.stderr, flush=True)
+                elif not _idle():
+                    queue.refuse_interactive()
+                    return
+            time.sleep(2)
 
 
 def persist_retry_file(directory, name, data):
@@ -714,7 +631,10 @@ def interactive_embed(inputs, *, deadline):
             raise HandoffError('Tensor embedding transport or job failed') from None
 
     encoded = canonical(inputs)
-    job_id = invoke('submit-interactive', encoded).get('job_id')
+    submission = invoke('submit-interactive', encoded)
+    if submission.get('state') == 'user':
+        raise HandoffError('Tensor is in USER')
+    job_id = submission.get('job_id')
     try:
         if str(uuid.UUID(job_id)) != job_id:
             raise ValueError('invalid ID')
@@ -740,6 +660,7 @@ def main():
     sub.add_parser('submit-interactive', help='Queue one expiring interactive embedding without writer retries')
     sub.add_parser('result')
     sub.add_parser('worker')
+    sub.add_parser('gpu-state', help='Print USER, IDLE or ACTIVE')
     sub.add_parser('wake', help='Start the existing worker if the queue has eligible work')
     submit_narration = sub.add_parser('tts-submit', help='Queue a protected UTF-8 narration file')
     submit_narration.add_argument('path', type=Path)
@@ -747,7 +668,7 @@ def main():
     get_narration.add_argument('job_id')
     foreground_narration = sub.add_parser('tts-foreground', help='Run foreground VoxCPM2 with GPU ownership')
     foreground_narration.add_argument('args', nargs=argparse.REMAINDER)
-    submit_pdf = sub.add_parser('mineru-submit', help='Stage a PDF during guarded WebUI maintenance')
+    submit_pdf = sub.add_parser('mineru-submit', help='Queue a GPU PDF conversion')
     submit_pdf.add_argument('path', type=Path)
     get_pdf = sub.add_parser('mineru-result', help='Inspect PDF state and verify native artifacts')
     get_pdf.add_argument('job_id')
@@ -760,7 +681,11 @@ def main():
             value = json.loads(raw)
             if set(value) != {'model', 'inputs'} or value['model'] != MODEL:
                 raise HandoffError('Invalid embedding schema')
-            job_id = submit(args.db, value['inputs'], interactive=args.action == 'submit-interactive')
+            interactive = args.action == 'submit-interactive'
+            if interactive and not _idle():
+                print('{"state":"user"}')
+                return 0
+            job_id = submit(args.db, value['inputs'], interactive=interactive)
             with Queue(args.db) as queue:
                 state = queue.db.execute('SELECT state FROM jobs WHERE id=?', (job_id,)).fetchone()['state']
             if state in ('pending', 'retry', 'running'):
@@ -772,6 +697,10 @@ def main():
             print(json.dumps({'job_id': job_id}))
         elif args.action == 'worker':
             worker(args.db)
+        elif args.action == 'gpu-state':
+            lease, desktop = scheduler_modules()
+            with scheduler(args.db, lease, desktop) as manager:
+                print(manager.scheduler_state())
         elif args.action == 'wake':
             with Queue(args.db) as queue:
                 pending = not queue.paused() and queue.fifo_head() is not None
@@ -791,8 +720,6 @@ def main():
                 pdf, adapter = mineru_adapter(args.db, queue)
                 try:
                     if args.action == 'mineru-submit':
-                        if not pdf.maintenance_active():
-                            raise HandoffError('MinerU WebUI maintenance gate is required')
                         job_id, _ = adapter.submit_files([args.path], pdf.REVISION)[0]
                     else:
                         job_id = args.job_id
@@ -804,6 +731,9 @@ def main():
                 _start_worker(args.db)
         else:
             job_id = sys.stdin.buffer.read(80).decode().strip()
+            if not _idle():
+                with Queue(args.db) as queue:
+                    queue.refuse_interactive()
             try:
                 print(json.dumps(result(args.db, job_id)))
             except HandoffError as exc:

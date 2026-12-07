@@ -137,44 +137,6 @@ def wallpaper_info(pid):
     except (OSError, IndexError, ValueError):
         return None
 
-def freeze_wallpapers():
-    snapshot = (json.loads(PROCESS_STATE.read_text())
-                if PROCESS_STATE.exists() else {'version': 1, 'processes': []})
-    saved = snapshot['processes']
-    known = {(p['pid'], p['starttime']) for p in saved}
-    new = []
-
-    for proc in pathlib.Path('/proc').iterdir():
-        if not proc.name.isdecimal():
-            continue
-        info = wallpaper_info(proc.name)
-        if not info or info['state'] in ('T', 't'):
-            continue
-        key = (info['pid'], info['starttime'])
-        if key not in known:
-            new.append({'pid': info['pid'], 'starttime': info['starttime']})
-
-    if not new:
-        return
-
-    # Persist identities before sending SIGSTOP for crash recovery.
-    snapshot['processes'] = saved + new
-    save_json(PROCESS_STATE, snapshot)
-
-    try:
-        for entry in new:
-            info = wallpaper_info(entry['pid'])
-            if info and info['starttime'] == entry['starttime']:
-                try:
-                    os.kill(entry['pid'], signal.SIGSTOP)
-                except ProcessLookupError:
-                    pass
-    except BaseException:
-        resume_wallpapers()
-        raise
-
-    print(f'Wallpaper processes suspended: {len(new)}')
-
 def resume_wallpapers():
     if not PROCESS_STATE.exists():
         return
@@ -316,8 +278,8 @@ def wake_gpu_queue():
 def main(action):
     os.umask(0o077)
 
-    with open(RUN / 'tensor-visual-standby.lock', 'w') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with open(RUN / 'tensor-visual-standby.lock', 'a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_SH if action in ('status', 'standby-epoch') else fcntl.LOCK_EX)
 
         if action == 'status':
             if not MARKER.exists():
@@ -350,7 +312,6 @@ def main(action):
                     desktop.dispatch('hl.dsp.dpms({action="off"})')
                     rgb.saved_profile('Off')
                     rgb.hub_profile('Off')
-                    freeze_wallpapers()
                     cpu_power('enter')
                     gpu_power('enter')
                     MARKER.write_text('standby\n')

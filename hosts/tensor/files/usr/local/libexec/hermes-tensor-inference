@@ -182,16 +182,15 @@ def admission_module():
 
 def ready(admission):
     """Confirm the prior broker and GPU lifecycle have drained without admission."""
-    queue = admission._module('tensor_gpu_queue_runtime', 'tensor-gpu-queue.py')
-    lease = admission._module('tensor_gpu_lease_runtime', 'tensor-gpu-lease.py')
-    desktop = admission._module('tensor_gpu_systemd_runtime', 'tensor-gpu-systemd-adapter.py')
+    handoff = admission._module('tensor_gpu_fifo_worker', 'tensor_gpu_embedding.py')
+    if not handoff._idle():
+        return False
+    queue = handoff.queue_module
     try:
         with queue.worker_lock(admission.STATE):
-            with lease.LeaseManager(admission.LEASE_DB, desktop.TensorSleepAwareBackend(),
-                                    require_identity=True) as manager:
-                status = manager.status()
-                return (status['mode'] == 'normal' and not status['leases']
-                        and admission._llama_stopped(admission._llama_state()))
+            with handoff.scheduler(admission.STATE / 'queue.sqlite3',
+                                   *handoff.scheduler_modules()) as manager:
+                return manager.scheduler_state() == 'IDLE'
     except queue.QueueError as exc:
         if isinstance(exc.__cause__, BlockingIOError):
             return False
@@ -215,6 +214,8 @@ def chat_digest(request_id, body):
 
 def submit_chat(db, handoff, request_id, request):
     request_id = uuid_text(request_id)
+    if not handoff._idle():
+        return json_bytes({'error': 'Tensor is in USER', 'retryable': False})
     body = request_body(json_bytes(request))
     digest = chat_digest(request_id, body)
     payload = request_id.encode('ascii') + b'\n' + body
@@ -254,43 +255,33 @@ def chat_result(db, handoff, job_id):
     return json_bytes({'job_id': job_id, 'state': row['state']})
 
 
-def run_queued_chat(db, queue, idle, private_file, read_private):
+def run_queued_chat(db, queue, manager, identity, private_file, read_private):
     """Execute the FIFO head with the caller holding the existing worker lock."""
     admission = admission_module()
     claim = None
-
-    def prepare():
-        nonlocal claim
-        activity = 'idle' if idle() else 'active'
-        claim = queue.claim(activity, QUEUE_WORKER, lease_seconds=600, kinds=(CHAT_KIND,), fifo=True)
-        return claim is not None
-
-    def complete(_request):
-        payload = read_private(db.parent, claim['payload_ref'])
-        request_id, body = payload.split(b'\n', 1)
-        if (claim['operation_revision'] != CHAT_REVISION
-                or chat_digest(uuid_text(request_id.decode('ascii')), body) != claim['input_digest']):
-            raise Rejected('queued request integrity mismatch')
-        return post(body)
-
-    path = None
+    saved = False
     try:
-        result = admission._admitted_call(None, complete, platform='worker', operator=True,
-                                          queued_jobs=queue, prepare=prepare)
-        if claim is None:
-            return False
-        ref = 'chat-result-' + uuid.uuid4().hex
-        path = private_file(db.parent, ref, result)
-        queue.finish(claim['id'], QUEUE_WORKER, attempt=claim['attempt'],
-                     lease_token=claim['lease_token'], result_ref=ref)
+        with manager.job(QUEUE_WORKER, MODEL, identity):
+            claim = queue.claim('idle', QUEUE_WORKER, lease_seconds=600, kinds=(CHAT_KIND,), fifo=True)
+            if claim is None:
+                return False
+            payload = read_private(db.parent, claim['payload_ref'])
+            request_id, body = payload.split(b'\n', 1)
+            if (claim['operation_revision'] != CHAT_REVISION
+                    or chat_digest(uuid_text(request_id.decode('ascii')), body) != claim['input_digest']):
+                raise Rejected('queued request integrity mismatch')
+            admission._start_llama()
+            result = post(body)
+            ref = 'chat-result-' + claim['id']
+            private_file(db.parent, ref, result)
+            saved = True
+            queue.finish(claim['id'], QUEUE_WORKER, attempt=claim['attempt'],
+                         lease_token=claim['lease_token'], result_ref=ref)
     except Exception as exc:
         if claim is None:
-            if (isinstance(exc, admission.OperatorError)
-                    or type(exc).__name__ == 'LeaseError'):
-                return False
             raise
-        if path is not None:
-            path.unlink(missing_ok=True)
+        if saved:
+            return True  # Existing worker verifies and reconciles the saved result.
         limited = isinstance(exc, GenerationLimit)
         queue.finish(claim['id'], QUEUE_WORKER, attempt=claim['attempt'],
                      lease_token=claim['lease_token'],

@@ -196,7 +196,6 @@ class OwnerTest(unittest.TestCase):
         self.assertIsNotNone(self.row(second))
 
     def test_no_live_service_control_exposed(self):
-        self.assertTrue('synthetic' in SOURCE.read_text()[:100])
         self.assertFalse(hasattr(mod, 'systemctl_command'))
         self.assertFalse(hasattr(mod, 'stop_gpu_model'))
 
