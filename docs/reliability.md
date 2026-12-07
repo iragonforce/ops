@@ -257,3 +257,49 @@ to render a structured receipt after rollback.
 This request exercised the corrected source path directly. The
 ordinary coordinator's use of completed local findings ahead of
 fallback remains unverified. The cohort stays at 3/10.
+
+### Ordinary coordinator consumption check
+
+Two fresh default CLI sessions received the same read-only panel
+fixture audit and the same five files pinned to
+`1aca9ee4fd09cd6108dc9946c061e4706185d958`. Tensor was in visual
+standby with an empty FIFO. Neither session selected the available
+Tensor route. Both read all five source files. The first also searched
+within the server test file. Both produced usable cited checklists.
+Independent readback matched the five Git blobs, all 18 path/range
+references and the five sampled behavior, fixture and scope checks.
+The first answer's “only when true” describes expected Boolean replies.
+The UI itself uses a truthiness check.
+
+| Run | Wall time | Uncached input | Cache reads | Cache writes | Output | Reasoning within output | Source reads | Local tokens |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Existing policy | 39.53 s | 22,537 | 83,200 | 0 | 1,502 | 375 | 5 | 0 |
+| Revised policy | 37.11 s | 15,012 | 87,168 | 0 | 1,458 | 440 | 5 | 0 |
+
+Each session made five frontier calls. Tool result time totaled
+1.58 s and 0.94 s respectively. Times and success came from native
+Hermes result events. The shell wrapper's post-run exit capture failed
+on a reserved variable. No local queue delay, inference, receipt lookup
+or delegation overhead occurred. An independent deterministic Git and
+citation pass took 0.011 s, excluding human review.
+
+In the earlier automatic selection run, the provider returned a
+pending receipt after its bounded queue wait. The coordinator began
+duplicating the delegated reads 5.66 s later. Pending can mean normal
+FIFO delay or GPU admission refusal. The receipt alone cannot identify
+which. A running state means the worker has claimed the job. Failed or
+unavailable work permits direct fallback. Completed findings still
+require a narrow source check and resolution of material coverage gaps.
+
+`e76f72e` clarified the default coordinator policy. Consider an
+approved multi-file audit before opening source bodies, do independent
+work while the analyst runs, and recover the same receipt once before
+duplicating useful pending work. The default loader and native tool
+schema exposed that path. The focused rerun still chose direct reads.
+No new Qwen job, model service, live lease or broker connection
+remained. No production panel or restore operation ran.
+
+The cohort stays at 3/10. Readiness for entry 4 requires an ordinary
+session to select and use completed local findings before redundant
+reads. Different cache states and zero local activity in the two runs
+leave any Codex allowance savings unmeasured.
