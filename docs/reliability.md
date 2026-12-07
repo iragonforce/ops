@@ -137,3 +137,22 @@ stayed at 19%. The shared, rounded counters and absence of a matched
 arm leave savings unmeasured. This gate demonstrates automatic
 selection, with the local-result check and matched cohort entry 4
 still open.
+
+### Receipt 186 follow-up
+
+Both displays were off in confirmed Tensor visual standby. The native
+ownership preflight still refused admission while a Codex desktop
+process held a graphics allocation and the managed wallpaper renderers
+were suspended. The FIFO had already used its scoped reclaim for this
+standby transition. A normal wake request preserved receipt
+`2b7a21f6-5bcd-45db-b726-62d463ddff0b` at the FIFO head with zero
+attempts. The embedding batch behind it kept its position. No GPU
+lease or broker connection was active and llama.cpp was stopped.
+Leave the receipt queued until the desktop client releases the GPU.
+
+The ordinary turn began reading source content 5.66 seconds after
+receiving the pending receipt. It read all five source files and
+finished 23.13 seconds after that receipt. This records direct fallback
+timing. Local inference, citation quality, desktop recovery after an
+admitted job and consumption before duplicate analysis still need
+verification. The cohort stays at 3/10.
