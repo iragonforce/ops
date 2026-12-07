@@ -176,7 +176,7 @@ class ReclamationTest(unittest.TestCase):
         probe.compute_pids.return_value = []
         purge = Mock()
         purge.StandbyEnded = RuntimeError
-        purge.standby_guard.side_effect = self.gpu.idle_guard
+        purge.standby_guard.side_effect = lambda _run_dir, epoch=None: self.gpu.idle_guard(epoch)
         purge.reclaim.side_effect = [0, 2]
         self.gpu.idle = True
         backend = adapter.TensorSchedulerBackend(lease.LeaseError, run=Mock(), probe=probe,
