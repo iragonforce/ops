@@ -159,3 +159,40 @@ observations can guide a live check. An empty or unavailable lookup
 returns a coverage gap and the tool can continue from approved sources.
 The scoped records array is present on successful scoped searches.
 Retrieval errors use the shared status, fallback and retry fields.
+
+## Continuous feature memory
+
+The default coordinator searches the existing collection before investigating
+an existing project or infrastructure. Unfiltered current-mode search can
+return Ops documents and `hermes_atomic` feature excerpts. It rechecks the
+excerpt against the published Ops ref. An unavailable Tensor or Git ref
+returns an explicit status and the coordinator falls back to targeted Git.
+The only verified embedding space is the existing Tensor Qwen3 8B FP16
+model at 4,096 dimensions.
+
+The default profile's lifecycle observer stages published public Git
+references on a completed investigation or immediately before normal local
+compaction. It excludes tool output and reasoning, stores no transcript,
+and wakes the existing Nexus path unit. The existing hourly timer reconciles
+missed events. Hydrogen High selects short exact evidence spans. An explicit
+unfinished status stays distinct from completed work. Historical reports
+remain available through `origins=["hermes_atomic"]` while current mode
+uses current documents and tracked implementation sources.
+
+The existing Qdrant service reconciles private mode-0600 requests using the
+Nexus Tensor broker. A request survives an unreachable Tensor without
+blocking the Hermes turn. Repeated work keeps deterministic point and
+embedding IDs. A writer completion requires a Qdrant acknowledgement,
+exact point readback, and focused vector retrieval. If the original search
+was eligible for capture, the writer also repeats it against feature memory.
+The public Ops report cursor follows new or changed dated `docs/changes/`
+documents. Use `qdrant-memory.py queue-report PATH` inside the default
+Hermes runtime to submit an existing published Ops report.
+
+The recurring audit inventories each origin and batches Hydrogen High
+reviews of eligible public evidence. An operator can supersede an exact
+ID when Git proves the replacement. The audit keeps the original point
+and vector as history, writes an exact protected preimage, and marks the
+verified obsolete payload. Current-mode search continues to validate
+current Git before using any indexed copy. See the dated rollout record for
+the initial coverage, remaining review, and targeted rollback.

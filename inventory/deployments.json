@@ -8477,11 +8477,12 @@
       "host": "nexus",
       "target": "/srv/containers/compose/hermes/compose.yaml",
       "source": "hosts/nexus/files/srv/containers/compose/hermes/compose.yaml",
-      "baseline_sha256": "50e5f5a3be20671a893b67278c21eed115fd269b80e4c9ab8fea3a968141fccf",
+      "baseline_sha256": "7e82c5ec7d5c337107747f0b39d85ecf7e6262d86f5d8cc8f429135cb8fb1fae",
       "mode": 420,
       "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
-      "deployed_sha256": "7e82c5ec7d5c337107747f0b39d85ecf7e6262d86f5d8cc8f429135cb8fb1fae"
+      "deployed_sha256": "cf11717b98472b316dc2102a4fe34ca234b16d7fc7f030d105d4602903edb4de",
+      "verified_at": "2026-12-07"
     },
     {
       "host": "nexus",
@@ -14080,12 +14081,12 @@
       "host": "nexus",
       "target": "/srv/containers/data/hermes/data/SOUL.md",
       "source": "hosts/nexus/files/srv/containers/data/hermes/data/SOUL.md",
-      "baseline_sha256": "def64b61cf1ad451a20cc46d0e02e8c1ab0a1496c7713973a85bbc0f3470866c",
+      "baseline_sha256": "1a6372e74e252a68a8ba81880f5ffcfe0b69e264057381d54484837e492a1d5a",
       "mode": 384,
       "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "allow_create": false,
-      "deployed_sha256": "1a6372e74e252a68a8ba81880f5ffcfe0b69e264057381d54484837e492a1d5a",
+      "deployed_sha256": "ebd4c14b12c59179dc6b2de035f55552f7999b3d92c58fc7d782cfa5e7feb627",
       "verified_at": "2026-12-07"
     },
     {
@@ -14651,6 +14652,54 @@
       "allow_create": true,
       "verified_at": "2026-12-07",
       "deployed_sha256": "e45f2402f47e22da5084ac1ef2a26c0e5fa4712641c2992ac645f02f7e842961"
+    },
+    {
+      "host": "nexus",
+      "target": "/etc/systemd/system/qdrant-memory.service.d/40-atomic-memory.conf",
+      "source": "hosts/nexus/files/etc/systemd/system/qdrant-memory.service.d/40-atomic-memory.conf",
+      "baseline_sha256": null,
+      "allow_create": true,
+      "mode": 420,
+      "uid": 0,
+      "gid": 0,
+      "deployed": false,
+      "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest"
+    },
+    {
+      "host": "nexus",
+      "target": "/srv/containers/data/hermes/data/scripts/qdrant-memory-audit",
+      "source": "hosts/nexus/files/srv/containers/data/hermes/data/scripts/qdrant-memory-audit",
+      "baseline_sha256": null,
+      "allow_create": true,
+      "mode": 493,
+      "uid": 10000,
+      "gid": 10000,
+      "deployed": false,
+      "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest"
+    },
+    {
+      "host": "nexus",
+      "target": "/srv/containers/data/hermes/data/plugins/qdrant-session-close/__init__.py",
+      "source": "shared/hermes/qdrant-session-close/__init__.py",
+      "baseline_sha256": "aef49cce31431714033c2d34b3c3a875514a35ea54d104782f42b9a96b4491b0",
+      "allow_create": false,
+      "mode": 420,
+      "uid": 10000,
+      "gid": 10000,
+      "deployed": false,
+      "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest"
+    },
+    {
+      "host": "nexus",
+      "target": "/srv/containers/data/hermes/data/plugins/qdrant-session-close/plugin.yaml",
+      "source": "shared/hermes/qdrant-session-close/plugin.yaml",
+      "baseline_sha256": "8d162671139fffdfc5bb8549b6e2aa5fe8f31654741a03c8f6388ca68aa0c71e",
+      "allow_create": false,
+      "mode": 420,
+      "uid": 10000,
+      "gid": 10000,
+      "deployed": false,
+      "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest"
     }
   ],
   "excluded": [

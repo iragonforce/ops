@@ -39,6 +39,7 @@ from urllib.request import Request, urlopen
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from heading_chunk_filter import heading_only, merge_heading_only_chunks
 import hermes_chat_memory as chat
+import hermes_atomic_memory as atomic
 
 HOME = Path('/home/iragonforce')
 INBOX = Path(os.environ.get('QDRANT_MEMORY_INBOX', str(HOME / 'qdrant-inbox')))
@@ -509,7 +510,7 @@ def lock():
 
 def show_status():
     verify_collection()
-    for origin in ('ops', 'git_history', 'obsidian_history', 'git_repo_snapshot', ORIGIN, 'hermes_session', chat.ORIGIN):
+    for origin in ('ops', 'git_history', 'obsidian_history', 'git_repo_snapshot', ORIGIN, 'hermes_session', chat.ORIGIN, atomic.ORIGIN):
         print(f'{origin}: {count_origin(origin)}')
     print(f'inbox: {INBOX}')
 
@@ -804,6 +805,18 @@ def sync_chat(*, dry_run=False, bootstrap=False, limit=12):
     print('CHAT ' + ' '.join(f'{k}={v}' for k, v in sorted(counts.items())), flush=True)
 
 
+def sync_atomic(*, discover, limit):
+    """Reconcile independent durable tasks even if the public Git fetch fails."""
+    metrics = {}
+    if discover:
+        try:
+            metrics['reports_queued'] = atomic.discover_reports(atomic.DEFAULT_REPO, STATE, refresh=True)
+        except (OSError, subprocess.SubprocessError, ValueError) as exc:
+            metrics['report_discovery_error'] = type(exc).__name__
+    metrics.update(atomic.reconcile(atomic.DEFAULT_REPO, STATE, request, QDRANT, limit=limit))
+    print('ATOMIC ' + json.dumps(metrics, sort_keys=True), flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     sub = ap.add_subparsers(dest='cmd', required=True)
@@ -817,6 +830,19 @@ def main():
     chat_parser.add_argument('--bootstrap', action='store_true', help='Start a forward-only closed-session cursor without inference/writes')
     chat_parser.add_argument('--dry-run', action='store_true', help='Count eligible turns without model, embedding or Qdrant writes')
     chat_parser.add_argument('--limit', type=int, default=12, help='Maximum settled chat turns per invocation (1–30)')
+    atomic_parser = sub.add_parser('sync-atomic', help='Reconcile durable Git-backed feature-memory requests')
+    atomic_parser.add_argument('--discover-reports', action='store_true', help='Queue newly published dated Ops reports')
+    atomic_parser.add_argument('--limit', type=int, choices=range(1, 13), default=3)
+    report_parser = sub.add_parser('queue-report', help='Queue an exact published Ops Markdown report without inference')
+    report_parser.add_argument('path')
+    audit_parser = sub.add_parser('audit', help='Review bounded all-origin Qdrant pages against public Git')
+    audit_parser.add_argument('--limit', type=int, default=128)
+    audit_parser.add_argument('--model-limit', type=int, default=8)
+    audit_parser.add_argument('--review-verified', action='store_true',
+                              help='Also submit exact public matches for the initial factual review')
+    audit_parser.add_argument('--new-cycle', action='store_true', help='Begin a new sweep after the previous sweep finishes')
+    audit_parser.add_argument('--supersede', action='append', default=[], metavar='POINT_ID[=REPLACEMENT_ID]',
+                              help='Apply an independently verified same-source exact-ID supersession')
     ops_parser = sub.add_parser('sync-ops', help='Reconcile committed ops Markdown without indexing uncommitted drafts')
     ops_parser.add_argument('--dry-run', action='store_true')
     inbox_parser = sub.add_parser('sync-inbox', help='Reconcile the entire inbox; including deletions')
@@ -835,6 +861,9 @@ def main():
         return
     if args.cmd == 'status':
         show_status()
+        return
+    if args.cmd == 'queue-report':
+        print(atomic.enqueue(atomic.DEFAULT_REPO, STATE, args.path, trigger='project_report'))
         return
     if args.cmd == 'ops-readiness':
         return show_ops_readiness()
@@ -860,6 +889,16 @@ def main():
             sync_hermes(limit=args.limit)
         elif args.cmd == 'sync-chat':
             sync_chat(bootstrap=args.bootstrap, limit=args.limit)
+        elif args.cmd == 'audit':
+            from hermes_memory_audit import run_audit
+            metrics = run_audit(request=request, qdrant=QDRANT, collection=COLLECTION,
+                                state_dir=STATE, ops_repo=atomic.DEFAULT_REPO, limit=args.limit,
+                                model_limit=args.model_limit, gemini=chat.gemini_json,
+                                public_allowed=atomic.safe_public, apply_ids=args.supersede,
+                                new_cycle=args.new_cycle, review_verified=args.review_verified)
+            print('AUDIT ' + json.dumps(metrics, sort_keys=True), flush=True)
+        elif args.cmd == 'sync-atomic':
+            sync_atomic(discover=args.discover_reports, limit=args.limit)
         elif args.cmd == 'sync-ops':
             sync_ops()
         elif args.cmd == 'update':

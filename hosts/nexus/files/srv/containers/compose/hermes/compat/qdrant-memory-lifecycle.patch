@@ -1,0 +1,169 @@
+diff --git a/agent/compaction_events.py b/agent/compaction_events.py
+index d7097c0..8539199 100644
+--- a/agent/compaction_events.py
++++ b/agent/compaction_events.py
+@@ -237,6 +237,39 @@ def provider_native_payload(*, session_id: str, compression_count: Any = None) -
+     )
+ 
+ 
++def fire_pre_compaction(*, session_id: str, platform: str, messages: list, turn_id: str = "") -> None:
++    """Give in-process observers a bounded opportunity before local summarization."""
++    if not session_id:
++        return
++    try:
++        from hermes_cli.lifecycle import has_hook, invoke_hook
++        if not has_hook("pre_compaction"):
++            return
++        from agent.agent_runtime_helpers import strip_think_blocks
++        from agent.conversation_compression_scaffolding import is_user_role_scaffolding
++        from session_rules.turns import is_compaction_summary_message
++
++        direct = []
++        for message in messages:
++            if not isinstance(message, dict):
++                continue
++            role, content = message.get("role"), message.get("content")
++            if role not in {"user", "assistant"} or not isinstance(content, str):
++                continue
++            if message.get("tool_calls") or is_compaction_summary_message(message):
++                continue
++            if role == "user" and is_user_role_scaffolding(message):
++                continue
++            if role == "assistant":
++                content = strip_think_blocks(None, content)
++            if content.strip():
++                direct.append({"role": role, "content": content})
++        if direct:
++            invoke_hook("pre_compaction", session_id=session_id, platform=platform, turn_id=turn_id, messages=direct)
++    except Exception as exc:
++        logger.debug("Pre-compaction observer failed (%s)", type(exc).__name__)
++
++
+ def fire_post_compaction(
+     *, session_id: str, old_session_id: str = "", kind: str | None, reason: str | None,
+     before_tokens: int | None, after_tokens: int | None, messages_removed: int | None,
+diff --git a/agent/conversation_compression.py b/agent/conversation_compression.py
+index 5d69e78..e4858a7 100644
+--- a/agent/conversation_compression.py
++++ b/agent/conversation_compression.py
+@@ -3739,6 +3739,13 @@ def _run_summary_phase(
+                 # compression flush skips it; run_agent marker sync realigns _session_messages.
+                 agent._persist_user_message_idx = len(messages)
+         memory_context = _pre_compress_memory_context(agent, messages, checkpoint_required)
++        if not getattr(agent, "_persist_disabled", False):
++            with contextlib.suppress(Exception):
++                from agent.compaction_events import fire_pre_compaction
++                fire_pre_compaction(
++                    session_id=getattr(agent, "session_id", ""), platform=getattr(agent, "platform", ""),
++                    turn_id=getattr(agent, "_current_turn_id", ""), messages=messages,
++                )
+         compress_fn, compress_kwargs = _resolve_compress_call(
+             agent, approx_tokens=approx_tokens, focus_topic=focus_topic, force=force, memory_context=memory_context,
+             bypass_cooldown=bypass_cooldown,
+diff --git a/agent/turn_finalizer.py b/agent/turn_finalizer.py
+index c1aaf0a..9e9a154 100644
+--- a/agent/turn_finalizer.py
++++ b/agent/turn_finalizer.py
+@@ -476,7 +476,7 @@ def _last_turn_reasoning(messages) -> Optional[Any]:
+ 
+ def _apply_output_hooks(
+     agent, final_response, logger, *, platform, effective_task_id, turn_id, original_user_message,
+-    messages, memory_review_due=False, skill_review_due=False,
++    messages, memory_review_due=False, skill_review_due=False, completed=False,
+ ) -> tuple[Any, bool, Optional[Any]]:
+     """Resolve the turn's ``transform_llm_output`` outcome, then fire ``post_llm_call`` once per
+     turn after the tool loop. Returns ``(final_response, transformed, pre_transform_response)``.
+@@ -514,6 +514,7 @@ def _apply_output_hooks(
+             conversation_history=list(messages),
+             model=agent.model,
+             platform=platform,
++            completed=completed,
+             side_question_token=side_question_token,
+             review_signals=review_signals,
+         )
+@@ -766,7 +767,9 @@ def finalize_turn(
+             _micro_compact_after_turn(agent, messages, final_response, logger, effective_task_id)
+         agent._persist_session(messages, conversation_history)
+ 
++    prior_cleanup_errors = len(_cleanup_errors)
+     _guarded_cleanup("persist_session", _persist_step, _cleanup_errors, logger)
++    persistence_finished = len(_cleanup_errors) == prior_cleanup_errors
+ 
+     # Keep the gateway's separate in-memory history snapshot current even on
+     # cleanup error, so a later prompt isn't sent with a pre-turn snapshot.
+@@ -794,6 +797,7 @@ def finalize_turn(
+             agent, final_response, logger, platform=_platform, effective_task_id=effective_task_id,
+             turn_id=turn_id, original_user_message=original_user_message, messages=messages,
+             memory_review_due=_should_review_memory, skill_review_due=_should_review_skills,
++            completed=completed and persistence_finished and not vetoed,
+         )
+ 
+     # Context engine observation hook: the turn finished with the finalized transcript.
+diff --git a/gateway/session_mutation_compress.py b/gateway/session_mutation_compress.py
+index 2db0765..e4907a1 100644
+--- a/gateway/session_mutation_compress.py
++++ b/gateway/session_mutation_compress.py
+@@ -75,6 +75,9 @@ async def prepare_compress(authority, live, payload, prepared):
+         with policy_scope(policy, authority=authority):
+             from agent.conversation_compression import _pre_compress_memory_context
+             memory_context = _pre_compress_memory_context(resident, head, False) if resident is not None else ''
++            if not policy.safe_mode:
++                from agent.compaction_events import fire_pre_compaction
++                fire_pre_compaction(session_id=snapshot['target'], platform=owner.platform, messages=head)
+             engine = _plugin_engine(authority, policy, config, model, runtime, resident, snapshot['target'], owner)
+             if engine is not None:
+                 try:
+diff --git a/hermes_cli/plugins.py b/hermes_cli/plugins.py
+index f8b68f9..a8c2b95 100644
+--- a/hermes_cli/plugins.py
++++ b/hermes_cli/plugins.py
+@@ -212,15 +212,15 @@ VALID_HOOKS: set[str] = {
+     # Observer-first (#64204, #64182 rule 3); a directive-shaped return gets a debug log so future
+     # block/rewrite adopters are discoverable once the middleware variant ships (#64231 taxonomy).
+     "pre_command",
++    "pre_compaction",  # before local summarization; in-process observer with direct plain messages
+     "post_compaction",  # once per committed compaction on every path; observer (hooks.md, #118382)
+     # post_curator_run: after a curator pass wrote logs/curator/<run>/ (run.json + REPORT.md). Kwargs:
+     # run_dir, run_json_path, report_md_path, dry_run. Observer; returns ignored.
+     "post_curator_run",
+ }
+ 
+-# Hooks whose directive the shell-hook response parser has no channel for. VALID_HOOKS doubles as
+-# the shell-hook allow-list, so these are refused loudly instead of having output silently ignored.
+-SHELL_UNSUPPORTED_HOOKS: set[str] = {"transform_api_error_classification"}
++# Hooks restricted to the in-process plugin dispatcher. VALID_HOOKS also feeds shell registration.
++SHELL_UNSUPPORTED_HOOKS: set[str] = {"transform_api_error_classification", "pre_compaction"}
+ 
+ _env_enabled = env_var_enabled  # imported by plugins/memory
+ 
+diff --git a/hermes_cli/plugins_dispatch.py b/hermes_cli/plugins_dispatch.py
+index ee0890d..84976e5 100644
+--- a/hermes_cli/plugins_dispatch.py
++++ b/hermes_cli/plugins_dispatch.py
+@@ -48,12 +48,13 @@ _HOOK_TIMEOUT_BOUNDED_HOOKS: set[str] = {
+     # Observer on every local session's commands, fired by the gateway (gateway/session_commands.py).
+     "pre_command",
+     # Fires inside the compression commit window (lease held): a hung plugin must not wedge the session.
+-    "post_compaction",
++    "pre_compaction", "post_compaction",
+ }
+ # Hooks whose calls are told apart by another payload field: one session's commands are one
+ # sequence, so a still-running callback skips that session's next command, not another session's.
+ _HOOK_CALL_IDENTITY_FIELDS: dict[str, tuple[str, ...]] = {
+-    "pre_command": ("session_key",), "post_compaction": ("session_id",), "on_session_open": ("session_id",),
++    "pre_command": ("session_key",), "pre_compaction": ("session_id",),
++    "post_compaction": ("session_id",), "on_session_open": ("session_id",),
+ }
+ 
+ # Policy hooks: timeout / still-running must fail closed (block the tool).
+@@ -299,6 +300,10 @@ class PluginDispatchMixin:
+         from hermes_cli.plugins import _resolve_hook_callback_timeout
+         results: list[Any] = []
+         timeout = _resolve_hook_callback_timeout()
++        # This observer runs under the compression lease, before the summarizer. Local request
++        # persistence is best effort; even the profile's larger callback timeout must not delay it.
++        if hook_name == "pre_compaction":
++            timeout = min(timeout or 0.5, 0.5)
+         use_timeout = _hook_uses_callback_timeout(hook_name, timeout)
+         fail_closed = hook_name in _HOOK_TIMEOUT_FAIL_CLOSED_HOOKS
+         for cb in callbacks:

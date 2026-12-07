@@ -26,6 +26,7 @@ from pathlib import Path, PurePosixPath
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from hermes_atomic_memory import ORIGIN as ATOMIC_ORIGIN, matches_current
 from tensor_gpu_embedding import EmbeddingQueueTimeout, HandoffError, interactive_embed
 
 QDRANT = os.environ.get('QDRANT_URL', 'http://127.0.0.1:6333')
@@ -36,7 +37,7 @@ MAX_GIT_SOURCES = 12
 MARKDOWN_HEADING = re.compile(r'^#{1,6}\s+(.+)')
 ALLOWED_ORIGINS = (
     'ops', 'git_repo_snapshot', 'manual_inbox', 'obsidian_history',
-    'git_history', 'git_repo_ephemeral', 'hermes_session', 'hermes_chat',
+    'git_history', 'git_repo_ephemeral', 'hermes_session', 'hermes_chat', ATOMIC_ORIGIN,
 )
 MAX_REQUEST_BYTES = 256 * 1024
 MAX_PASSAGE_CHARS = 900
@@ -67,7 +68,7 @@ SEARCH_SCHEMA = {
         },
         'origins': {
             'type': 'array', 'items': {'type': 'string', 'enum': list(ALLOWED_ORIGINS)},
-            'description': 'Optional source filter. Explicit origins preserve ordinary filtered search unless current is true; current allows only ops.',
+            'description': 'Optional source filter. Explicit origins preserve ordinary filtered search unless current is true; current allows Ops documents and verified Ops feature excerpts.',
             'uniqueItems': True,
         },
     },
@@ -147,10 +148,12 @@ def format_point(hit, *, full=False, verified_commit=None):
         f"id={hit.get('id', '?')} score={hit.get('score', 'n/a')}",
         f"source={source_label(p)} origin={p.get('origin', '?')} authority={authority}",
     ]
+    if p.get('memory_audit_superseded_hash') == p.get('content_sha256') and p.get('memory_audit_superseded_by'):
+        lines.append(f"superseded_by={str(p['memory_audit_superseded_by'])[:80]}")
     if verified_commit:
         lines.append(f'verified_git_commit={verified_commit}')
     for k in ('heading', 'repository', 'indexed_snapshot_commit', 'line_start', 'line_end',
-              'observed_at', 'verification', 'confidence', 'parent_session_id',
+              'observed_at', 'verification', 'record_status', 'confidence', 'parent_session_id',
               'compaction_session_id', 'evidence_paths', 'session_id',
               'user_message_id', 'assistant_message_id'):
         if p.get(k) is not None:
@@ -289,9 +292,10 @@ def search(args):
             raise ValueError('invalid local intelligence scope')
     revision = None
     if current:
-        if origins not in (None, ['ops']):
-            raise ValueError('current searches only support the ops origin')
-        origins = ['ops']
+        if origins is not None and set(origins) - {'ops', ATOMIC_ORIGIN}:
+            raise ValueError('current searches support only Ops documents and source-linked features')
+        if origins is None:
+            origins = ['ops'] if scope else ['ops', ATOMIC_ORIGIN]
         revision = published_ops_revision()
         if not revision:
             raise GitVerificationUnavailable
@@ -313,16 +317,23 @@ def search(args):
         records = scoped_records(hits, scope, revision, limit)
         return {'status': 'ok' if records else 'no_matches', 'records': records}
     results, by_source, char_count = [], Counter(), 0
-    files, seen = {}, set()
+    files, atomic_files, seen = {}, {}, set()
     for hit in hits:
         payload = hit.get('payload') or {}
         if payload.get('origin') not in ALLOWED_ORIGINS:
+            continue
+        if (current and payload.get('memory_audit_superseded_by')
+                and payload.get('memory_audit_superseded_hash') == payload.get('content_sha256')):
             continue
         src_key = str(payload.get('origin')) + ':' + source_label(payload)
         if by_source[src_key] >= 2:
             continue
         if current:
-            if payload['origin'] != 'ops' or not matches_ops_source(payload, revision, files):
+            if payload['origin'] == ATOMIC_ORIGIN:
+                verified = matches_current(payload, revision, atomic_files, repo=OPS_CHECKOUT)
+            else:
+                verified = payload['origin'] == 'ops' and matches_ops_source(payload, revision, files)
+            if not verified:
                 continue
             excerpt = payload['text'].strip()
             if excerpt in seen:

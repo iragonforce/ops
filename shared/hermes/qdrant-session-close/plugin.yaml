@@ -1,6 +1,9 @@
 name: qdrant-session-close
-version: 0.1.0
-description: Wake the existing Nexus Qdrant reconciler after a Hermes session closes.
+version: 0.2.0
+description: Queue Git-backed memory from Hermes and wake the existing Nexus Qdrant reconciler.
 author: Nexus operations
 provides_hooks:
   - on_session_finalize
+  - post_tool_call
+  - post_llm_call
+  - pre_compaction

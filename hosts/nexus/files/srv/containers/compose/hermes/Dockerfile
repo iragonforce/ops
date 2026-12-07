@@ -29,8 +29,11 @@ RUN --mount=type=bind,target=/mnt/hermes-build,readonly \
           echo 'Hermes compatibility patches require the v0.23.6 base image' >&2; exit 1; \
         fi; \
         cd /opt/hermes; \
-        git apply --check /mnt/hermes-build/compat/quota-recovery.patch /mnt/hermes-build/compat/analyst-restrictions.patch; \
-        git apply /mnt/hermes-build/compat/quota-recovery.patch /mnt/hermes-build/compat/analyst-restrictions.patch ;; \
+        set -- /mnt/hermes-build/compat/quota-recovery.patch \
+          /mnt/hermes-build/compat/analyst-restrictions.patch \
+          /mnt/hermes-build/compat/qdrant-memory-lifecycle.patch; \
+        git apply --check "$@"; \
+        git apply "$@" ;; \
       *) echo 'Unsupported Hermes compatibility version' >&2; exit 1 ;; \
     esac
 

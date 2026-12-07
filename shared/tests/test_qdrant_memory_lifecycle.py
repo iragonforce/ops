@@ -1,0 +1,215 @@
+"""Continuous Qdrant memory lifecycle and profile boundary checks."""
+import importlib.util
+import inspect
+import os
+from pathlib import Path
+import sys
+import tempfile
+import threading
+import time
+import types
+import unittest
+from unittest import mock
+
+PLUGIN = Path(__file__).parents[1] / 'hermes/qdrant-session-close/__init__.py'
+
+
+class MemoryLifecycleTests(unittest.TestCase):
+    def setUp(self):
+        home = types.SimpleNamespace(get_hermes_home=lambda: '/opt/data')
+        with mock.patch.dict(sys.modules, {'hermes_constants': home}):
+            spec = importlib.util.spec_from_file_location('qdrant_memory_lifecycle_test', PLUGIN)
+            if spec is None or spec.loader is None:
+                raise RuntimeError('missing hook module')
+            self.plugin = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(self.plugin)
+
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.marker = Path(temporary.name) / 'trigger'
+        self.marker.touch()
+        marker = mock.patch.object(self.plugin, 'MARKER', self.marker)
+        marker.start()
+        self.addCleanup(marker.stop)
+        self.calls = []
+
+        def enqueue(messages, *, trigger, query=None):
+            self.calls.append((messages, trigger, query))
+            return ['request-id']
+
+        helper = types.SimpleNamespace(enqueue_from_messages=enqueue, safe_query=lambda query: query.strip())
+        runtime = types.SimpleNamespace(strip_think_blocks=lambda _agent, content: content)
+        imports = mock.patch.dict(sys.modules, {
+            'hermes_atomic_memory': helper, 'agent.agent_runtime_helpers': runtime,
+        })
+        imports.start()
+        self.addCleanup(imports.stop)
+
+        self.hooks = {}
+
+        def register(name, callback):
+            accepted = inspect.signature(callback).parameters
+            self.hooks[name] = lambda **kwargs: callback(**{k: v for k, v in kwargs.items() if k in accepted})
+
+        self.plugin.register(types.SimpleNamespace(register_hook=register))
+
+    def search(self, *, turn_id='turn', status='ok', **kwargs):
+        self.hooks['post_tool_call'](
+            tool_name='mcp__qdrant_memory__knowledge_search', session_id='session',
+            turn_id=turn_id, status=status,
+            args={'query': 'Hermes session close', **kwargs},
+            result={'private': 'Tool output is outside this capture boundary.'},
+        )
+
+    def finish(self, *, turn_id='turn', **kwargs):
+        fields = {
+            'session_id': 'session', 'turn_id': turn_id, 'platform': 'cli', 'completed': True,
+            'user_message': 'Look at docs/current/hermes-qdrant-memory.md',
+            'assistant_response': 'Reviewed docs/changes/2026-11-26-qdrant-session-close.md',
+        }
+        return self.hooks['post_llm_call'](**{**fields, **kwargs})
+
+    def test_pre_compaction_publishes_before_the_callback_returns(self):
+        self.search()
+        messages = [{'role': 'assistant', 'content': 'Verified docs/current/hermes-qdrant-memory.md'}]
+        self.hooks['pre_compaction'](session_id='session', turn_id='turn', platform='tui', messages=messages)
+        self.assertEqual(self.calls, [(messages, 'pre_compaction', 'Hermes session close')])
+        self.assertEqual(self.marker.read_bytes(), b'1')
+
+    def test_turn_learning_uses_the_plain_final_pair_and_its_own_query(self):
+        self.search(turn_id='other', query='Unrelated Ops investigation')
+        self.search()
+        self.finish(conversation_history=[{'role': 'tool', 'content': 'private'}])
+        self.assertEqual(self.calls, [([
+            {'role': 'user', 'content': 'Look at docs/current/hermes-qdrant-memory.md'},
+            {'role': 'assistant', 'content': 'Reviewed docs/changes/2026-11-26-qdrant-session-close.md'},
+        ], 'investigation', 'Hermes session close')])
+        self.finish(turn_id='new')
+        self.assertEqual(len(self.calls), 1)
+
+    def test_only_current_ops_search_turns_are_eligible(self):
+        self.search(current=False)
+        self.search(origins=['ops', 'hermes_chat'])
+        self.search(status='cancelled')
+        self.finish()
+        self.assertEqual(self.calls, [])
+        self.hooks['pre_compaction'](session_id='session', turn_id='turn', platform='cli', messages=[])
+        self.assertIsNone(self.calls[0][2])
+
+    def test_failed_current_search_is_an_investigation_attempt(self):
+        self.search(status='error', origins=['ops', 'hermes_atomic'])
+        self.finish()
+        self.assertEqual(self.calls[0][1:], ('investigation', 'Hermes session close'))
+
+    def test_failed_turn_or_other_profile_publishes_nothing(self):
+        self.search()
+        self.finish(completed=False)
+        self.finish()
+        with mock.patch.object(self.plugin, 'get_hermes_home', return_value='/opt/data/profiles/specialist'):
+            self.search()
+            self.finish()
+            self.hooks['pre_compaction'](session_id='session', turn_id='turn', platform='cli', messages=[])
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.marker.read_bytes(), b'')
+
+    def test_enqueue_failure_leaves_existing_marker_and_turn_available(self):
+        def fail(*args, **kwargs):
+            raise OSError('protected-path-or-tool-detail')
+
+        with mock.patch.dict(sys.modules, {'hermes_atomic_memory': types.SimpleNamespace(enqueue_from_messages=fail)}):
+            with self.assertLogs(self.plugin.__name__, level='WARNING') as logs:
+                self.hooks['pre_compaction'](session_id='session', platform='cli', messages=[])
+            self.assertFalse(any('protected-path-or-tool-detail' in line for line in logs.output))
+        self.assertEqual(self.marker.read_bytes(), b'')
+        self.search()
+        self.finish()
+        self.assertEqual(self.marker.read_bytes(), b'1')
+
+
+@unittest.skipUnless(os.environ.get('HERMES_LIFECYCLE_INTEGRATION') == '1', 'needs the patched Hermes image')
+class InstalledMemoryLifecycleTests(unittest.TestCase):
+    def _run_summary(self, observer, summarizer, *, detached=False):
+        from agent import conversation_compression as compression
+        from hermes_cli import lifecycle, plugins
+
+        manager = plugins.PluginManager()
+        manager._hooks['pre_compaction'] = [observer]
+        agent = types.SimpleNamespace(
+            session_id='s', platform='cli', _current_turn_id='t', _persist_disabled=detached,
+            context_compressor=types.SimpleNamespace(),
+        )
+        messages = [
+            {'role': 'user', 'content': 'docs/current/one.md'},
+            {'role': 'user', 'content': 'internal nudge', '_todo_snapshot_synthetic': True},
+            {'role': 'assistant', 'content': 'Visible<THINK>hidden block</THINK>', 'reasoning': 'hidden field'},
+            {'role': 'assistant', 'content': 'prior summary', '_compressed_summary': True},
+            {'role': 'assistant', 'content': 'tool call text', 'tool_calls': [{'id': 'call'}]},
+            {'role': 'tool', 'content': 'tool output'},
+            {'role': 'system', 'content': 'system prompt'},
+        ]
+        with (
+            mock.patch.object(lifecycle, 'has_hook', return_value=True),
+            mock.patch.object(lifecycle, 'invoke_hook', side_effect=manager.invoke_hook),
+            mock.patch.object(plugins, '_resolve_hook_callback_timeout', return_value=0),
+            mock.patch.object(compression, '_CompressionActivityHeartbeat'),
+            mock.patch.object(compression, '_resolve_compress_call', return_value=(None, {})),
+            mock.patch.object(compression, '_run_summary_dispatch', side_effect=summarizer),
+        ):
+            return compression._run_summary_phase(
+                agent, messages, lease=mock.Mock(), in_place=True, checkpoint_required=False,
+                approx_tokens=100, focus_topic=None, force=False, bypass_cooldown=False,
+                commit_fence=None, hard_cancel_event=None, system_message='',
+                attempt=types.SimpleNamespace(seed={}, generation=1),
+            )
+
+    def test_actual_summary_phase_dispatches_only_direct_text_first(self):
+        from hermes_cli import plugins
+        from tools.mcp.schema import mcp_prefixed_tool_name
+
+        observed = []
+
+        def observe(*, session_id, turn_id, messages):
+            observed.append((session_id, turn_id, messages))
+
+        def summarize(*args, **kwargs):
+            self.assertEqual(observed, [('s', 't', [
+                {'role': 'user', 'content': 'docs/current/one.md'},
+                {'role': 'assistant', 'content': 'Visible'},
+            ])])
+            return 'summary'
+
+        self.assertIn('pre_compaction', plugins.VALID_HOOKS)
+        self.assertIn('pre_compaction', plugins.SHELL_UNSUPPORTED_HOOKS)
+        self.assertEqual(mcp_prefixed_tool_name('qdrant_memory', 'knowledge_search'),
+                         'mcp__qdrant_memory__knowledge_search')
+        self.assertEqual(self._run_summary(observe, summarize).compressed, 'summary')
+
+    def test_unresponsive_callback_does_not_hold_the_summary(self):
+        released = threading.Event()
+        entered = threading.Event()
+
+        def observe():
+            entered.set()
+            released.wait(3)
+
+        def summarize(*args, **kwargs):
+            self.assertTrue(entered.is_set())
+            self.assertFalse(released.is_set())
+            return 'summary'
+
+        start = time.monotonic()
+        try:
+            result = self._run_summary(observe, summarize)
+            self.assertEqual(result.compressed, 'summary')
+            self.assertLess(time.monotonic() - start, 2)
+        finally:
+            released.set()
+
+    def test_detached_compression_does_not_dispatch_memory(self):
+        observe = mock.Mock()
+        self._run_summary(observe, lambda *args, **kwargs: 'summary', detached=True)
+        observe.assert_not_called()
+
+
+if __name__ == '__main__':
+    unittest.main()
