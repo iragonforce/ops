@@ -1,6 +1,6 @@
 name: context-efficiency
-version: 0.1.0
-description: Retain complete terminal evidence and select fresh request context after verified Kanban milestones.
+version: 0.2.0
+description: Bound terminal evidence, resume verified milestones, and gather scoped evidence for local intelligence.
 author: Nexus operations
 provides_hooks:
   - transform_tool_result

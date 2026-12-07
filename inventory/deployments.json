@@ -14120,6 +14120,19 @@
     },
     {
       "host": "nexus",
+      "target": "/srv/containers/data/hermes/data/plugins/context-efficiency/local_intelligence.py",
+      "source": "shared/hermes/context-efficiency/local_intelligence.py",
+      "baseline_sha256": null,
+      "allow_create": true,
+      "mode": 384,
+      "uid": 10000,
+      "gid": 10000,
+      "deployed": false,
+      "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
+      "purpose": "Resolve coordinator-approved Git, Qdrant and artifact evidence for the existing Tensor worker."
+    },
+    {
+      "host": "nexus",
       "target": "/srv/containers/data/hermes/data/profiles/tensor-analyst/config.yaml",
       "source": "hosts/nexus/files/srv/containers/compose/hermes/profiles/tensor-analyst/config.yaml",
       "baseline_sha256": null,

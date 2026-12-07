@@ -1,0 +1,6 @@
+# Merge this one leaf into the existing coordinator plugin configuration.
+plugins:
+  entries:
+    context-efficiency:
+      mcp_allowlist:
+        - qdrant_memory

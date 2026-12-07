@@ -526,6 +526,9 @@ def select_project_context(*, request, api_mode, session_id, **_):
 
 
 def register(ctx):
+    from . import local_intelligence
+
+    local_intelligence.register(ctx)
     ctx.register_hook("transform_tool_result", terminal_preview)
     ctx.register_middleware("llm_request", select_project_context)
     ctx.register_system_prompt_section(

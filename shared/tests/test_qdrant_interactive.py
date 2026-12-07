@@ -142,5 +142,39 @@ class InteractiveRetrieval(unittest.TestCase):
             self.assertEqual(list(directory.iterdir()), [])
 
 
+
+class ScopedQdrantTest(unittest.TestCase):
+    def test_scoped_records_exclude_private_unverified_and_wrong_facets(self):
+        import uuid
+
+        def hit(origin, source, text):
+            return {'id': str(uuid.uuid4()), 'payload': {'origin': origin, 'source': source,
+                    'heading': 'Tensor FIFO', 'text': text, 'line_start': 1, 'line_end': 3}}
+
+        hits = [
+            hit('hermes_session', 'docs/current/private.md', 'nexus Hermes'),
+            hit('ops', 'docs/current/wrong.md', 'hermes on Qubit'),
+            hit('ops', 'docs/changes/history.md', 'Nexus Hermes history'),
+            hit('ops', 'docs/current/rejected.md', 'Nexus Hermes stale'),
+            hit('ops', 'docs/current/correct.md', 'Nexus Hermes behavior'),
+        ]
+        scope = {'project': 'hermes', 'host': 'nexus', 'component': 'fifo', 'history': True}
+        with patch.object(mcp, 'matches_ops_source',
+                          side_effect=lambda record, *a, **kw: 'rejected' not in record['source']):
+            records = mcp.scoped_records(hits, scope, 'a' * 40, 3)
+        self.assertEqual([r['path'] for r in records], ['docs/current/correct.md', 'docs/changes/history.md'])
+        self.assertEqual([r['authority'] for r in records], ['git_document', 'historical_git'])
+
+    def test_scoped_mode_cannot_change_origin_budget_or_git_validation(self):
+        for invalid in (
+                {'origins': ['hermes_session']},
+                {'current': False},
+                {'limit': 4},
+                {'scope': {'project': 'ops', 'unexpected': True}}):
+            with self.subTest(invalid=invalid), patch.object(mcp, 'interactive_embed') as embed:
+                with self.assertRaises(ValueError):
+                    mcp.search({'query': 'test', 'limit': 3, 'scope': {'project': 'ops'}, **invalid})
+                embed.assert_not_called()
+
 if __name__ == "__main__":
     unittest.main()

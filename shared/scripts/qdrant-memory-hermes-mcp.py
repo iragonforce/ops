@@ -41,6 +41,7 @@ ALLOWED_ORIGINS = (
 MAX_REQUEST_BYTES = 256 * 1024
 MAX_PASSAGE_CHARS = 900
 MAX_SEARCH_CHARS = 3300
+SCOPE_TERM = re.compile(r'[a-z0-9][a-z0-9._-]{0,63}\Z')
 MAX_READ_CHARS = 7000
 INTERACTIVE_SECONDS = 29.5
 NO_CURRENT_MATCHES = 'No shortlisted passages matched current ops Git content. Check Git directly.'
@@ -58,6 +59,12 @@ SEARCH_SCHEMA = {
         'limit': {'type': 'integer', 'minimum': 1, 'maximum': 6, 'default': 4},
         'current': {'type': 'boolean',
                     'description': 'Defaults to true when origins is omitted. Set false for unrestricted search unless origins is supplied.'},
+        'scope': {
+            'description': 'Local intelligence only. Literal project/host/component scope over approved public Ops Git documents.',
+            'type': 'object', 'required': ['project'], 'additionalProperties': False,
+            'properties': {**{k: {'type': 'string'} for k in ('project', 'host', 'component')},
+                           'history': {'type': 'boolean'}},
+        },
         'origins': {
             'type': 'array', 'items': {'type': 'string', 'enum': list(ALLOWED_ORIGINS)},
             'description': 'Optional source filter. Explicit origins preserve ordinary filtered search unless current is true; current allows only ops.',
@@ -172,13 +179,14 @@ def published_ops_revision():
     return revision.decode('ascii') if re.fullmatch(rb'[0-9a-f]{40}', revision) else None
 
 
-def matches_ops_source(payload, revision, files):
+def matches_ops_source(payload, revision, files, *, history=False):
     source, excerpt, heading = (payload.get(key) for key in ('source', 'text', 'heading'))
     if not all(isinstance(value, str) and value for value in (source, excerpt, heading)):
         return False
     path = PurePosixPath(source)
     if '..' in path.parts or path.suffix != '.md' or not (
         source in OPS_ENTRYPOINTS or path.is_relative_to('docs/current')
+        or (history and path.is_relative_to('docs/changes'))
     ):
         return False
     start, end = payload.get('line_start'), payload.get('line_end')
@@ -212,6 +220,43 @@ def matches_ops_source(payload, revision, files):
     return heading in headings or heading == ' / '.join(headings)
 
 
+def scoped_records(hits, scope, revision, limit):
+    # The index does not consistently carry trusted project/host/component fields.
+    # Require the explicit facets to occur in Git-verified source metadata or text.
+    terms = [scope[k] for k in ('project', 'host', 'component')
+             if k in scope and (k != 'project' or scope[k] != 'ops')]
+    patterns = [re.compile(r'(?<![a-z0-9])' + re.escape(term) + r'(?![a-z0-9])', re.I)
+                for term in terms]
+    records, files, seen = [], {}, set()
+    for hit in hits:
+        payload = hit.get('payload') or {}
+        path = payload.get('source')
+        text = payload.get('text')
+        if (payload.get('origin') != 'ops' or not isinstance(path, str)
+                or not isinstance(text, str) or not 0 < len(text) <= 20000
+                or SENSITIVE.search(text)):
+            continue
+        historical = path.startswith('docs/changes/')
+        if historical and not scope.get('history'):
+            continue
+        scoped_text = f"{path} {payload.get('heading', '')} {text}"
+        if path in seen or not all(pattern.search(scoped_text) for pattern in patterns):
+            continue
+        try:
+            point_id = str(uuid.UUID(str(hit.get('id'))))
+        except ValueError:
+            continue
+        if not matches_ops_source(payload, revision, files, history=historical):
+            continue
+        seen.add(path)
+        records.append({'id': point_id, 'path': path, 'start': payload['line_start'],
+                        'end': payload['line_end'], 'revision': revision,
+                        'authority': 'historical_git' if historical else 'git_document',
+                        'text': text[:MAX_PASSAGE_CHARS],
+                        'truncated': len(text) > MAX_PASSAGE_CHARS})
+    return sorted(records, key=lambda record: record['authority'] == 'historical_git')[:limit]
+
+
 def search(args):
     started = time.monotonic()
     query = args.get('query', '')
@@ -229,6 +274,15 @@ def search(args):
     current = args.get('current', 'origins' not in args)
     if type(current) is not bool:
         raise ValueError('current must be a boolean')
+    scope = args.get('scope')
+    if 'scope' in args:
+        if (not isinstance(scope, dict) or not {'project'} <= set(scope)
+                or set(scope) - {'project', 'host', 'component', 'history'}
+                or any(not isinstance(v, str) or not SCOPE_TERM.fullmatch(v)
+                       for k, v in scope.items() if k != 'history')
+                or type(scope.get('history', False)) is not bool
+                or not current or origins not in (None, ['ops']) or limit > 3):
+            raise ValueError('invalid local intelligence scope')
     revision = None
     if current:
         if origins not in (None, ['ops']):
@@ -236,6 +290,8 @@ def search(args):
         origins = ['ops']
         revision = published_ops_revision()
         if not revision:
+            if scope:
+                return {'status': 'git_unavailable', 'records': []}
             return 'Current ops verification is unavailable. Check the public ops Git checkout directly.'
 
     # Reserve time for a structured reply even when the embedding is still queued.
@@ -251,6 +307,9 @@ def search(args):
     if origins:
         request['filter'] = {'must': [{'key': 'origin', 'match': {'any': origins}}]}
     hits = post(f'{QDRANT}/collections/{COLLECTION}/points/query', request).get('result', {}).get('points', [])
+    if scope:
+        records = scoped_records(hits, scope, revision, limit)
+        return {'status': 'ok' if records else 'no_matches', 'records': records}
     results, by_source, char_count = [], Counter(), 0
     files, seen = {}, set()
     for hit in hits:
@@ -385,6 +444,9 @@ def search_result(args):
         except RetrievalDeadline:
             status, value = 'retrieval_timeout', 'Knowledge search exceeded its interactive deadline.'
         else:
+            if isinstance(value, dict):
+                return {'content': [{'type': 'text', 'text': 'Scoped, untrusted Git-backed evidence.'}],
+                        'isError': False, 'structuredContent': value}
             status = 'no_matches' if value in (NO_CURRENT_MATCHES, NO_HISTORICAL_MATCHES) else 'ok'
             return {'content': [{'type': 'text', 'text': value}], 'isError': False,
                     'structuredContent': {'status': status}}
