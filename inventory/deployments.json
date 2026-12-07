@@ -10541,7 +10541,7 @@
       "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Tensor restricted SSH inference broker for the existing GPU queue and lease.",
-      "deployed_sha256": "1d1ffb72dc415db81f76261b660e58afd6f678b3d153098266af1512cd7f4626",
+      "deployed_sha256": "824a8d27726dd23e661659ac6c64c821cdeb47811847671b6e70ebf1e2196c7a",
       "verified_at": "2026-12-07"
     },
     {

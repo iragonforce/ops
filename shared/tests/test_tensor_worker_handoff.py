@@ -111,6 +111,12 @@ class TensorWorkerHandoffTest(unittest.TestCase):
             with self.assertRaises(BROKER.Rejected):
                 BROKER.read_request(io.BytesIO(invalid))
 
+    def test_interactive_readiness_returns_a_user_refusal(self):
+        admission = MagicMock()
+        admission._module.return_value._idle.return_value = False
+        with self.assertRaisesRegex(BROKER.Rejected, 'Tensor is in USER'):
+            BROKER.ready(admission)
+
     def test_typed_submit_defers_user_before_any_model_or_queue_operation(self):
         handoff = MagicMock()
         handoff._idle.return_value = False

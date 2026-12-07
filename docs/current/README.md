@@ -136,4 +136,9 @@ commands share the same lease and defer to queued work. Read the scheduler
 state with `python3 ~/.local/share/tensor-gpu/tensor_gpu_embedding.py gpu-state`.
 See [scheduler deployment and rollback](../changes/2026-12-07-tensor-three-state-gpu-scheduler.md).
 
+The existing Nexus broker commits durable submissions before contacting
+Tensor and automatically reconciles their Tensor receipts after an outage.
+The Tensor machine still uses only USER, IDLE and ACTIVE.
+[Offline submission](../changes/2026-12-07-tensor-offline-gpu-handoff.md)
+
 On November 27, 2026, a local Hermes run with Ollama's `qwen3.5:27b` invoked the read-only `tensor_local_models` tool and returned the installed model names. Ollama unloaded the model and released the lease afterward. That test covered Tensor-local tool calling. Direct Ollama clients can bypass admission. The later [isolated Nexus worker acceptance](specialists.md#production-acceptance--2026-12-01) used a disposable broker and credential. [November 27 acceptance record](https://github.com/iragonforce/ops/blob/df4278d42c19485823df5408d26735250d44d0b0/docs/changes/2026-11-27-tensor-gpu-live-admission.md)

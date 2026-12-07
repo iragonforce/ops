@@ -64,18 +64,20 @@ def read_frame(stream, limit=MAX_WIRE):
 
 
 def read_request(stream):
-    header = stream.readline(MAX_WIRE + 1)
-    if not header.endswith(b'\n') or len(header) > MAX_WIRE:
-        raise Rejected('expected one bounded JSON request')
-    request = json.loads(header)
+    with deadline(8):
+        header = stream.readline(MAX_WIRE + 1)
+        if not header.endswith(b'\n') or len(header) > MAX_WIRE:
+            raise Rejected('expected one bounded JSON request')
+        request = json.loads(header)
     size = 0
     if isinstance(request, dict) and request.get('gpu_submit') == 'mineru_pdf':
         size = request.get('body_bytes')
         if type(size) is not int or not 5 <= size <= MAX_PDF:
             raise Rejected('invalid PDF attachment length')
-    body = stream.read(size) if size else b''
-    if len(body) != size or stream.read(1):
-        raise Rejected('incomplete or unexpected attachment')
+    with deadline(30 if size else 8):
+        body = stream.read(size) if size else b''
+        if len(body) != size or stream.read(1):
+            raise Rejected('incomplete or unexpected attachment')
     return header, request, body
 
 
@@ -204,7 +206,7 @@ def ready(admission):
     """Confirm the prior broker and GPU lifecycle have drained without admission."""
     handoff = admission._module('tensor_gpu_fifo_worker', 'tensor_gpu_embedding.py')
     if not handoff._idle():
-        return False
+        raise Rejected('Tensor is in USER')
     queue = handoff.queue_module
     try:
         with queue.worker_lock(admission.STATE):
@@ -382,7 +384,7 @@ def serve():
         try:
             if uid != WORKER_UID:
                 raise Rejected('worker peer identity required')
-            with deadline(30), conn.makefile('rb') as source:
+            with conn.makefile('rb') as source:
                 frame, request, body = read_request(source)
                 fields = set(request) if isinstance(request, dict) else set()
             admission = admission_module()
@@ -436,8 +438,7 @@ def relay():
     if (os.getuid() != WORKER_UID or sys.argv[1:] != ['-c', COMMAND]
             or os.environ.get('SSH_ORIGINAL_COMMAND') != COMMAND):
         raise Rejected('only the exact inference command is allowed')
-    with deadline(30):
-        raw, request, body = read_request(sys.stdin.buffer)
+    raw, request, body = read_request(sys.stdin.buffer)
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
         conn.settimeout(RELAY_TIMEOUT)
         conn.connect(SOCKET)
