@@ -204,3 +204,56 @@ again during the transition. A second call to the existing display
 wake helper after the standby marker cleared left both outputs awake.
 The main Codex process remained unchanged. A later unrelated embedding
 job queued in USER and held no lease.
+
+### Structured source handoff repair
+
+Receipt 186 retained the request and generic failure state. The raw
+completions and individual finish reasons were discarded by the old
+broker. The request asked for up to 300 words and disabled thinking,
+but capped total generation at 256 tokens. All three attempts reached
+that cap and the broker rejected the replies before persistence. The
+record cannot establish how much of the output was visible text.
+
+Nexus and Tensor deployed `27cf5e3`. Source tasks now request a compact
+JSON answer at up to 512 generated tokens. The worker validates each
+finding's citation labels against the attached evidence and marks
+incomplete coverage. Long files need a literal anchor or explicit
+line range instead of silently providing the first 30 lines. Excerpt
+tasks retain the existing text route and 256-token limit. The broker
+records a generation-limit finish as terminal for the same queued
+request. Ordinary transient failures retain their existing retry
+policy. Legacy source receipts still use their original reader.
+
+One supervised live request used the same approved CraftControl
+revision and four explicit ranges. FIFO 192, receipt
+`e12ce0f1-152b-4886-8939-a38affffffcb`, queued for 7.30 seconds and
+completed on its first attempt with a normal stop. Local inference
+took 19.13 seconds and used 1,466 prompt and 203 generated tokens.
+The stored response had zero reasoning bytes. Submit-to-result wall
+time was 31.33 seconds. A fresh provider recovered the same formatted
+result byte for byte. All 67 numbered lines across four evidence
+blocks matched the Git objects. The result marked the missing
+document and live coverage.
+
+Independent review confirmed the 400/404/422 mapping. The UI writes
+the error to the status element and shows a toast on rejection.
+It disables and then re-enables the button. The model's wording
+assigned the message to the button. Its fixture summary also
+understated the assertions about the selected URL, service calls
+and response redaction. The cited output was useful with those
+corrections. No live restore, CraftControl deployment or matched
+cohort task ran. The originally failed receipt remains terminal.
+
+The FIFO drained with zero GPU holders or broker connections.
+llama.cpp and the transient worker stopped. The isolated worker
+container and its network fence stayed in place. Only the local
+handoff process reloaded. Eleven worker protocol, six provider,
+169 GPU, nine reclaim and 37 Qdrant tests passed. For rollback,
+drain the FIFO and restore the four deployed files from `8f2e063`
+under the existing guards. Restore the prior broker before the queue
+script and keep all receipts and results. The new adapter is needed
+to render a structured receipt after rollback.
+
+This request exercised the corrected source path directly. The
+ordinary coordinator's use of completed local findings ahead of
+fallback remains unverified. The cohort stays at 3/10.

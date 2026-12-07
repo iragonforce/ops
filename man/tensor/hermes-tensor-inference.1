@@ -11,6 +11,8 @@ checks the peer UID, validates text messages and function tool data, and invokes
 the existing GPU admission function before calling llama.cpp on loopback.
 The broker does not execute tools. The worker receives the completion and usage
 on standard output. The wire limit is 128 KiB, and output is capped at 1024 tokens.
+A tool-free request can set JSON-object response format. The broker records
+a queued completion that hits its generation limit as a terminal failure.
 .SH DURABLE REQUESTS
 For background chat, send an object with exactly
 .B request_id

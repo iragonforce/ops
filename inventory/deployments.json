@@ -9065,7 +9065,7 @@
       "purpose": "Receive bounded local requests in the isolated Tensor worker and use the existing durable Qwen broker.",
       "group": "scripts-extra",
       "help_added": true,
-      "deployed_sha256": "2d38bd57a88e30be0a9a6133622cc0472229006129d26dab0b5158ed67aa74e1",
+      "deployed_sha256": "ac6c300d5ec293809d8ea07f98d9d894655f78f2d927fa1b79cb24024fa762f9",
       "verified_at": "2026-12-06"
     },
     {
@@ -10527,8 +10527,22 @@
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Tensor shared GPU queue and operator CLI.",
       "group": "scripts-extra",
-      "deployed_sha256": "8b6e5017e8e16de0959497f866ce7567c6dbc479083a85d0fa73968d8ab76381",
-      "verified_at": "2026-12-02"
+      "deployed_sha256": "bac3104d66e6cfa575e78cbea37a5bcb6e55eb44ce049863075dac4a9e83964f",
+      "verified_at": "2026-12-06"
+    },
+    {
+      "host": "tensor",
+      "target": "/usr/local/libexec/hermes-tensor-inference",
+      "source": "hosts/tensor/files/usr/local/libexec/hermes-tensor-inference",
+      "baseline_sha256": "71a8b1941422ba2c37fc8ab277606d5ed867c6fd2734e45f799bf646ef53c7c1",
+      "mode": 493,
+      "uid": 0,
+      "gid": 0,
+      "deployed": true,
+      "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
+      "purpose": "Tensor restricted SSH inference broker for the existing GPU queue and lease.",
+      "deployed_sha256": "cdd90c82a0eacbe78b9c01fb8a1b20107f704c57841a096941ec2760c4d3e9c4",
+      "verified_at": "2026-12-06"
     },
     {
       "host": "tensor",
@@ -14071,7 +14085,7 @@
       "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "allow_create": false,
-      "deployed_sha256": "6b71af0677557f581d93f5df72abf171cf6f5b88f014f49deff5a746e5e6ca3a",
+      "deployed_sha256": "8a7ad8cdd4a001ff2c4de30a5d7451e086600674706bd53f010bcbbae20407c8",
       "verified_at": "2026-12-06"
     },
     {

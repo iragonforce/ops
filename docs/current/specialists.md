@@ -76,8 +76,10 @@ empty excerpt context. Tensor was in USER, so the receipt stayed
 pending and the coordinator completed the review directly. That
 verifies automatic route selection and fallback. Tensor later ran that
 receipt through the existing FIFO. All three attempts reached its
-256-token cap and the broker saved no answer. Useful autonomous local
-output and the matched fourth cohort entry remain open. See
+256-token cap and the broker saved no answer. The revised source path
+passed a supervised live check with bounded JSON and explicit source
+ranges. Ordinary use of the completed findings and the matched fourth
+cohort entry remain open. See
 [the measured acceptance run](../reliability.md#automatic-route-selection-gate--2026-12-06).
 
 For rollback, restore the three owned deployed files and the Tensor route
