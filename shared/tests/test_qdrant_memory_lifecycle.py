@@ -93,7 +93,7 @@ class MemoryLifecycleTests(unittest.TestCase):
         self.search(status='cancelled')
         self.finish()
         self.assertEqual(self.calls, [])
-        self.hooks['pre_compaction'](session_id='session', turn_id='turn', platform='cli', messages=[])
+        self.hooks['pre_compaction'](session_id='session', turn_id='turn', platform='local', messages=[])
         self.assertIsNone(self.calls[0][2])
 
     def test_failed_current_search_is_an_investigation_attempt(self):

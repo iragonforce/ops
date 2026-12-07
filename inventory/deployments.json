@@ -14662,8 +14662,10 @@
       "mode": 420,
       "uid": 0,
       "gid": 0,
-      "deployed": false,
-      "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest"
+      "deployed": true,
+      "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
+      "deployed_sha256": "1ac75aa64982d13eb98a5466c0d9847fd4033d38c4a51f56f6ee96b91f8b4f62",
+      "verified_at": "2026-12-07"
     },
     {
       "host": "nexus",
@@ -14674,20 +14676,24 @@
       "mode": 493,
       "uid": 10000,
       "gid": 10000,
-      "deployed": false,
-      "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest"
+      "deployed": true,
+      "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
+      "deployed_sha256": "d288c6f2b56595e94bb0f6e8270bc519bb5ad3050b4940916b0f26de5e5b34d9",
+      "verified_at": "2026-12-07"
     },
     {
       "host": "nexus",
       "target": "/srv/containers/data/hermes/data/plugins/qdrant-session-close/__init__.py",
       "source": "shared/hermes/qdrant-session-close/__init__.py",
-      "baseline_sha256": "aef49cce31431714033c2d34b3c3a875514a35ea54d104782f42b9a96b4491b0",
+      "baseline_sha256": "67162053332fd87a798d250ba858eaa6c06a0f9ebb8844456a47ee0e041b1fa0",
       "allow_create": false,
       "mode": 420,
       "uid": 10000,
       "gid": 10000,
-      "deployed": false,
-      "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest"
+      "deployed": true,
+      "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
+      "deployed_sha256": "5d0f4c9227fc92f8c7e4362c072e564642a99352f056b27638b0f0052e8a3edd",
+      "verified_at": "2026-12-07"
     },
     {
       "host": "nexus",
@@ -14698,8 +14704,10 @@
       "mode": 420,
       "uid": 10000,
       "gid": 10000,
-      "deployed": false,
-      "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest"
+      "deployed": true,
+      "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
+      "deployed_sha256": "e1f00a4f98c0e9df57c3053a175a0085d34f943467d7294ef49ba792be996a08",
+      "verified_at": "2026-12-07"
     }
   ],
   "excluded": [

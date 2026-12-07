@@ -13,6 +13,7 @@ MARKER = HOME / 'state/qdrant-memory/session-close-trigger'
 SCRIPTS = HOME / 'workspace/ops/shared/scripts'
 SEARCH_TOOL = 'mcp__qdrant_memory__knowledge_search'
 PLATFORMS = frozenset({'cli', 'tui', 'photon'})
+COMPACTION_PLATFORMS = PLATFORMS | {'local'}
 MAX_TURN_QUERIES = 128
 MAX_QUERY_CHARS = 256
 CURRENT_ORIGINS = ('ops', 'hermes_atomic')
@@ -85,7 +86,7 @@ def on_post_tool_call(*, tool_name=None, session_id=None, turn_id=None, status=N
 
 
 def on_pre_compaction(*, session_id=None, turn_id=None, platform=None, messages=()):
-    if session_id and platform in PLATFORMS and _default_profile():
+    if session_id and platform in COMPACTION_PLATFORMS and _default_profile():
         with _query_lock:
             query = _queries.get(turn_id)
         _enqueue(messages, trigger='pre_compaction', query=query)
