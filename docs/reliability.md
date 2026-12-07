@@ -156,3 +156,51 @@ finished 23.13 seconds after that receipt. This records direct fallback
 timing. Local inference, citation quality, desktop recovery after an
 admitted job and consumption before duplicate analysis still need
 verification. The cohort stays at 3/10.
+
+### Receipt 186 GPU admission and replay
+
+NVIDIA reported a live 4 MiB graphics context from Codex's separate
+Chromium GPU helper. The process held NVIDIA device descriptors and
+showed no compute activity in the observed samples. The deployed
+ownership check at `d4254cb` compares NVIDIA's live graphics and
+compute PIDs with the expected executables. It rejected the helper
+even in visual standby. The lease database had no holders.
+
+The existing standby-only reclaim targeted only that helper. Codex
+restarted it twice. After the third release, the main Codex process
+stayed up and the graphics helper cleared NVIDIA's process list.
+The unmodified scheduler acquired the lease, drained the managed
+wallpaper renderers and admitted 186 after 1 h 20 min 36.33 s in the
+queue. No second receipt was submitted. The 177 existing GPU and
+reclaim tests passed, as did 24 tests against the adapter revision
+whose digest matched Tensor.
+
+All four stored evidence blocks matched the 120 numbered lines of
+the pinned Git snapshot. The auto-generated selectors defaulted to
+the first 30 lines per match. They omitted the browser verification
+handler, most server verification branches and the relevant server
+fixture assertions. The fifth file exceeded the evidence budget.
+The receipt recorded those coverage gaps. The ordinary prompt also
+allowed a 300-word deliverable while the analyst adapter fixed the
+sealed request to 256 generated tokens.
+
+The existing FIFO used its three attempts on the same receipt. Each
+evaluated 1,837 prompt tokens and generated all 256 allowed tokens.
+llama.cpp measured 24.29 s, 23.86 s and 24.13 s for prompt evaluation
+and generation, or 72.29 s total. The broker rejected each response
+and stored no answer. A fresh provider recovered the terminal failure
+under the original receipt. The source excerpts could be verified
+independently. There were no generated findings to accept.
+
+Embedding job 187 completed after 186 reached terminal failure.
+The GPU lease returned to normal with zero holders, the inference
+broker had zero connections and llama.cpp stopped. The effectiveness
+cohort remains at 3/10. This run verifies live admission and receipt
+recovery. It leaves autonomous use of verified local findings open.
+
+Normal standby resume restored CPU, GPU and wallpaper state without
+restarting Hyprland. Monitor link flaps switched both displays off
+again during the transition. A second call to the existing display
+wake helper after the standby marker cleared left both outputs awake.
+The main Codex process remained unchanged. A later unrelated embedding
+job queued in USER and held no lease.
