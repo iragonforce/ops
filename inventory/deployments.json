@@ -9065,7 +9065,7 @@
       "purpose": "Persist Nexus GPU submissions and reconcile them through the restricted Tensor worker.",
       "group": "scripts-extra",
       "help_added": true,
-      "deployed_sha256": "42f91885ee9886f0e493fadf37133acff33605466bcacf3e106c363a4eee88cf",
+      "deployed_sha256": "3d84046c4800a5ca2a8583f6c7ef3d00330ed9da60556dd3f1bc71b105c3066b",
       "verified_at": "2026-12-07"
     },
     {
@@ -10541,7 +10541,7 @@
       "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Tensor restricted SSH inference broker for the existing GPU queue and lease.",
-      "deployed_sha256": "824a8d27726dd23e661659ac6c64c821cdeb47811847671b6e70ebf1e2196c7a",
+      "deployed_sha256": "2a4feb63ea279db8f30325d102a5c81b5644f8f1b59b0fbf170eb088aad88049",
       "verified_at": "2026-12-07"
     },
     {
@@ -10554,7 +10554,7 @@
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Tensor transient shared FIFO worker and protected workload handoff.",
       "group": "scripts-extra",
-      "deployed_sha256": "412a359d59233685774f13bb91a2043dba0ded7e9c648516a3b972e1307bd917",
+      "deployed_sha256": "eb6484fbc4dbee7cdcc16bbf5964a24004de008be42edc0a50e6013d8bda200b",
       "verified_at": "2026-12-07"
     },
     {
@@ -12907,8 +12907,8 @@
       "group": "manuals",
       "purpose": "Protocol and operating instructions for the isolated worker's Qwen handoff.",
       "deployed": true,
-      "deployed_sha256": "773091f15d0dd4861cf288ec4a791dab1e62d6389894d554c80f21b06c9958fa",
-      "verified_at": "2026-12-03"
+      "deployed_sha256": "e74d3e1da027a839990e323bc66530b22bf957bb2d56fc4e2922dc7a375725dd",
+      "verified_at": "2026-12-07"
     },
     {
       "host": "nexus",
@@ -14585,7 +14585,7 @@
       "group": "tensor-offline",
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Connect to the pinned Tensor broker and promptly release unavailable interactive requests.",
-      "deployed_sha256": "2efde34b921c819bd687d710e7ec52e033df54fc8c40d1eed543d1958a9156ef",
+      "deployed_sha256": "76c15e7bbb55112516f15e47f6b74fbbf6578fa48b55dcc422f0247fc1eaab08",
       "verified_at": "2026-12-07"
     },
     {
@@ -14596,11 +14596,13 @@
       "mode": 292,
       "uid": 0,
       "gid": 0,
-      "deployed": false,
+      "deployed": true,
       "group": "tensor-offline",
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Persist intake, delivery receipts and verified GPU results in the existing worker.",
-      "allow_create": true
+      "allow_create": true,
+      "verified_at": "2026-12-07",
+      "deployed_sha256": "1925ba3f843585c1ae8a762705fd3d8e18870a9dd4a6f36e18f9aa3c9f728baf"
     },
     {
       "host": "nexus",
@@ -14615,7 +14617,7 @@
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Supervise the existing fenced Tensor handoff.",
       "allow_create": true,
-      "deployed_sha256": "ca567a4d4eac359f1161054e746f74dbea673415c3589e68804239c850166d6a",
+      "deployed_sha256": "64f2a0d215bc2b1f5e37fa9237533b03fd819f8d413b06c73c8c157ec3510442",
       "verified_at": "2026-12-07"
     },
     {
@@ -14626,11 +14628,13 @@
       "mode": 420,
       "uid": 0,
       "gid": 0,
-      "deployed": false,
+      "deployed": true,
       "group": "tensor-offline",
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Reapply the existing Tensor SSH-only worker fence after restart.",
-      "allow_create": true
+      "allow_create": true,
+      "verified_at": "2026-12-07",
+      "deployed_sha256": "1e9312d96f40383ba9ad846e5710736719e9974076ea61a9541d1a5c88136bfe"
     },
     {
       "host": "tensor",
@@ -14640,11 +14644,13 @@
       "mode": 420,
       "uid": 0,
       "gid": 0,
-      "deployed": false,
+      "deployed": true,
       "group": "tensor-offline",
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Allow the restricted broker to verify native GPU PDF results.",
-      "allow_create": true
+      "allow_create": true,
+      "verified_at": "2026-12-07",
+      "deployed_sha256": "e45f2402f47e22da5084ac1ef2a26c0e5fa4712641c2992ac645f02f7e842961"
     }
   ],
   "excluded": [
