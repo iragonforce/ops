@@ -1,0 +1,17 @@
+[Unit]
+Description=Supervise the existing isolated Nexus Tensor handoff
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=exec
+ExecStartPre=/usr/bin/docker start hermes-tensor-production-worker
+ExecStartPre=/bin/sh -ec 'mode=$$(/usr/bin/docker inspect --format "{{.HostConfig.NetworkMode}}" hermes-tensor-production-worker); test "$$mode" = bridge; pid=$$(/usr/bin/docker inspect --format "{{.State.Pid}}" hermes-tensor-production-worker); test "$$pid" -gt 1; test "$$(/usr/bin/readlink /proc/$$pid/ns/net)" != "$$(/usr/bin/readlink /proc/self/ns/net)"; exec /usr/bin/nsenter -t "$$pid" -n /usr/bin/nft -f /etc/hermes/tensor-worker-netns.nft'
+ExecStart=/usr/bin/docker exec --env PYTHONPATH=/worker/plugins/model-providers:/opt/hermes hermes-tensor-production-worker /opt/hermes/.venv/bin/python -B -m tensor-ssh
+ExecStop=-/usr/bin/docker exec --env PYTHONPATH=/worker/plugins/model-providers:/opt/hermes hermes-tensor-production-worker /opt/hermes/.venv/bin/python -B -m tensor-ssh --stop
+Restart=always
+RestartSec=4s
+TimeoutStopSec=15s
+
+[Install]
+WantedBy=multi-user.target

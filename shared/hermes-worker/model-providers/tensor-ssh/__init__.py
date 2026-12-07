@@ -46,9 +46,8 @@ def wait_for_drain():
             if reply.get('error'):
                 return False
         except (OSError, ValueError, subprocess.SubprocessError):
-            # systemd refuses a new connection until the previous broker exits.
-            # These retries carry only the status probe, never the model request.
-            pass
+            # A disconnected interactive caller can fall back immediately.
+            return False
         time.sleep(max(0, min(3, until - time.monotonic())))
     return False
 

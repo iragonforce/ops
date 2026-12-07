@@ -52,3 +52,10 @@ stop with the credential. Then remove the dedicated key from
 with no other changes. The separate operator account and its keys are
 unaffected. If the llama.cpp unit cannot be stopped, the admission logic
 retains the lease for the existing GPU owner recovery procedure.
+
+.SH DURABLE GPU BROKER
+The authenticated Nexus worker can also submit typed embedding, narration
+and PDF work. The PDF attachment is length-delimited and bounded at 128 MiB.
+Only managed operation and result frames are accepted. The existing Tensor
+FIFO and GPU lease control inference. In USER, submissions return retryable
+deferral to the existing durable Nexus broker.

@@ -3,6 +3,7 @@
 import importlib.util
 from importlib.machinery import SourceFileLoader
 import hashlib
+import io
 import json
 from pathlib import Path
 import subprocess
@@ -92,6 +93,32 @@ class TensorWorkerHandoffTest(unittest.TestCase):
         self.assertEqual(payload['request']['messages'][-1],
                          {'role': 'user', 'content': 'fixture prompt'})
         self.assertNotIn('tools', payload['request'])
+
+    def test_durable_submit_does_not_contact_tensor(self):
+        request = {'op': 'submit', 'request_id': REQUEST_ID, 'prompt': 'offline'}
+        outbox = MagicMock()
+        outbox.submit.return_value = {'job_id': REQUEST_ID, 'state': 'pending'}
+        with patch.object(HANDOFF, 'exchange') as exchange:
+            self.assertEqual(HANDOFF.dispatch(request, outbox), outbox.submit.return_value)
+        exchange.assert_not_called()
+        self.assertIs(outbox.submit.call_args.args[2]['durable'], True)
+
+    def test_typed_pdf_frame_uses_only_the_declared_attachment(self):
+        body = b'%PDF-' + bytes(150000)
+        header = BROKER.json_bytes({'gpu_submit': 'mineru_pdf', 'body_bytes': len(body)})
+        self.assertEqual(BROKER.read_request(io.BytesIO(header + body))[2], body)
+        for invalid in (header + body[:-1], header + body + b'x', b'{}\n' + body):
+            with self.assertRaises(BROKER.Rejected):
+                BROKER.read_request(io.BytesIO(invalid))
+
+    def test_typed_submit_defers_user_before_any_model_or_queue_operation(self):
+        handoff = MagicMock()
+        handoff._idle.return_value = False
+        request = {'gpu_submit': 'tts_wav', 'text': 'offline'}
+        self.assertEqual(BROKER.typed_submit(None, handoff, request, b''),
+                         {'error': 'Tensor is in USER', 'retryable': True})
+        handoff.submit_tts.assert_not_called()
+        handoff._start_worker.assert_not_called()
 
     def test_invalid_input_does_not_reach_broker(self):
         with patch.object(HANDOFF, 'exchange') as broker:

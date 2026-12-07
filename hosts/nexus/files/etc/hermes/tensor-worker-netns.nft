@@ -1,0 +1,13 @@
+# Load only inside the existing isolated Tensor worker network namespace.
+destroy table inet hermes_worker
+table inet hermes_worker {
+    chain output {
+        type filter hook output priority -200; policy drop;
+        ip daddr 192.168.1.3 tcp dport 22 counter accept
+    }
+
+    chain input {
+        type filter hook input priority -200; policy drop;
+        ip saddr 192.168.1.3 tcp sport 22 ct state established counter accept
+    }
+}

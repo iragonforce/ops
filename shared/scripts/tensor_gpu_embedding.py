@@ -16,6 +16,8 @@ import importlib.util
 from importlib.machinery import SourceFileLoader
 import json
 import os
+import socket
+import struct
 from pathlib import Path
 import stat
 import subprocess
@@ -379,6 +381,16 @@ def scheduler(db, lease, desktop):
     return lease.SchedulerLease(path, desktop.TensorSchedulerBackend(lease.LeaseError))
 
 
+def embedding_service_available():
+    opener = build_opener(ProxyHandler({}))
+    try:
+        with opener.open('http://127.0.0.1:11434/api/tags', timeout=3) as response:
+            models = json.loads(response.read(1024 * 1024))['models']
+        return any(isinstance(model, dict) and model.get('name') == MODEL for model in models)
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
 def _embed_local(inputs, model):
     encoded = json.dumps({'model': model, 'input': inputs, 'keep_alive': 0}).encode()
     opener = build_opener(ProxyHandler({}))
@@ -480,7 +492,7 @@ def worker(db):
                             elif row['kind'] == 'mineru_pdf':
                                 if run_queued_mineru(db, queue, lease, manager):
                                     continue
-                            else:
+                            elif embedding_service_available():
                                 with manager.job('embedding-worker', 'ollama:' + MODEL, _identity(lease)):
                                     claim = queue.claim('idle', 'embedding-worker',
                                                         kinds=('embedding_batch',), fifo=True,
@@ -652,6 +664,64 @@ def interactive_embed(inputs, *, deadline):
         return vectors
 
 
+def nexus_exchange(path, request, body=b''):
+    """Use the coordinator's existing peer-checked local handoff socket."""
+    frame = json.dumps(request, ensure_ascii=False, separators=(',', ':')).encode() + b'\n'
+    if len(frame) > 128 * 1024:
+        raise HandoffError('Nexus submission header too large')
+    # A privileged Nexus operator reads the selected input under their normal
+    # permissions, then connects as the coordinator UID. The peer check is
+    # identical to the normal Hermes integration.
+    if os.geteuid() == 0:
+        os.setgid(10000)
+        os.setgroups([])
+        os.setuid(10000)
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+        connection.settimeout(25)
+        connection.connect(str(path))
+        _, uid, _ = struct.unpack('3i', connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+        if uid != 28081:
+            raise HandoffError('Unexpected Nexus worker identity')
+        connection.sendall(frame)
+        if body:
+            connection.sendall(body)
+        connection.shutdown(socket.SHUT_WR)
+        with connection.makefile('rb') as stream:
+            raw = stream.readline(MAX_RESULT_BYTES + 1)
+    if len(raw) > MAX_RESULT_BYTES or not raw.endswith(b'\n'):
+        raise HandoffError('Invalid Nexus GPU receipt')
+    return json.loads(raw)
+
+
+def nexus_submit(kind, source, request_id, socket_path):
+    limit = {'qwen_chat': 8192, 'embedding_batch': MAX_WIRE_BYTES,
+             'tts_wav': TTS_MAX_INPUT, 'mineru_pdf': 128 * 1024 * 1024}[kind]
+    if source == '-':
+        content = sys.stdin.buffer.read(limit + 1)
+    else:
+        with Path(source).open('rb') as stream:
+            content = stream.read(limit + 1)
+    if not content or len(content) > limit:
+        raise HandoffError('Empty or oversized Nexus GPU input')
+    if request_id is None:
+        fingerprint = hashlib.sha256(kind.encode() + b'\0')
+        fingerprint.update(content)
+        request_id = str(uuid.UUID(bytes=fingerprint.digest()[:16], version=4))
+    body = b''
+    if kind == 'qwen_chat':
+        request = {'op': 'submit', 'request_id': request_id, 'prompt': content.decode('utf-8')}
+    else:
+        request = {'op': 'gpu-submit', 'request_id': request_id, 'kind': kind}
+        if kind == 'mineru_pdf':
+            request['body_bytes'] = len(content)
+            body = content
+        elif kind == 'tts_wav':
+            request['text'] = content.decode('utf-8')
+        else:
+            request['inputs'] = json.loads(content)
+    return nexus_exchange(socket_path, request, body)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--db', type=Path, default=DB)
@@ -672,8 +742,24 @@ def main():
     submit_pdf.add_argument('path', type=Path)
     get_pdf = sub.add_parser('mineru-result', help='Inspect PDF state and verify native artifacts')
     get_pdf.add_argument('job_id')
+    ns = sub.add_parser('nexus-submit', help='Persist a managed GPU job on Nexus using a local broker socket')
+    ns.add_argument('kind', choices=('qwen_chat', 'embedding_batch', 'tts_wav', 'mineru_pdf'))
+    ns.add_argument('input', help='input file or - for stdin; embeddings use a JSON array')
+    ns.add_argument('--request-id', help='optional stable UUID to identify this operation')
+    nr = sub.add_parser('nexus-result', help='Retrieve a durable Nexus receipt or result')
+    nr.add_argument('job_id')
+    for client in (ns, nr):
+        client.add_argument('--socket', type=Path,
+                            default=Path('/srv/containers/data/hermes/data/runtime/tensor-handoff/worker.sock'))
     args = ap.parse_args()
     try:
+        if args.action in ('nexus-submit', 'nexus-result'):
+            if args.action == 'nexus-submit':
+                value = nexus_submit(args.kind, args.input, args.request_id, args.socket)
+            else:
+                value = nexus_exchange(args.socket, {'op': 'result', 'job_id': args.job_id})
+            print(json.dumps(value))
+            return int('error' in value)
         if args.action in ('submit', 'submit-interactive'):
             raw = sys.stdin.buffer.read(MAX_WIRE_BYTES + 1)
             if len(raw) > MAX_WIRE_BYTES:

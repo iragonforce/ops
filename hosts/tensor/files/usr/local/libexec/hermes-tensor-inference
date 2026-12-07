@@ -13,6 +13,7 @@ import signal
 import socket
 import struct
 import sys
+import tempfile
 import uuid
 
 COMMAND = 'hermes-tensor-inference'
@@ -23,6 +24,9 @@ CHAT_KIND = 'qwen_chat'
 CHAT_REVISION = 'qwen3.8-27b-iq3-chat-v1'
 QUEUE_WORKER = 'qwen-chat'
 MAX_WIRE = 128 * 1024
+MAX_RESULT = 1024 * 1024
+MAX_PDF = 128 * 1024 * 1024
+GPU_KINDS = {'embedding_batch', 'tts_wav', 'mineru_pdf'}
 MAX_TOKENS = 1024
 # The socket service bounds the broker at 540 s plus a 100 s stop window.
 RELAY_TIMEOUT = 645
@@ -52,16 +56,32 @@ def deadline(seconds):
         signal.signal(signal.SIGALRM, previous)
 
 
-def read_frame(stream):
-    raw = stream.readline(MAX_WIRE + 1)
-    if not raw.endswith(b'\n') or len(raw) > MAX_WIRE or stream.read(1):
-        raise Rejected('expected one bounded JSON line followed by EOF')
+def read_frame(stream, limit=MAX_WIRE):
+    raw = stream.readline(limit + 1)
+    if not raw.endswith(b'\n') or len(raw) > limit or stream.read(1):
+        raise Rejected('expected one bounded JSON response followed by EOF')
     return raw
 
 
-def json_bytes(value):
+def read_request(stream):
+    header = stream.readline(MAX_WIRE + 1)
+    if not header.endswith(b'\n') or len(header) > MAX_WIRE:
+        raise Rejected('expected one bounded JSON request')
+    request = json.loads(header)
+    size = 0
+    if isinstance(request, dict) and request.get('gpu_submit') == 'mineru_pdf':
+        size = request.get('body_bytes')
+        if type(size) is not int or not 5 <= size <= MAX_PDF:
+            raise Rejected('invalid PDF attachment length')
+    body = stream.read(size) if size else b''
+    if len(body) != size or stream.read(1):
+        raise Rejected('incomplete or unexpected attachment')
+    return header, request, body
+
+
+def json_bytes(value, limit=MAX_WIRE):
     raw = json.dumps(value, separators=(',', ':'), allow_nan=False).encode() + b'\n'
-    if len(raw) > MAX_WIRE:
+    if len(raw) > limit:
         raise Rejected('JSON wire limit exceeded')
     return raw
 
@@ -212,10 +232,10 @@ def chat_digest(request_id, body):
     return hashlib.sha256(request_id.encode('ascii') + b'\0' + body).hexdigest()
 
 
-def submit_chat(db, handoff, request_id, request):
+def submit_chat(db, handoff, request_id, request, *, durable=False):
     request_id = uuid_text(request_id)
     if not handoff._idle():
-        return json_bytes({'error': 'Tensor is in USER', 'retryable': False})
+        return json_bytes({'error': 'Tensor is in USER', 'retryable': durable})
     body = request_body(json_bytes(request))
     digest = chat_digest(request_id, body)
     payload = request_id.encode('ascii') + b'\n' + body
@@ -240,7 +260,7 @@ def submit_chat(db, handoff, request_id, request):
     return json_bytes({'job_id': job_id, 'state': state})
 
 
-def chat_result(db, handoff, job_id):
+def chat_result(db, handoff, job_id, *, durable=False):
     job_id = uuid_text(job_id)
     with handoff.Queue(db) as queue:
         row = queue.db.execute("""
@@ -250,12 +270,73 @@ def chat_result(db, handoff, job_id):
         raise Rejected('unknown Qwen job')
     if row['state'] == 'completed':
         return handoff.read_private(db.parent, row['result_ref'])
-    if row['state'] in ('pending', 'retry') and not handoff._idle():
-        return json_bytes({'error': 'Tensor is in USER', 'retryable': False})
-    if row['state'] in ('pending', 'retry', 'running'):
-        handoff._start_worker(db)
+    if row['state'] in ('pending', 'retry'):
+        if handoff._idle():
+            handoff._start_worker(db)
+        elif not durable:
+            return json_bytes({'error': 'Tensor is in USER', 'retryable': False})
     return json_bytes({'job_id': job_id, 'state': row['state']})
 
+
+
+def typed_submit(db, handoff, request, body):
+    kind = request['gpu_submit']
+    if not isinstance(kind, str) or kind not in GPU_KINDS:
+        raise Rejected('unsupported managed GPU operation')
+    if not handoff._idle():
+        return {'error': 'Tensor is in USER', 'retryable': True}
+    fields = set(request)
+    if kind == 'embedding_batch' and fields == {'gpu_submit', 'inputs'}:
+        job = handoff.submit(db, request['inputs'])
+    elif kind == 'tts_wav' and fields == {'gpu_submit', 'text'}:
+        if not isinstance(request['text'], str):
+            raise Rejected('expected narration text')
+        encoded = request['text'].encode('utf-8')
+        if len(encoded) > handoff.TTS_MAX_INPUT:
+            raise Rejected('narration input too large')
+        with tempfile.NamedTemporaryFile() as staged:
+            staged.write(encoded)
+            staged.flush()
+            job = handoff.submit_tts(db, Path(staged.name))
+    elif kind == 'mineru_pdf' and fields == {'gpu_submit', 'body_bytes'} and len(body) == request['body_bytes']:
+        if not body.startswith(b'%PDF-'):
+            raise Rejected('input lacks a PDF header')
+        with tempfile.NamedTemporaryFile(suffix='.pdf') as staged, handoff.Queue(db) as queue:
+            staged.write(body)
+            staged.flush()
+            pdf, adapter = handoff.mineru_adapter(db, queue)
+            job, _ = adapter.submit_files([Path(staged.name)], pdf.REVISION)[0]
+    else:
+        raise Rejected('invalid managed GPU request')
+    with handoff.Queue(db) as queue:
+        state = queue.db.execute('SELECT state FROM jobs WHERE id=?', (job,)).fetchone()['state']
+    if state in ('pending', 'retry') and handoff._idle():
+        handoff._start_worker(db)
+    return {'job_id': job, 'state': state}
+
+
+def typed_result(db, handoff, kind, job):
+    job = uuid_text(job)
+    if not isinstance(kind, str) or kind not in GPU_KINDS:
+        raise Rejected('unsupported managed GPU operation')
+    with handoff.Queue(db) as queue:
+        row = queue.db.execute('SELECT state FROM jobs WHERE id=? AND kind=? AND source=?',
+                               (job, kind, kind)).fetchone()
+        if row is None:
+            raise Rejected('unknown managed GPU job')
+        state = row['state']
+        reply = {'job_id': job, 'state': state}
+        if state == 'completed':
+            if kind == 'embedding_batch':
+                reply['result'] = handoff.result(db, job)
+            elif kind == 'tts_wav':
+                reply['result'] = handoff.tts_result(db, job)
+            else:
+                _, adapter = handoff.mineru_adapter(db, queue)
+                reply['result'] = adapter.result(job)
+    if state in ('pending', 'retry') and handoff._idle():
+        handoff._start_worker(db)
+    return reply
 
 def run_queued_chat(db, queue, manager, identity, private_file, read_private):
     """Execute the FIFO head with the caller holding the existing worker lock."""
@@ -301,18 +382,25 @@ def serve():
         try:
             if uid != WORKER_UID:
                 raise Rejected('worker peer identity required')
-            with deadline(8), conn.makefile('rb') as source:
-                frame = read_frame(source)
-                request = json.loads(frame)
+            with deadline(30), conn.makefile('rb') as source:
+                frame, request, body = read_request(source)
                 fields = set(request) if isinstance(request, dict) else set()
             admission = admission_module()
-            if fields in ({'request_id', 'request'}, {'job_id'}):
+            chat_fields = ({'request_id', 'request'}, {'job_id'},
+                           {'request_id', 'request', 'durable'}, {'job_id', 'durable'})
+            if fields in chat_fields or 'gpu_submit' in fields or fields == {'gpu_result', 'job_id'}:
                 handoff = admission._module('tensor_gpu_fifo_worker', 'tensor_gpu_embedding.py')
                 db = admission.STATE / 'queue.sqlite3'
-                if fields == {'job_id'}:
-                    answer = chat_result(db, handoff, request['job_id'])
+                if fields == {'gpu_result', 'job_id'}:
+                    answer = json_bytes(typed_result(db, handoff, request['gpu_result'], request['job_id']),
+                                        limit=MAX_RESULT)
+                elif 'gpu_submit' in fields:
+                    answer = json_bytes(typed_submit(db, handoff, request, body))
+                elif 'request_id' in request:
+                    answer = submit_chat(db, handoff, request['request_id'], request['request'],
+                                         durable=request.get('durable') is True)
                 else:
-                    answer = submit_chat(db, handoff, request['request_id'], request['request'])
+                    answer = chat_result(db, handoff, request['job_id'], durable=request.get('durable') is True)
             elif request == {'status': 'ready'}:
                 with deadline(8):
                     answer = json_bytes({'ready': ready(admission)})
@@ -348,15 +436,18 @@ def relay():
     if (os.getuid() != WORKER_UID or sys.argv[1:] != ['-c', COMMAND]
             or os.environ.get('SSH_ORIGINAL_COMMAND') != COMMAND):
         raise Rejected('only the exact inference command is allowed')
-    with deadline(8):
-        raw = read_frame(sys.stdin.buffer)
+    with deadline(30):
+        raw, request, body = read_request(sys.stdin.buffer)
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
         conn.settimeout(RELAY_TIMEOUT)
         conn.connect(SOCKET)
         conn.sendall(raw)
+        if body:
+            conn.sendall(body)
         conn.shutdown(socket.SHUT_WR)
+        limit = MAX_RESULT if isinstance(request, dict) and 'gpu_result' in request else MAX_WIRE
         with conn.makefile('rb') as response:
-            sys.stdout.buffer.write(read_frame(response))
+            sys.stdout.buffer.write(read_frame(response, limit))
 
 
 if __name__ == '__main__':

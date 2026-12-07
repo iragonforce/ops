@@ -11,9 +11,11 @@ import re
 import socket
 import socketserver
 import stat
+import sqlite3
 import struct
 import subprocess
 import tempfile
+import threading
 import uuid
 
 from . import MAX_WIRE, MODEL, exchange
@@ -53,6 +55,10 @@ INTELLIGENCE_MODES = {
 }
 SNAPSHOTS = Path(__file__).resolve().parent / 'approved-snapshots'
 RECEIPTS = Path('/worker/source-receipts')
+OUTBOX = Path('/worker/gpu-outbox/queue.sqlite3')
+MAX_PDF = 128 * 1024 * 1024
+MAX_RESULT = 1024 * 1024
+TYPED = {'embedding_batch', 'tts_wav', 'mineru_pdf'}
 MAX_SOURCE_FILE = 65536
 MAX_SOURCE_FILES = 48
 SNAPSHOT_ID = re.compile(r'[a-z0-9][a-z0-9-]{0,63}\Z')
@@ -379,11 +385,12 @@ def structured_findings(answer, evidence, coverage):
     return '\n'.join(lines), list(dict.fromkeys(cited)), bool(coverage or gaps)
 
 
-def source_result(job_id, answer, usage):
-    try:
-        receipt = json.loads(bounded_file(RECEIPTS, (job_id,), MAX_WIRE))
-    except FileNotFoundError:
-        return answer  # Existing text receipts have no source metadata.
+def source_result(job_id, answer, usage, receipt=None):
+    if receipt is None:
+        try:
+            receipt = json.loads(bounded_file(RECEIPTS, (job_id,), MAX_WIRE))
+        except FileNotFoundError:
+            return answer  # Existing text receipts have no source metadata.
     if receipt.get('format') == 3:
         return intelligence_result(answer, receipt, usage)
     evidence = {item['label']: item['block'] for item in receipt['evidence']}
@@ -429,11 +436,15 @@ def is_uuid(value):
         return False
 
 
-def dispatch(request):
+def dispatch(request, outbox=None, body=b''):
     if not isinstance(request, dict):
         return error('Expected a handoff request object')
     operation = request.get('op')
     source_receipt = None
+    if operation == 'gpu-submit' and outbox is not None:
+        return submit_typed(request, outbox, body)
+    if body:
+        return error('Unexpected attachment')
     if operation == 'intelligence':
         try:
             request_id, prompt, source_receipt = prepare_intelligence(request)
@@ -459,6 +470,9 @@ def dispatch(request):
         if not prompt.strip() or prompt_size > MAX_PROMPT:
             return error('Expected a nonempty prompt of at most 8192 UTF-8 bytes')
     elif operation == 'result' and set(request) == {'op', 'job_id'} and is_uuid(request['job_id']):
+        cached = outbox.status(request['job_id']) if outbox is not None else None
+        if cached is not None:
+            return cached
         payload = {'job_id': request['job_id']}
     else:
         return error('Expected a submit, source, intelligence, or result request')
@@ -478,6 +492,9 @@ def dispatch(request):
             if request['mode'] == 'draft':
                 chat['max_tokens'] = DRAFT_TOKENS
         payload = {'request_id': request_id, 'request': chat}
+        if outbox is not None:
+            return outbox.submit(request_id, 'qwen_chat', payload | {'durable': True},
+                                 source=source_receipt)
 
     try:
         reply = exchange(wire(payload), timeout=BROKER_TIMEOUT)
@@ -516,43 +533,147 @@ def dispatch(request):
     return error('Unexpected Tensor queue response')
 
 
+def submit_typed(request, outbox, body):
+    kind = request.get('kind')
+    job_id = request.get('request_id')
+    common = {'op', 'kind', 'request_id'}
+    if not isinstance(kind, str) or kind not in TYPED or not is_uuid(job_id):
+        return error('Expected a managed job kind and canonical request UUID')
+    payload = {'gpu_submit': kind}
+    if kind == 'mineru_pdf' and set(request) == common | {'body_bytes'}:
+        if len(body) != request['body_bytes'] or not body.startswith(b'%PDF-'):
+            return error('Expected a bounded PDF attachment')
+        payload['body_bytes'] = len(body)
+    elif kind == 'tts_wav' and set(request) == common | {'text'} and not body:
+        text = request['text']
+        if not isinstance(text, str) or not text.lstrip('\ufeff').strip() or len(text.encode()) > 1200:
+            return error('Expected nonempty UTF-8 narration of at most 1200 bytes')
+        payload['text'] = text
+    elif kind == 'embedding_batch' and set(request) == common | {'inputs'} and not body:
+        inputs = request['inputs']
+        if (not isinstance(inputs, list) or not 1 <= len(inputs) <= 3
+                or any(not isinstance(x, str) or not x or len(x) > 8000 for x in inputs)
+                or len(canonical({'model': 'qwen3-embedding:8b-fp16', 'inputs': inputs})) > 48000):
+            return error('Expected a bounded embedding batch')
+        payload['inputs'] = inputs
+    else:
+        return error('Invalid managed GPU submission')
+    return outbox.submit(job_id, kind, payload, body=body)
+
+
+def finish_chat(job_id, reply, source):
+    choice, = reply['choices']
+    message = choice['message']
+    answer = message['content']
+    if (choice['finish_reason'] != 'stop' or message.get('tool_calls')
+            or not isinstance(answer, str) or not answer.strip()):
+        raise SourceError('Invalid durable chat result')
+    if source is None:
+        return answer
+    return source_result(job_id, answer, reply.get('usage'), receipt=source)
+
+
+def exchange_durable(header, body):
+    from . import SSH
+
+    limit = MAX_RESULT if 'gpu_result' in header else MAX_WIRE
+    proc = subprocess.run(SSH, input=wire(header) + body, capture_output=True,
+                          timeout=45 if body else BROKER_TIMEOUT, check=True)
+    if len(proc.stdout) > limit:
+        raise ValueError('Oversized durable broker response')
+    reply = json.loads(proc.stdout)
+    if not isinstance(reply, dict):
+        raise ValueError('Invalid durable broker response')
+    return reply
+
+
+def body_length(request):
+    if (isinstance(request, dict) and request.get('op') == 'gpu-submit'
+            and request.get('kind') == 'mineru_pdf'):
+        size = request.get('body_bytes')
+        if type(size) is not int or not 5 <= size <= MAX_PDF:
+            raise ValueError('Invalid PDF attachment size')
+        return size
+    return 0
+
+
 class HandoffHandler(socketserver.StreamRequestHandler):
     timeout = 3
 
     def handle(self):
-        credentials = self.request.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize('3i'))
+        credentials = self.request.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
         _, uid, _ = struct.unpack('3i', credentials)
-        if uid != COORDINATOR_UID:
+        if uid not in (COORDINATOR_UID, WORKER_UID):
             return
         try:
             raw = self.rfile.readline(MAX_WIRE + 1)
             if len(raw) > MAX_WIRE or not raw.endswith(b'\n'):
                 reply = error('Expected one bounded JSON line')
+            elif uid == WORKER_UID:
+                if raw == b'{"op":"stop"}\n':
+                    threading.Thread(target=self.server.shutdown, daemon=True).start()
+                    reply = {'stopping': True}
+                else:
+                    return
             else:
                 try:
-                    request = json.loads(raw.decode('utf-8'))
-                except (UnicodeError, ValueError, RecursionError):
-                    reply = error('Expected one valid UTF-8 JSON line')
-                else:
-                    reply = dispatch(request)
+                    request = json.loads(raw)
+                    size = body_length(request)
+                    if size:
+                        self.request.settimeout(15)
+                    body = self.rfile.read(size) if size else b''
+                    if len(body) != size:
+                        raise ValueError('Incomplete attachment')
+                    reply = dispatch(request, self.server.outbox, body)
+                    self.server.wake.set()
+                except (ValueError, RecursionError):
+                    reply = error('Invalid durable GPU request or conflicting receipt')
+                except (OSError, sqlite3.Error):
+                    reply = error('Nexus GPU receipt storage unavailable', retryable=True)
             frame = wire(reply)
-            if len(frame) > MAX_WIRE:
+            if len(frame) > MAX_RESULT:
                 frame = wire(error('Tensor result exceeded the reply limit'))
             self.wfile.write(frame)
         except OSError:
-            # A disconnected caller can replay the same submission or recover by job ID.
+            # The durable receipt survives a disconnected caller.
             pass
+
+
+def reconcile_outbox(outbox, wake, stop):
+    while not stop.is_set():
+        try:
+            if outbox.step(exchange_durable, finish_chat):
+                continue
+        except (OSError, sqlite3.Error):
+            # Keep serving local receipts through a transient database failure.
+            pass
+        wake.wait(1)
+        wake.clear()
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--socket', type=Path, default=Path('/run/tensor-handoff/worker.sock'),
                         help='Path in the dedicated coordinator IPC directory')
+    parser.add_argument('--stop', action='store_true', help='Stop only this handoff process')
     args = parser.parse_args()
     if os.geteuid() != WORKER_UID:
         parser.error('Run the Tensor handoff as worker UID 28081')
     path = args.socket
-    os.umask(0o007)
+    if args.stop:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+            client.settimeout(5)
+            try:
+                client.connect(str(path))
+            except (FileNotFoundError, ConnectionRefusedError):
+                return
+            client.sendall(b'{"op":"stop"}\n')
+            client.recv(128)
+        return
+    from .outbox import Outbox
+
+    os.umask(0o077)
+    outbox = Outbox(OUTBOX)
     lock_fd = os.open(path.with_suffix('.lock'), os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     with os.fdopen(lock_fd, 'wb') as lock:
         try:
@@ -569,9 +690,16 @@ def main():
             path.unlink()
         with socketserver.UnixStreamServer(str(path), HandoffHandler) as server:
             path.chmod(0o660)
+            server.outbox = outbox
+            server.wake = threading.Event()
+            stop = threading.Event()
+            thread = threading.Thread(target=reconcile_outbox, args=(outbox, server.wake, stop), daemon=True)
+            thread.start()
             try:
                 server.serve_forever()
             finally:
+                stop.set()
+                server.wake.set()
                 path.unlink(missing_ok=True)
 
 

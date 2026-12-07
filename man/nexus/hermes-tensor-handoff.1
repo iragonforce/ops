@@ -1,6 +1,6 @@
 .TH HERMES-TENSOR-HANDOFF 1 "December 2026" "ops" "User Commands"
 .SH NAME
-hermes-tensor-handoff \- send bounded text tasks to Tensor's existing GPU queue
+hermes-tensor-handoff \- persist GPU tasks on Nexus and deliver them to the existing Tensor FIFO
 .SH SYNOPSIS
 .B python -m tensor-ssh
 .RI [ --socket " path" ]
@@ -13,9 +13,11 @@ The same socket appears at
 .I /opt/data/runtime/tensor-handoff/worker.sock
 in the Nexus Hermes coordinator. The coordinator verifies the worker's UID.
 .PP
-The worker uses the existing pinned SSH provider and the Tensor durable Qwen
-broker. Each connection carries one UTF-8 JSON request and one JSON reply,
-each newline-terminated and limited to 128 KiB. A submission has the fields
+The worker persists durable requests on Nexus before using the existing
+pinned SSH provider and Tensor broker. Each connection carries one UTF-8 JSON request and one JSON reply,
+with a newline-terminated JSON header limited to 128 KiB. A typed PDF request
+can attach at most 128 MiB of PDF bytes. Typed embedding results are limited
+to 1 MiB. A submission has the fields
 .BR op=submit ,
 .BR request_id ,
 and
@@ -50,7 +52,8 @@ an artifact. The worker validates output shape and citation labels before
 returning findings, source references, gaps and token usage. The coordinator
 verifies material findings and owns final acceptance.
 .PP
-A submission returns the durable job ID and queue state. Reissuing the exact
+A submission returns the stable Nexus job ID and queue state immediately
+after committing. This receipt survives Tensor being unavailable. Reissuing the exact
 same request UUID and prompt can recover a lost receipt without another job.
 A result request supplies
 .B op=result
@@ -61,13 +64,22 @@ returns the current state, with the legacy answer text or structured
 local intelligence result included upon completion.
 States are pending, retry, running, completed, failed, and cancelled. Tensor
 may defer work until visual standby, so a pending receipt is a normal outcome.
+.SH MANAGED GPU INPUT
+.B tensor_gpu_embedding.py nexus-submit
+accepts qwen_chat, embedding_batch, tts_wav or mineru_pdf followed by an
+input file or a dash for standard input. Embedding input is a JSON array
+of strings. TTS input is UTF-8 and PDF input is a PDF file. Use
+.B nexus-result
+with the returned UUID. Run on Nexus under the coordinator UID or as an
+authorized root operator. The result retains the native Tensor artifact
+location and validation metadata for narration and PDF output.
 .SH OPERATIONS
 Requires Linux Unix peer credentials, Python in the existing Hermes worker
 image, the installed tensor-ssh provider, its pinned OpenSSH route, and the
 existing Tensor broker and FIFO. Include the provider parent directory and
 .I /opt/hermes
-on the Python module search path. Reapply and verify the worker network
-fence before starting the handoff following a worker restart.
+on the Python module search path. The Nexus hermes-tensor-handoff.service reapplies the dedicated namespace
+fence and supervises this existing broker process after restart.
 .SH SEE ALSO
 .BR hermes-tensor-inference (1),
 .BR tensor-gpu-queue (1)
