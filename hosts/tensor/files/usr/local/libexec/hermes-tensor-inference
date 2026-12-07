@@ -282,11 +282,14 @@ def run_queued_chat(db, queue, manager, identity, private_file, read_private):
             raise
         if saved:
             return True  # Existing worker verifies and reconciles the saved result.
-        limited = isinstance(exc, GenerationLimit)
+        if isinstance(exc, GenerationLimit):
+            error = 'qwen_completion_limit'
+        elif isinstance(exc, TimeoutError):
+            error = 'qwen_response_timeout'
+        else:
+            error = 'qwen_chat_failed'
         queue.finish(claim['id'], QUEUE_WORKER, attempt=claim['attempt'],
-                     lease_token=claim['lease_token'],
-                     error='qwen_completion_limit' if limited else 'qwen_chat_failed',
-                     retryable=not limited)
+                     lease_token=claim['lease_token'], error=error, retryable=error == 'qwen_chat_failed')
     return True
 
 

@@ -207,7 +207,18 @@ class TensorSchedulerBackend:
             # the layers and buffers selected by llama.cpp at startup.
             if (resource == self.LLAMA_RESOURCE
                     and self.probe.gpu_memory(self.run)['free_mib'] * 1024**2 < self.LLAMA_MODEL.stat().st_size):
-                count += self.purge.reclaim(self.RUN_DIR, epoch, display_only=True)
+                displays = self.purge.reclaim(self.RUN_DIR, epoch, display_only=True)
+                if displays:
+                    count += displays
+                    # The existing seat supervisor restarts Hyprland. Reapply
+                    # standby DPMS to the new compositor, if still IDLE.
+                    with self.idle_guard(epoch):
+                        try:
+                            desktop = self._load('tensor_vram_desktop', self.CONTROL / 'desktop.py')
+                            desktop.dispatch('hl.dsp.dpms({action="off"})')
+                        except (OSError, subprocess.SubprocessError) as exc:
+                            print(f'Standby display check deferred: {type(exc).__name__}',
+                                  file=sys.stderr, flush=True)
             if count:
                 print(f'IDLE VRAM reclamation signaled {count} desktop GPU clients', file=sys.stderr, flush=True)
             if self.probe.compute_pids(self.run) or self.probe.ollama_models():

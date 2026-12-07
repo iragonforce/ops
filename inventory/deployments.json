@@ -10541,8 +10541,8 @@
       "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Tensor restricted SSH inference broker for the existing GPU queue and lease.",
-      "deployed_sha256": "cdd90c82a0eacbe78b9c01fb8a1b20107f704c57841a096941ec2760c4d3e9c4",
-      "verified_at": "2026-12-06"
+      "deployed_sha256": "c9a5f4f6e8b47443875aed26033d997c2965aa4e080b53ab7bf1d274f7379b40",
+      "verified_at": "2026-12-07"
     },
     {
       "host": "tensor",
@@ -14445,7 +14445,7 @@
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Reclaim idle GPU allocations and drain managed model services.",
       "group": "tensor-gpu-scheduler",
-      "deployed_sha256": "bed209af30213f4116bb7aacc8b85d6e9e5bc38e1edb2e53a877555f8b748500",
+      "deployed_sha256": "f126dc869d1319ea79ce7fb1d7446b4096b0598343d49ecb85a44d04fb8616eb",
       "verified_at": "2026-12-07"
     },
     {
@@ -14491,11 +14491,13 @@
       "source": "hosts/tensor/files/.config/systemd/user/mineru-webui.service.d/40-gpu-scheduler.conf",
       "baseline_sha256": null,
       "mode": 420,
-      "deployed": false,
+      "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Keep the WebUI on CPU and dedicate GPU conversion to the common FIFO.",
       "group": "tensor-gpu-scheduler",
-      "allow_create": true
+      "allow_create": true,
+      "deployed_sha256": "489bb71610384e40d19ef734dfe954068054a2ca6a7467c8c085fcf28b2f4490",
+      "verified_at": "2026-12-07"
     },
     {
       "host": "tensor",

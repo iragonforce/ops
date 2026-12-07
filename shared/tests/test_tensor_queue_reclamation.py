@@ -136,3 +136,23 @@ class ReclamationTest(unittest.TestCase):
             self.gpu.cleanup_ok = True
             self.assertTrue(restarted.recover_interrupted())
             self.assertEqual(restarted.scheduler_state(), "IDLE")
+
+    def test_restarted_worker_recovers_persisted_receipt_without_retry(self):
+        with queue.Queue(self.jobs) as jobs:
+            job = jobs.submit_typed("embedding_batch", "v1", "a" * 64, "payload",
+                                    interactive=True)[0]
+            claim = jobs.claim("idle", "worker", kinds=("embedding_batch",), fifo=True)
+            self.assertEqual(claim["id"], job)
+        with queue.Queue(self.jobs) as jobs:
+            jobs.recover_stale(worker_stopped=True, saved_result=lambda row: "saved-" + row["id"])
+            row = jobs.db.execute("SELECT state,attempts,result_ref FROM jobs WHERE id=?", (job,)).fetchone()
+            self.assertEqual(tuple(row), ("completed", 1, "saved-" + job))
+            self.assertIsNone(jobs.fifo_head())
+
+    def test_user_withdraws_only_unclaimed_interactive_receipts(self):
+        with queue.Queue(self.jobs) as jobs:
+            jobs.submit_typed("embedding_batch", "v1", "a" * 64, "interactive", interactive=True)
+            durable = jobs.submit_typed("embedding_batch", "v1", "b" * 64, "durable")[0]
+            jobs.refuse_interactive()
+            self.assertEqual(jobs.summary()["counts"], {"cancelled": 1, "pending": 1})
+            self.assertEqual(jobs.fifo_head()["id"], durable)
