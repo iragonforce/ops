@@ -321,7 +321,11 @@ def run(args, mcp):
             gaps.append(f'Selector {number}: unavailable, out of policy, or no matching evidence')
     if operation == 'verify' and not {'before', 'after'} <= {block['reference'].split()[0] for block in evidence}:
         gaps.append('No complete before/after evidence pair')
-    matches, retrieval_gaps = retrieve(mcp, question, {**scope, 'history': operation == 'knowledge'})
+    if operation == 'verify' and not evidence and snapshot is None:
+        # Background documentation cannot replace the missing comparison inputs.
+        matches, retrieval_gaps = [], []
+    else:
+        matches, retrieval_gaps = retrieve(mcp, question, {**scope, 'history': operation == 'knowledge'})
     for block in matches:
         if block.pop('omitted'):
             gaps.append('Qdrant passage shortened')

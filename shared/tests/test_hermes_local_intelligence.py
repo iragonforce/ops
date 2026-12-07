@@ -88,6 +88,17 @@ class LocalIntelligenceTest(unittest.TestCase):
                     with self.assertRaises((ValueError, OSError)):
                         LOCAL.read_artifact({'artifact': handle, 'sha256': digest})
 
+    def test_verify_with_unavailable_artifacts_skips_unrelated_retrieval(self):
+        args = {'operation': 'verify', 'question': 'Compare the captures', 'project': 'ops',
+                'sources': [{'artifact': 'before.log', 'role': 'before', 'sha256': 'a' * 64}]}
+        with patch.object(LOCAL, 'read_artifact', side_effect=PermissionError), \
+                patch.object(LOCAL, 'retrieve', return_value=([], [])) as retrieve, patch.object(LOCAL, 'exchange') as exchange:
+            report = LOCAL.run(args, None)
+        retrieve.assert_not_called()
+        exchange.assert_not_called()
+        self.assertEqual(report['state'], 'no_evidence')
+        self.assertIn('No complete before/after evidence pair', report['coverage_gaps'])
+
     def test_retrieval_failure_falls_back_without_dispatch_when_no_evidence(self):
         def failed_mcp(*args, **kwargs):
             raise TimeoutError
