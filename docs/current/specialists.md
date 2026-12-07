@@ -65,9 +65,18 @@ direct file reads even though the Tensor profile advertised approved
 snapshots. The top-level `delegate_task` description still required all
 excerpts. The image patch now tells the coordinator to use a pinned
 request with empty context when the profile supports source references
-and to supply bounded excerpts otherwise. This change requires the
-normal Nexus Hermes image rollout. Retain the prior image for rollback.
-Automatic route selection remains to be measured in the cohort.
+and to supply bounded excerpts otherwise. Nexus rolled out `ae12c09`
+on image `sha256:f6de8b25c2877f100e51b685145dfc62a4fe1d2fb0b4175b970ca00878599810`
+after a native gateway drain. For image rollback, restore the Compose
+tag from `localhost/hermes-agent:v0.23.6-tools-1-before-ae12c09` and
+recreate only the coordinator after another drain.
+
+A fresh ordinary CLI session chose the approved snapshot route with
+empty excerpt context. Tensor was in USER, so the receipt stayed
+pending and the coordinator completed the review directly. That
+verifies automatic route selection and fallback. Completed local
+evidence and the matched fourth cohort entry remain pending. See
+[the measured acceptance run](../reliability.md#automatic-route-selection-gate--2026-12-06).
 
 For rollback, restore the three owned deployed files and the Tensor route
 description from `4ad12d2` using guarded deployment and the same reloads.

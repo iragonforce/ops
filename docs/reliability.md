@@ -104,3 +104,36 @@ Both fresh GPT-6 Sol arms received the same eight byte-verified input files, pin
 The ordinary prompt named the task and snapshot without choosing a route. Despite the deployed source-reference handoff, Hermes read the source directly. There was one repeated, narrower server-test read. Three model requests and ten file-tool results carried 32,998 evidence bytes. Codex used ten successful commands with 33,005 result bytes. Neither queried Qdrant or made a local-model call. No frontier model prepared the source files or checked the final citations outside the two measured arms. Snapshot preparation was deterministic and not separately timed. Independent verification used one source and citation readback, including a deterministic check of the four gates.
 
 Visible session quota moved 67% → 69% → 72% and weekly quota 10% → 11% → 11% across the two arms. Account activity and rounding were uncontrolled. There is no demonstrated delegation or allowance saving. The separate implementation smoke check produced one source-bound pending receipt, recovered it in a fresh provider process, and cancelled only that job without any inference attempt. It is not counted as ordinary delegation. Tensor was in standby recovery and NVML could not initialize because the active kernel module and installed userspace library versions differed. This is a live inference blocker, not evidence about the reason Hermes chose direct execution. The real-task cohort stays open.
+
+## Automatic route selection gate — 2026-12-06
+
+Nexus rebuilt the existing v0.23.6 image with the `ae12c09` schema patch.
+All seven candidate checks passed. Only the coordinator was recreated.
+Gateway health, the native schema, Compose mounts and networks, and
+the existing session and Kanban counts were verified after cutover.
+
+A fresh default GPT-6 Sol session reviewed the CraftControl panel's
+fault responses and missing end-to-end checks. Its prompt named the
+approved `craftcontrol-panel` snapshot at
+`1aca9ee4fd09cd6108dc9946c061e4706185d958` and left tool and model
+selection to Hermes. Hermes inspected the manifest, then submitted
+five selectors without excerpt context. The queued receipt
+`2b7a21f6-5bcd-45db-b726-62d463ddff0b` (FIFO 186) was recovered
+unchanged from a fresh provider process. Tensor stayed in USER and the
+receipt was pending with zero attempts. The coordinator used the
+direct fallback and read all five files. Independent Git review
+verified the browser state transitions, HTTP fault map, fixture
+coverage and two proposed disposable checks. No tests, deployment
+or restore ran.
+
+| Wall time | Uncached input | Cache reads | Cache writes | Output | Reasoning within output | Total input and output |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 51.83 s | 44,924 | 66,304 | 0 | 1,624 | 442 | 112,852 |
+
+The delegation call took 9.88 seconds. No local inference had run at
+the time of the check. The receipt stays queued for normal admission.
+Visible session allowance usage moved 19% → 22% and weekly usage
+stayed at 19%. The shared, rounded counters and absence of a matched
+arm leave savings unmeasured. This gate demonstrates automatic
+selection, with the local-result check and matched cohort entry 4
+still open.
