@@ -832,6 +832,7 @@ def audit_memory(args):
                         apply_ids=args.supersede, new_cycle=args.new_cycle,
                         review_verified=args.review_verified)
     print('AUDIT ' + json.dumps(metrics, sort_keys=True), flush=True)
+    return 2 if metrics.get('model_status') in ('provider_error', 'invalid_response') else 0
 
 
 def main():
@@ -900,8 +901,7 @@ def main():
         run_update(args.target, dry_run=True)
         return
     if args.cmd == 'audit' and not args.supersede:
-        audit_memory(args)
-        return
+        return audit_memory(args)
     with os.fdopen(lock(), 'r+') as _held_lock:
         if args.cmd == 'sync-inbox':
             update_inbox(allow_empty=args.allow_empty, prune_manifest=args.prune_manifest)
@@ -910,7 +910,7 @@ def main():
         elif args.cmd == 'sync-chat':
             sync_chat(bootstrap=args.bootstrap, limit=args.limit)
         elif args.cmd == 'audit':
-            audit_memory(args)
+            return audit_memory(args)
         elif args.cmd == 'sync-atomic':
             sync_atomic(discover=args.discover_reports, limit=args.limit)
         elif args.cmd == 'sync-ops':
