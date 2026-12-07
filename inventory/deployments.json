@@ -14610,11 +14610,13 @@
       "mode": 420,
       "uid": 0,
       "gid": 0,
-      "deployed": false,
+      "deployed": true,
       "group": "tensor-offline",
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Supervise the existing fenced Tensor handoff.",
-      "allow_create": true
+      "allow_create": true,
+      "deployed_sha256": "ca567a4d4eac359f1161054e746f74dbea673415c3589e68804239c850166d6a",
+      "verified_at": "2026-12-07"
     },
     {
       "host": "nexus",
