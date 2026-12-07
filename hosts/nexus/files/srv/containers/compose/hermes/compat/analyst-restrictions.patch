@@ -572,7 +572,7 @@ diff --git a/tools/delegate_task_tool.py b/tools/delegate_task_tool.py
 index 4e7a24c..fde8908 100644
 --- a/tools/delegate_task_tool.py
 +++ b/tools/delegate_task_tool.py
-@@ -106,10 +106,19 @@ def _build_dynamic_schema_overrides() -> dict:
+@@ -106,10 +106,23 @@ def _build_dynamic_schema_overrides() -> dict:
      # The active delegation provider's per-task parameters and guidance (delegation.backend; none for the
      # built-in default). Built from config with the rest of the definition, never per turn.
      from agent.subagents.routes import schema_extension
@@ -588,8 +588,12 @@ index 4e7a24c..fde8908 100644
 +            tasks["items"]["properties"] = {
 +                name: spec for name, spec in tasks["items"]["properties"].items() if name != "images"
 +            }
-+            addendum = ("Select an explicit analyst profile for each task. Analyst profiles operate without tools. "
-+                        "Provide all relevant excerpts in context, and verify the analysis before taking action.")
++            addendum = (
++                "Select an explicit analyst profile for each task. Analyst profiles operate without tools. "
++                "For profiles that support approved source references, put the pinned source request in goal "
++                "and leave context empty. The worker reads the sources. Otherwise provide bounded excerpts "
++                "in context. Verify the analysis before taking action."
++            )
      description = _build_top_level_description(independent_completions=independent_completions)
      return {
          "description": f"{description}\n{addendum}" if addendum else description,

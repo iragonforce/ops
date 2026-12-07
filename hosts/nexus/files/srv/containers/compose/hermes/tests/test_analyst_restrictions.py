@@ -140,6 +140,16 @@ class AnalystRestrictionsTests(unittest.TestCase):
     def test_coordinator_tools_remain_available(self):
         self.assertTrue({"terminal", "write_file", "execute_code", "delegate_task"} <= tool_names(self.parent))
 
+    def test_delegation_description_preserves_source_reference_and_excerpt_options(self):
+        tool = next(
+            item["function"] for item in self.parent.tools
+            if item["function"]["name"] == "delegate_task"
+        )
+        description = tool["description"]
+        self.assertIn("approved source references", description)
+        self.assertIn("Otherwise provide bounded excerpts", description)
+        self.assertNotIn("Provide all relevant excerpts", description)
+
     def test_requires_explicit_profile_even_with_default(self):
         from agent.subagents.routes import resolve_task_routes
 

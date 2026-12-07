@@ -40,8 +40,34 @@ The live path rejected a wrong revision before inference. The approved
 source-bound receipt, and a fresh provider process recovered the same
 pending job. It was cancelled unclaimed. Completed-result and citation
 recovery passed in the isolated test. Live Qwen completion remained blocked
-by the NVIDIA kernel module/userspace mismatch, and the ordinary cohort
-turn took the direct route.
+by the NVIDIA kernel module/userspace mismatch during cohort entry 3.
+
+On December 6, a full Tensor upgrade (48 packages) and reboot resolved
+that mismatch. The selected kernel stayed
+`7.2.15-arch1-1-thunderbolt-fix`. The loaded NVIDIA module and NVML agreed
+on driver build `620.85.02`, and `nvidia-smi` detected the RTX 5070.
+
+The live source-reference probe initially waited for standby GPU
+ownership. After the managed wallpaper service drained and guarded
+reclamation cleared desktop clients, the older embedding batch at FIFO
+162 completed before the Qwen request at 166. Each ran once. A fresh
+provider process recovered the original receipt
+`af782ac2-536e-4867-9f4c-ec65bf0f3cfa`. It returned two independently
+verified citations, three unrepresented snapshot files, and 617 prompt
+and 63 completion tokens. The result correctly described the
+`backup.manage` checks and the lack of live restore evidence.
+Afterward the broker had zero connections, the GPU had zero leases,
+llama.cpp was inactive, and Hyprland reported both displays awake.
+
+The first cohort task needed one direct lookup. Entry 2 did its evidence
+collection directly before source references were available. Entry 3 made
+direct file reads even though the Tensor profile advertised approved
+snapshots. The top-level `delegate_task` description still required all
+excerpts. The image patch now tells the coordinator to use a pinned
+request with empty context when the profile supports source references
+and to supply bounded excerpts otherwise. This change requires the
+normal Nexus Hermes image rollout. Retain the prior image for rollback.
+Automatic route selection remains to be measured in the cohort.
 
 For rollback, restore the three owned deployed files and the Tensor route
 description from `4ad12d2` using guarded deployment and the same reloads.
