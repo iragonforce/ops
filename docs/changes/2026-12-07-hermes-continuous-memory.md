@@ -123,3 +123,25 @@ capture requires an allowed published source reference. Evidence outside that
 scope stays unverified. The worker uses the existing Tensor retry limits and
 leaves terminal failures in durable state for reconciliation. The timed Git
 fallback remains the production response when live query embedding cannot run.
+
+## Follow-up verification
+
+The native cron script runner resolved the installed `qdrant-memory-audit.sh`
+with Bash, passed the lifecycle guard, and completed a live review batch.
+It reviewed 23 records in 34.984 seconds. The ordinary recurring cadence
+remains 12 hours. This execution exercised the same script without manually
+dispatching the job's delivery.
+
+The separate exact-ID supersession operation also passed against an
+isolated Qdrant 1.20.2 instance containing copies of the real old and
+corrected Ops passages. The old record's marker referenced the verified
+replacement, its vector and recovery preimage matched exactly, the correct
+control remained unchanged, and replay produced the same result.
+
+The existing writer discovered the newly published rollout report via the
+public Git cursor and verified six feature memories. The rollout report
+selection used 19,553 Gemini tokens. A fresh routine Hermes case after the
+repository policy update retrieved the learned timer setting before one
+terminal verification. That run recorded five provider calls, 14,618 input
+tokens, 388 output tokens, and 70,144 cache-read tokens. Tensor identified
+the recovered backup-report embedding as FIFO 252 with one completed attempt.
