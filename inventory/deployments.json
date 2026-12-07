@@ -14669,8 +14669,8 @@
     },
     {
       "host": "nexus",
-      "target": "/srv/containers/data/hermes/data/scripts/qdrant-memory-audit",
-      "source": "hosts/nexus/files/srv/containers/data/hermes/data/scripts/qdrant-memory-audit",
+      "target": "/srv/containers/data/hermes/data/scripts/qdrant-memory-audit.sh",
+      "source": "hosts/nexus/files/srv/containers/data/hermes/data/scripts/qdrant-memory-audit.sh",
       "baseline_sha256": null,
       "allow_create": true,
       "mode": 493,
@@ -14678,7 +14678,7 @@
       "gid": 10000,
       "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
-      "deployed_sha256": "d288c6f2b56595e94bb0f6e8270bc519bb5ad3050b4940916b0f26de5e5b34d9",
+      "deployed_sha256": "e35190d3d3a7ea6a7406df38cae4d17d8f2497594fe330db19cd797d9d213310",
       "verified_at": "2026-12-07"
     },
     {

@@ -3,7 +3,7 @@
 set -eu
 case "${1-}" in
     -h|--help)
-        printf '%s\n' 'Usage: qdrant-memory-audit' \
+        printf '%s\n' 'Usage: qdrant-memory-audit.sh' \
             'Resume the private Qdrant audit checkpoint using the published Ops ref and Hydrogen High.'
         exit 0
         ;;

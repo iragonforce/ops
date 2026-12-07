@@ -127,7 +127,7 @@ origin. Use the normal timer or writer invocation to recover pending work.
 .B qdrant-memory.py audit [--limit N] [--model-limit N] [--review-verified] [--new-cycle]
 resumes a protected all-origin inventory and bounded public factual review.
 The existing Hermes cron job runs the Git-owned
-.B qdrant-memory-audit
+.B qdrant-memory-audit.sh
 launcher. Model review receives approved public source excerpts. Private or
 unsupported provenance is recorded without forwarding its contents.
 .B --supersede OLD_ID[=NEW_ID]
