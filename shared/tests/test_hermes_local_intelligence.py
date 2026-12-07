@@ -68,6 +68,13 @@ class LocalIntelligenceTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             LOCAL.safe_text('hidden\x00line')
 
+    def test_regex_source_is_readable_and_real_key_headers_are_rejected(self):
+        pattern = r"r'-----BEGIN [A-Z ]*PRIVATE KEY-----'"
+        self.assertEqual(LOCAL.safe_text(pattern), pattern)
+        for label in ('PRIVATE KEY', 'OPENSSH PRIVATE KEY', 'RSA PRIVATE KEY'):
+            with self.assertRaises(ValueError):
+                LOCAL.safe_text(f'-----BEGIN {label}-----\nfixture\n-----END {label}-----')
+
     def test_approved_artifacts_require_digest_and_reject_links(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -62,7 +62,7 @@ PROTECTED_NAME = re.compile(
     r'(^|[._-])(auth|private|credentials?|secrets?|passwords?|tokens?|id_rsa|id_ed25519|'
     r'kubeconfig|shadow|htpasswd)([._-]|$)|\.(pem|key|p12|pfx|sqlite3?|db)$', re.I)
 PROTECTED_TEXT = re.compile(
-    r'-----BEGIN [^\n]*PRIVATE KEY-----|Authorization\s*[:=]\s*["\x27]?(?:Bearer|Basic)\s+\S+|'
+    r'-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|Authorization\s*[:=]\s*["\x27]?(?:Bearer|Basic)\s+\S+|'
     r'["\x27]?\b(?:[\w-]*[_-])?(?:token|secret|password|passphrase|api[_-]?key|client[_-]?secret)'
     r'["\x27]?\s*[:=]\s*["\x27]?[A-Za-z0-9/+_.=-]{8,}|'
     r'\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{16,}|'
