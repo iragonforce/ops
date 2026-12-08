@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 import fcntl
 import importlib.util
+import json
 import os
 from pathlib import Path
 import pwd
@@ -30,6 +31,58 @@ class StandbyEnded(RuntimeError):
 
 class GPUUnavailable(RuntimeError):
     """Manual cleanup cannot take exclusive ownership of the idle GPU."""
+
+
+class CheckpointUnavailable(OSError):
+    """Reclamation is unsafe without a verified pre-signal application inventory."""
+
+
+def load_checkpoint_module():
+    source = Path(__file__).resolve().with_name('gpu-app-checkpoint.py')
+    spec = importlib.util.spec_from_file_location('gpu_app_checkpoint_reclaim', source)
+    if spec is None or spec.loader is None:
+        raise CheckpointUnavailable('Checkpoint module is missing')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def capture_reclamation_checkpoint(run_dir, epoch):
+    """Capture once per standby epoch; authorize only matching PID/start identities.
+
+    This inventory is *not* a restoration authorization. The eventual restore
+    path must separately confirm which applications were actually terminated.
+    The checkpoint's own standby guard prevents a concurrent wake during
+    observation. reclaim() also rechecks the epoch before every signal.
+    """
+    try:
+        module = load_checkpoint_module()
+        saved = module.capture(run_dir=run_dir, epoch=epoch)
+        with module._private_file(saved) as stream:
+            data = json.load(stream)
+        if (not isinstance(data, dict) or data.get('schema') != module.SCHEMA
+                or data.get('purpose') != 'inventory-only'
+                or data.get('standby_epoch_ns') != epoch
+                or data.get('uid') != os.geteuid()
+                or data.get('boot_id') != Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+                or not isinstance(data.get('gpu_clients'), list)):
+            raise CheckpointUnavailable('Checkpoint identity or format does not match')
+        approved = {}
+        for row in data['gpu_clients']:
+            if not isinstance(row, dict):
+                raise CheckpointUnavailable('Invalid checkpoint GPU row')
+            pid, start = row.get('pid'), row.get('start_ticks')
+            if type(pid) is not int or pid <= 0 or pid in approved:
+                raise CheckpointUnavailable('Ambiguous checkpoint GPU process')
+            # Missing/unreadable processes are recorded but never signalled.
+            if start is not None and (type(start) is not int or start <= 0):
+                raise CheckpointUnavailable('Invalid checkpoint process identity')
+            approved[pid] = start
+        return approved
+    except CheckpointUnavailable:
+        raise
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError) as exc:
+        raise CheckpointUnavailable('Application checkpoint failed; no GPU clients were signalled') from exc
 
 
 def _open_controller_file(path):
@@ -82,13 +135,13 @@ def graphics_clients():
     return clients
 
 
-def targets(*, display_only=False):
+def targets(*, display_only=False, checkpoint, proc_root=Path('/proc')):
     # Reject any PID whose current process was created during or after GPU
     # discovery. A pidfd then keeps both signal passes bound to that process.
     clock_ticks = os.sysconf('SC_CLK_TCK')
     before = int(time.clock_gettime(time.CLOCK_BOOTTIME) * clock_ticks)
     for pid in sorted(graphics_clients() - {0, 1, os.getpid(), os.getppid()}):
-        process = Path('/proc') / str(pid)
+        process = proc_root / str(pid)
         try:
             descriptor = os.pidfd_open(pid)
         except ProcessLookupError:
@@ -102,7 +155,8 @@ def targets(*, display_only=False):
             start = int((process / 'stat').read_text().rsplit(')', 1)[1].split()[19])
             eligible = (start < before and name not in PROTECTED and not name.startswith('tmux')
                         and not MANAGED_UNITS.intersection(cgroup)
-                        and (name in DISPLAY) == display_only)
+                        and (name in DISPLAY) == display_only
+                        and checkpoint.get(pid) == start)
         except (FileNotFoundError, ProcessLookupError, PermissionError):
             continue
         finally:
@@ -120,22 +174,27 @@ def signal_target(descriptor, sig):
 
 
 def reclaim(run_dir, epoch, *, display_only=False):
-    with standby_guard(run_dir, epoch):
+    with standby_guard(run_dir, epoch) as current_epoch:
         pass
+    # Capture and verify before even enumerating pidfds. If capture fails,
+    # no SIGTERM or SIGKILL can be attempted. A later display-only pass reuses
+    # the original inventory and cannot authorize newly spawned processes.
+    checkpoint = capture_reclamation_checkpoint(run_dir, current_epoch)
     signaled = []
     try:
-        for pid, descriptor in (targets(display_only=True) if display_only else targets()):
+        for pid, descriptor in (targets(display_only=True, checkpoint=checkpoint) if display_only
+                                else targets(checkpoint=checkpoint)):
             signaled.append((pid, descriptor))
-            with standby_guard(run_dir, epoch):
+            with standby_guard(run_dir, current_epoch):
                 signal_target(descriptor, signal.SIGTERM)
         if signaled:
             time.sleep(3)
-            with standby_guard(run_dir, epoch):
+            with standby_guard(run_dir, current_epoch):
                 pass
             remaining = graphics_clients()
             for pid, descriptor in signaled:
                 if pid in remaining:
-                    with standby_guard(run_dir, epoch):
+                    with standby_guard(run_dir, current_epoch):
                         signal_target(descriptor, signal.SIGKILL)
         return len(signaled)
     finally:

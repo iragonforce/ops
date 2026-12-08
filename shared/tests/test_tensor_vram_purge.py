@@ -31,6 +31,12 @@ class StandbyReclamationTests(unittest.TestCase):
         self.marker.touch(mode=0o600)
         self.marker.write_bytes(b'standby\n')
         self.epoch = self.marker.stat().st_mtime_ns
+        # Older tests exercise pidfd and epoch mechanics independently of
+        # checkpoint parsing; the dedicated checkpoint suite tests the real
+        # pre-signal gate, saved inventory and PID/start-time matching.
+        checkpoint = patch.object(purge, 'capture_reclamation_checkpoint', return_value={})
+        checkpoint.start()
+        self.addCleanup(checkpoint.stop)
 
     def test_user_rejected_before_gpu_discovery(self):
         self.marker.unlink()
