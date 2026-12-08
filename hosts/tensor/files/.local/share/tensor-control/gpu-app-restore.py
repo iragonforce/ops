@@ -10,6 +10,9 @@ Usage: gpu-app-restore.py --plan --standby-epoch EPOCH
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
+import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -17,6 +20,7 @@ import re
 import stat
 import subprocess
 import sys
+import tempfile
 
 # The reclaimer's exact snapshot and journal schemas are deliberately reused.
 RUN_DIR = Path(f'/run/user/{os.getuid()}')
@@ -44,6 +48,10 @@ PROTECTED_NAMES = frozenset({
 
 class RestoreError(RuntimeError):
     """Do not derive launch permission from untrusted or ambiguous evidence."""
+
+
+class SupersededRestore(RestoreError):
+    """A later wake superseded this worker; stop it without a retry."""
 
 
 def _directory(run_dir: Path) -> Path:
@@ -250,50 +258,301 @@ def plan_current(*, run_dir: Path = RUN_DIR, epoch: int) -> list[dict]:
     snapshot, journal = read_evidence(run_dir=run_dir, epoch=epoch)
     marker = Path(run_dir) / 'tensor-visual-standby.json'
     desktop_awake = not marker.exists() and not marker.is_symlink()
-    lease_ready = False
-    # An unverified or missing lease DB is never permission to restore.
-    try:
-        import importlib.util
-        path = Path(__file__).resolve().parent.parent / 'tensor-gpu/tensor-gpu-lifecycle-guard.py'
-        spec = importlib.util.spec_from_file_location('gpu_restore_lease_guard', path)
-        if spec is None or spec.loader is None:
-            raise RestoreError('GPU lease guard unavailable')
-        guard = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(guard)
-        state = guard.read_state(Path.home() / '.local/state/tensor-gpu-lease/queue.sqlite3')
-        lease_ready = (state.get('mode') == 'normal' and state.get('leases') == 0
-                       and state.get('resource') is None and state.get('restore_wallpaper') is False)
-    except (OSError, RuntimeError, ValueError, ImportError):
-        pass
-    env = os.environ.copy()
-    env['XDG_RUNTIME_DIR'] = str(run_dir)
-    try:
-        instances_output = subprocess.run(['hyprctl', '-j', 'instances'], env=env,
-                                          check=True, capture_output=True, text=True, timeout=5)
-        instances = json.loads(instances_output.stdout)
-        if not isinstance(instances, list) or not instances:
-            raise ValueError('No live compositor')
-        instance = max(instances, key=lambda item: item['time'])
-        env['HYPRLAND_INSTANCE_SIGNATURE'] = instance['instance']
-        env['WAYLAND_DISPLAY'] = instance['wl_socket']
-        output = subprocess.run(['hyprctl', '-j', 'clients'], env=env, check=True,
-                                capture_output=True, text=True, timeout=5)
-        windows = json.loads(output.stdout)
-        if not isinstance(windows, list):
-            raise ValueError('Hyprland returned non-list windows')
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
-        raise RestoreError('Cannot verify current desktop windows') from exc
+    lease_ready = _lease_available()
+    _, windows = _desktop_context(run_dir)
     return plan_restore(snapshot, journal, identity_status=original_identity_status,
                         current_windows=windows, lease_ready=lease_ready,
                         desktop_awake=desktop_awake)
 
 
+# Stage 5: the only executable actions are this fixed, audited launch policy.
+# Saved argv, window titles, and cgroup strings are never executable input.
+LAUNCH_COMMANDS = {
+    'ghostty': ('/usr/bin/ghostty',),
+    'zen-browser': ('/usr/bin/zen-browser',),
+    'telegram': ('/usr/bin/Telegram',),
+}
+REQUEST_SCHEMA = 1
+DISPATCH_SCHEMA = 1
+RESTORE_LOCK = 'restore-dispatch.lock'
+
+
+def _atomic_json(path: Path, value: dict) -> None:
+    """Private atomic replacement; refuse existing links or public files."""
+    base = _directory(path.parent.parent)
+    if path.parent != base:
+        raise RestoreError('State path escapes checkpoint directory')
+    if path.exists() or path.is_symlink():
+        _read_private_json(path)
+    fd, temporary = tempfile.mkstemp(prefix='.restore-', dir=base)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, 'w', encoding='utf-8') as stream:
+            fd = -1
+            json.dump(value, stream, sort_keys=True, separators=(',', ':'))
+            stream.write('\n')
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+        dirfd = os.open(base, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+        try:
+            os.fsync(dirfd)
+        finally:
+            os.close(dirfd)
+    finally:
+        if fd >= 0:
+            os.close(fd)
+        Path(temporary).unlink(missing_ok=True)
+
+
+def _request_path(run_dir: Path) -> Path:
+    return _directory(run_dir) / 'restore-request.json'
+
+
+def request_restore(epoch: int, *, run_dir: Path = RUN_DIR, run=subprocess.run) -> bool:
+    """Called after successful display wake, outside the standby lock.
+
+    A missing inventory/journal means nothing was reclaimed: do not start a
+    worker. A malformed present record is an error, never silent approval.
+    """
+    if not _positive_int(epoch):
+        raise RestoreError('Invalid wake epoch')
+    base = Path(run_dir) / DIRECTORY
+    if not base.exists() and not base.is_symlink():
+        return False
+    _directory(run_dir)
+    boot_id = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+    inventory = base / f'{boot_id}-{epoch}.json'
+    journal = base / f'{boot_id}-{epoch}.reclamation.json'
+    marker = Path(run_dir) / 'tensor-visual-standby.json'
+    if marker.exists() or marker.is_symlink():
+        raise RestoreError('Cannot request applications while desktop is asleep')
+    if inventory.exists() or journal.exists():
+        read_evidence(run_dir=run_dir, epoch=epoch)
+    # Replace the request even when there is no new inventory. This cancels
+    # retries from an older wake after the user has entered standby again.
+    request = {'schema': REQUEST_SCHEMA, 'uid': os.geteuid(),
+               'boot_id': boot_id, 'standby_epoch_ns': epoch}
+    _atomic_json(_request_path(run_dir), request)
+    if not inventory.exists() and not journal.exists():
+        return False
+    argv = ['/usr/bin/systemd-run', '--user', '--no-block', '--collect',
+            f'--unit=gpu-app-restore-{epoch}', '--property=Restart=on-failure',
+            '--property=RestartSec=10s', '--', '/usr/bin/python3', '-B',
+            str(Path(__file__).resolve()), '--run', '--standby-epoch', str(epoch)]
+    cp = run(argv, check=True, capture_output=True, text=True, timeout=8)
+    return cp.returncode == 0
+
+
+def _validate_request(run_dir: Path, epoch: int) -> None:
+    state = _read_private_json(_request_path(run_dir))
+    boot_id = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+    if (state.get('schema') != REQUEST_SCHEMA or state.get('uid') != os.geteuid()
+            or state.get('boot_id') != boot_id or type(state.get('standby_epoch_ns')) is not int):
+        raise RestoreError('Malformed restore request')
+    if state['standby_epoch_ns'] != epoch:
+        raise SupersededRestore('A newer wake superseded this restore worker')
+
+
+def _dispatch_path(run_dir: Path, epoch: int) -> Path:
+    boot_id = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+    return _directory(run_dir) / f'{boot_id}-{epoch}.dispatch.json'
+
+
+@contextmanager
+def _dispatch_guard(run_dir: Path):
+    """Single-consumer dispatch, without trusting unowned lock files."""
+    path = _directory(run_dir) / RESTORE_LOCK
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        meta = os.fstat(fd)
+        if (not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.geteuid()
+                or stat.S_IMODE(meta.st_mode) != 0o600 or meta.st_nlink != 1):
+            raise RestoreError('Invalid restore lock')
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+@contextmanager
+def _awake_guard(run_dir: Path):
+    """Do not race a new standby transition while enqueueing a launcher."""
+    path = Path(run_dir) / 'tensor-visual-standby.lock'
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
+    try:
+        st = os.fstat(fd)
+        if (not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid()
+                or stat.S_IMODE(st.st_mode) & 0o077):
+            raise RestoreError('Untrusted standby lock')
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise RestoreError('Standby transition is in progress') from exc
+        marker = Path(run_dir) / 'tensor-visual-standby.json'
+        if marker.exists() or marker.is_symlink():
+            raise RestoreError('Desktop is in standby or recovery')
+        yield
+    finally:
+        os.close(fd)
+
+
+def _desktop_context(run_dir: Path) -> tuple[dict, list[dict]]:
+    env = os.environ.copy()
+    env['XDG_RUNTIME_DIR'] = str(run_dir)
+    try:
+        instances = subprocess.run(['hyprctl', '-j', 'instances'], env=env,
+                                   check=True, capture_output=True, text=True, timeout=5)
+        choices = json.loads(instances.stdout)
+        if not isinstance(choices, list) or not choices:
+            raise ValueError('No active Hyprland instance')
+        instance = max(choices, key=lambda item: item['time'])
+        signature, display = instance['instance'], instance['wl_socket']
+        if (not isinstance(signature, str) or not isinstance(display, str)
+                or not signature or not display or len(signature) > 256 or len(display) > 256
+                or any(x in signature + display for x in ('\x00', '\r', '\n'))):
+            raise ValueError('Invalid Hyprland session')
+        env['HYPRLAND_INSTANCE_SIGNATURE'] = signature
+        env['WAYLAND_DISPLAY'] = display
+        env['DISPLAY'] = ':0'
+        env['XDG_CURRENT_DESKTOP'] = 'Hyprland'
+        clients = subprocess.run(['hyprctl', '-j', 'clients'], env=env,
+                                 check=True, capture_output=True, text=True, timeout=5)
+        windows = json.loads(clients.stdout)
+        if not isinstance(windows, list):
+            raise ValueError('Unverified Hyprland windows')
+        return env, windows
+    except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as exc:
+        raise RestoreError('Cannot verify current desktop session') from exc
+
+
+def _lease_available() -> bool:
+    import importlib.util
+    guard_path = Path(__file__).resolve().parent.parent / 'tensor-gpu' / 'tensor-gpu-lifecycle-guard.py'
+    try:
+        spec = importlib.util.spec_from_file_location('gpu_restore_guard_runtime', guard_path)
+        if spec is None or spec.loader is None:
+            return False
+        guard = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(guard)
+        state = guard.read_state(Path.home() / '.local/state/tensor-gpu-lease/queue.sqlite3')
+        return (state.get('mode') == 'normal' and state.get('leases') == 0
+                and state.get('resource') is None and state.get('restore_wallpaper') is False)
+    except (OSError, RuntimeError, ValueError, ImportError):
+        return False
+
+
+def _restore_status(run_dir: Path, epoch: int) -> tuple[Path, dict]:
+    path = _dispatch_path(run_dir, epoch)
+    expected = {'schema': DISPATCH_SCHEMA, 'uid': os.geteuid(),
+                'boot_id': Path('/proc/sys/kernel/random/boot_id').read_text().strip(),
+                'standby_epoch_ns': epoch}
+    if path.exists() or path.is_symlink():
+        record = _read_private_json(path)
+        if any(record.get(k) != v for k, v in expected.items()):
+            raise RestoreError('Conflicting restore dispatch state')
+    else:
+        record = {**expected, 'attempted': []}
+    if (not isinstance(record.get('attempted'), list)
+            or any(not isinstance(g, str) or len(g) > 256 for g in record['attempted'])
+            or len(set(record['attempted'])) != len(record['attempted'])):
+        raise RestoreError('Corrupt restore dispatch attempts')
+    return path, record
+
+
+def _launch_command(launcher: str, group_id: str, epoch: int, env: dict) -> list[str]:
+    command = LAUNCH_COMMANDS.get(launcher)
+    if command is None:
+        raise RestoreError('Unknown application launcher')
+    for key in ('WAYLAND_DISPLAY', 'HYPRLAND_INSTANCE_SIGNATURE', 'XDG_RUNTIME_DIR',
+                'DISPLAY', 'XDG_CURRENT_DESKTOP'):
+        value = env.get(key, '')
+        if not isinstance(value, str) or not value or any(ch in value for ch in '\x00\r\n'):
+            raise RestoreError('Unverified desktop launch environment')
+    digest = hashlib.sha256(group_id.encode('utf-8')).hexdigest()[:16]
+    return ['/usr/bin/systemd-run', '--user', '--no-block', '--collect',
+            f'--unit=gpu-app-launch-{epoch}-{digest}',
+            *[f'--setenv={key}={env[key]}' for key in
+              ('WAYLAND_DISPLAY', 'HYPRLAND_INSTANCE_SIGNATURE', 'XDG_RUNTIME_DIR',
+               'DISPLAY', 'XDG_CURRENT_DESKTOP')], '--', *command]
+
+
+def run_restore_once(*, epoch: int, run_dir: Path = RUN_DIR, run=subprocess.run,
+                     lease_available=None, desktop_context=None,
+                     identity_status=original_identity_status) -> str:
+    """Attempt verified, one-shot launch dispatch. Return done/deferred.
+
+    A reservation is written before each systemd-run call: ambiguity after a
+    crash or systemd transport error is safer than launching duplicates.
+    """
+    if lease_available is None:
+        lease_available = _lease_available
+    if desktop_context is None:
+        desktop_context = _desktop_context
+    with _dispatch_guard(run_dir), _awake_guard(run_dir):
+        _validate_request(run_dir, epoch)
+        snapshot, journal = read_evidence(run_dir=run_dir, epoch=epoch)
+        available = lease_available()
+        if not available:
+            return 'deferred'
+        env, windows = desktop_context(run_dir)
+        plans = plan_restore(snapshot, journal, identity_status=identity_status,
+                             current_windows=windows, lease_ready=True, desktop_awake=True)
+        path, status = _restore_status(run_dir, epoch)
+        pending = [p for p in plans if p['action'] == 'candidate'
+                   and p['group_id'] not in status['attempted']]
+        for plan in pending:
+            # Window state may change after the earlier plan. Re-evaluate just
+            # before every dispatch while still holding the awake lock.
+            env, windows = desktop_context(run_dir)
+            current = plan_restore(snapshot, journal, identity_status=identity_status,
+                                   current_windows=windows, lease_ready=lease_available(),
+                                   desktop_awake=True)
+            matching = next((p for p in current if p['group_id'] == plan['group_id']), None)
+            if matching is None or matching['action'] != 'candidate':
+                if matching is not None and matching['reason'] == 'managed_gpu_busy':
+                    return 'deferred'
+                continue
+            gid = matching['group_id']
+            status['attempted'].append(gid)
+            _atomic_json(path, status)
+            try:
+                command = _launch_command(matching['launcher'], gid, epoch, env)
+                run(command, check=True, capture_output=True, text=True, timeout=8)
+            except (OSError, subprocess.SubprocessError, RestoreError) as exc:
+                # An ambiguous transport failure never retries automatically.
+                print(f'GPU app launch not verified: {matching["launcher"]}: {type(exc).__name__}',
+                      file=sys.stderr)
+        return 'done'
+
+
+def _run_cli(epoch: int) -> int:
+    try:
+        result = run_restore_once(epoch=epoch)
+    except SupersededRestore:
+        return 0
+    except (RestoreError, OSError) as exc:
+        print(f'GPU application restoration refused: {exc}', file=sys.stderr)
+        return 75
+    if result == 'deferred':
+        return 75   # systemd transient unit retries on failure, after 10 seconds.
+    return 0
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--plan', action='store_true', required=True,
-                        help='read-only verification; no applications are launched')
-    parser.add_argument('--standby-epoch', type=int, required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--plan', action='store_true', help='read-only restoration eligibility')
+    mode.add_argument('--run', action='store_true', help='guarded, allowlisted application relaunch')
+    mode.add_argument('--startup-admit', action='store_true', help='no-op safety gate for Hyprland autostart')
+    parser.add_argument('--standby-epoch', type=int)
     args = parser.parse_args(argv)
+    if args.startup_admit:
+        marker = RUN_DIR / 'tensor-visual-standby.json'
+        return 0 if not marker.exists() and not marker.is_symlink() and _lease_available() else 75
+    if not _positive_int(args.standby_epoch):
+        parser.error('--standby-epoch must be a positive integer')
+    if args.run:
+        return _run_cli(args.standby_epoch)
     try:
         result = plan_current(epoch=args.standby_epoch)
     except (RestoreError, OSError) as exc:

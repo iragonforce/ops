@@ -235,6 +235,10 @@ def wake_displays():
 
 
 def restore_standby():
+    # Preserve the original standby epoch BEFORE writing the recovering marker.
+    # A resumed controller marker has a different mtime and cannot identify
+    # the pre-reclamation application inventory.
+    epoch = MARKER.stat().st_mtime_ns if MARKER.read_text().strip() == 'standby' else None
     # Preserve recovery intent while turning off background admission.
     MARKER.write_text('recovering\n')
     # Independent recovery: one failed component cannot block another.
@@ -263,6 +267,7 @@ def restore_standby():
     MARKER.unlink(missing_ok=True)
     (RUN / 'hypr-locked-dpms-off').unlink(missing_ok=True)
     print('Displays awake; CPU, wallpapers and RGB restored')
+    return epoch
 
 def wake_gpu_queue():
     worker = BASE.parent / 'tensor-gpu/tensor_gpu_embedding.py'
@@ -277,6 +282,7 @@ def wake_gpu_queue():
 
 def main(action):
     os.umask(0o077)
+    restored_epoch = None
 
     with open(RUN / 'tensor-visual-standby.lock', 'a') as lock:
         fcntl.flock(lock, fcntl.LOCK_SH if action in ('status', 'standby-epoch') else fcntl.LOCK_EX)
@@ -332,7 +338,7 @@ def main(action):
                 print('Visual standby active; CPU power profile applied')
 
             elif action == 'resume':
-                restore_standby()
+                restored_epoch = restore_standby()
 
             else:
                 raise SystemExit('Use enter, resume, or status')
@@ -341,6 +347,16 @@ def main(action):
     if action == 'enter':
         wake_gpu_queue()
     elif action == 'resume':
+        # Never block display wake on application restoration. This transient
+        # systemd worker retries until the GPU lease is normal and owns no
+        # workload. No process is relaunched from a saved command line.
+        if restored_epoch is not None:
+            try:
+                app_restore = module('gpu-app-restore')
+                app_restore.request_restore(restored_epoch, run_dir=RUN)
+            except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+                print(f'GPU application restore request deferred: {type(error).__name__}',
+                      file=sys.stderr)
         # Hyprland supplies its own Wayland and audio session environment.
         script = pathlib.Path.home() / '.config/hypr/scripts/audio-start.sh'
         try:

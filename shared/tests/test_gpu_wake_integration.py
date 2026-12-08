@@ -1,0 +1,110 @@
+"""The wake hook is exercised without importing OpenRGB or touching a real seat."""
+from __future__ import annotations
+
+import ast
+import fcntl
+import json
+from pathlib import Path
+import shlex
+import subprocess
+import tempfile
+import types
+import unittest
+from unittest.mock import Mock
+
+SRC = Path(__file__).resolve().parents[2] / 'hosts/tensor/files/.local/share/tensor-control/visual-standby.py'
+TREE = ast.parse(SRC.read_text())
+
+
+def isolate(name: str, bindings: dict):
+    node = next(node for node in TREE.body if isinstance(node, ast.FunctionDef) and node.name == name)
+    module = ast.Module(body=[node], type_ignores=[])
+    code = compile(ast.fix_missing_locations(module), str(SRC), 'exec')
+    namespace = dict(bindings)
+    exec(code, namespace)
+    return namespace[name]
+
+
+class WakeHookTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.run_dir = Path(self.temp.name)
+        self.marker = self.run_dir / 'tensor-visual-standby.json'
+        self.marker.write_text('standby\n')
+        self.epoch = self.marker.stat().st_mtime_ns
+
+    def test_epoch_saved_before_marker_is_rewritten(self):
+        operations = []
+        func = isolate('restore_standby', {
+            'MARKER': self.marker, 'RUN': self.run_dir, 'gpu_power': lambda x: operations.append(('gpu',x)),
+            'cpu_power': lambda x: operations.append(('cpu',x)),
+            'resume_wallpapers': lambda: operations.append('wallpapers'),
+            'wake_displays': lambda: operations.append('displays'),
+            'rgb': types.SimpleNamespace(saved_profile=lambda x: operations.append(('rgb',x)),
+                                         hub_profile=lambda x: operations.append(('hub',x))),
+            'sys': __import__('sys'),
+        })
+        self.assertEqual(func(), self.epoch)
+        self.assertFalse(self.marker.exists())
+        self.assertIn('displays', operations)
+
+    def test_failed_display_recovery_retains_marker_and_no_completed_epoch(self):
+        func = isolate('restore_standby', {
+            'MARKER': self.marker, 'RUN': self.run_dir,
+            'gpu_power': lambda x: None, 'cpu_power': lambda x: None,
+            'resume_wallpapers': lambda: None,
+            'wake_displays': lambda: (_ for _ in ()).throw(RuntimeError('missing display')),
+            'rgb': types.SimpleNamespace(saved_profile=lambda x: None, hub_profile=lambda x: None),
+            'sys': __import__('sys'),
+        })
+        with self.assertRaises(RuntimeError):
+            func()
+        self.assertEqual(self.marker.read_text(), 'recovering\n')
+
+    def test_resume_requests_work_after_lock_released(self):
+        app = Mock()
+        operations = []
+        def restore():
+            self.marker.unlink()
+            operations.append('awake')
+            return self.epoch
+        def request(*args, **kwargs):
+            # The resume lock must no longer be held exclusively.
+            with (self.run_dir / 'tensor-visual-standby.lock').open('rb') as f:
+                fcntl.flock(f.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
+            operations.append('queued')
+        app.request_restore.side_effect = request
+        desktop = Mock()
+        desktop.dispatch.side_effect = lambda expr: operations.append('audio')
+        func = isolate('main', {
+            'os': __import__('os'), 'fcntl': fcntl, 'RUN': self.run_dir,
+            'MARKER': self.marker,
+            'rgb': types.SimpleNamespace(STATE=self.run_dir),
+            'restore_standby': restore, 'module': lambda name: app if name == 'gpu-app-restore' else None,
+            'subprocess': subprocess, 'desktop': desktop,
+            'pathlib': __import__('pathlib'), 'json': json, 'shlex': shlex,
+            'sys': __import__('sys'),
+        })
+        func('resume')
+        app.request_restore.assert_called_once_with(self.epoch, run_dir=self.run_dir)
+        self.assertEqual(operations, ['awake', 'queued', 'audio'])
+
+    def test_no_request_when_recovery_epoch_unavailable(self):
+        app = Mock()
+        func = isolate('main', {
+            'os': __import__('os'), 'fcntl': fcntl, 'RUN': self.run_dir,
+            'MARKER': self.marker,
+            'rgb': types.SimpleNamespace(STATE=self.run_dir),
+            'restore_standby': lambda: None,
+            'module': lambda name: app,
+            'subprocess': subprocess, 'desktop': Mock(),
+            'pathlib': __import__('pathlib'), 'json': json, 'shlex': shlex,
+            'sys': __import__('sys'),
+        })
+        func('resume')
+        app.request_restore.assert_not_called()
+
+
+if __name__ == '__main__':
+    unittest.main()
