@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Hermes Desktop
+Comment=Open the Hermes Agent desktop app
+Exec=/home/iragonforce/.local/bin/hermes desktop
+Icon=applications-utilities
+Terminal=false
+StartupWMClass=com.nousresearch.hermes
+Categories=Utility;
+Keywords=Hermes;Agent;AI;Chat;
