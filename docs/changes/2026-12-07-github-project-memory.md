@@ -37,17 +37,21 @@ and its pinned Git source in 16.40 seconds. The dated report is point
 `dd9b026b-871c-5fe3-a117-c4773dedc76b` and is retained as historical evidence.
 An independent Qdrant readback confirmed the source provenance and all 4,096
 dimensions for both points. Reconciliation verified both again without
-another upsert.
+another upsert. A separate orientation chat identified `iragonforce/keycue`
+and `main` without being given the repository or branch name.
 
 - [Current KeyCue evidence](https://github.com/iragonforce/keycue/blob/231c209c79b43e26c2f853d50532872d607a42d1/docs/current/preview-json.md#L3)
 - [Dated KeyCue report](https://github.com/iragonforce/keycue/blob/231c209c79b43e26c2f853d50532872d607a42d1/docs/changes/2026-12-07-preview-json-fallback.md#L3)
 
-The deployed implementation is `fb16723`. Five atomic regression tests and
+The initial deployed implementation is `fb16723`. Seven atomic regression tests and
 the Qdrant suite of 51 tests passed, with three environment-dependent tests
-skipped. The stale-excerpt regression checks a changed committed paragraph
-against its new ref. In deployment, current search checks repository and
-branch authority and revalidates the excerpt against the last successfully
-mirrored public commit. Historical results retain their original revision.
+skipped. The follow-up covers fenced and commented evidence, Markdown hard
+breaks, branch rewrites, and facts competing for the same semantic ranking.
+After a public branch rewrite the mirror preserves the old accepted tip
+for historical work and discovers changes from the new tip. Current search
+checks repository and branch authority and revalidates the excerpt against
+the last successfully mirrored public commit. Historical results retain
+their original revision.
 Four model-only requests stayed queued during the run, with zero Gemini
 calls in the project writer. Repository creation was not needed for the
 acceptance project.

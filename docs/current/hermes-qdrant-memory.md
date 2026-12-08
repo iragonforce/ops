@@ -47,7 +47,10 @@ Use `current=true` for current excerpts and `current=false` for dated
 reports. Current search checks the exact excerpt against the latest
 successfully mirrored published revision. An edited or removed excerpt
 stays in historical retrieval and drops out of current search after the
-next successful fetch. Project source stays in its own repository.
+next successful fetch. A rewritten public branch archives its old Git tip
+inside the mirror before following the new tip. The writer can still verify
+queued evidence from earlier accepted revisions. Project source stays in
+its own repository.
 
 Current mode returns `git_unavailable` with `fallback=git` and
 `retry=false` when the approved published ref cannot be verified. The

@@ -97,11 +97,48 @@ class Project:
     def ref(self):
         return f'refs/remotes/origin/{self.branch}'
 
-    def revision(self):
-        revision = git(self.repo, 'rev-parse', '--verify', f'{self.ref}^{{commit}}').decode().strip()
+    @property
+    def incoming(self):
+        return f'refs/project-memory/incoming-branches/{self.branch}'
+
+    @property
+    def history(self):
+        return f'refs/project-memory/history/{self.branch}'
+
+    def ref_revision(self, ref):
+        revision = git(self.repo, 'rev-parse', '--verify', f'{ref}^{{commit}}').decode().strip()
         if not SHA.fullmatch(revision):
             raise ValueError('invalid published project revision')
         return revision
+
+    def revision(self):
+        revision = self.ref_revision(self.ref)
+        try:
+            incoming = self.ref_revision(self.incoming)
+        except subprocess.CalledProcessError:
+            return revision
+        if incoming != revision:
+            git(self.repo, 'merge-base', '--is-ancestor', revision, incoming)
+        return revision
+
+    def accept(self, revision):
+        try:
+            previous = self.ref_revision(self.ref)
+        except subprocess.CalledProcessError:
+            previous = '0' * 40
+        if previous != '0' * 40:
+            try:
+                git(self.repo, 'merge-base', '--is-ancestor', previous, revision)
+            except subprocess.CalledProcessError as exc:
+                if exc.returncode != 1:
+                    raise
+                git(self.repo, 'update-ref', f'{self.history}/{previous}', previous)
+        git(self.repo, 'update-ref', self.ref, revision, previous)
+
+    def verify_published(self, revision):
+        if not SHA.fullmatch(revision) or not git(self.repo, 'for-each-ref', f'--contains={revision}',
+                                                 '--format=%(refname)', self.ref, self.history).strip():
+            raise ValueError('evidence revision is outside accepted project history')
 
 
 def registered_projects(ops, state):
@@ -125,22 +162,14 @@ def refresh_project(project):
         git(project.repo, 'init', '--bare', '--quiet')
     if git(project.repo, 'rev-parse', '--is-bare-repository').strip() != b'true':
         raise ValueError('project mirror is not bare')
-    incoming = 'refs/project-memory/incoming'
     env = {**os.environ, 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': '/dev/null',
            'GIT_TERMINAL_PROMPT': '0', 'GIT_ASKPASS': '/bin/false'}
     subprocess.run(['git', '--no-optional-locks', '--no-replace-objects', '-C', str(project.repo),
                     '-c', 'credential.helper=', '-c', 'http.followRedirects=false', 'fetch',
                     '--no-tags', '--quiet', f'https://github.com/{project.name}.git',
-                    f'+refs/heads/{project.branch}:{incoming}'],
+                    f'+refs/heads/{project.branch}:{project.incoming}'],
                    capture_output=True, check=True, timeout=30, env=env)
-    revision = git(project.repo, 'rev-parse', '--verify', f'{incoming}^{{commit}}').decode().strip()
-    try:
-        previous = project.revision()
-    except subprocess.CalledProcessError:
-        previous = '0' * 40
-    if previous != '0' * 40:
-        git(project.repo, 'merge-base', '--is-ancestor', previous, revision)
-    git(project.repo, 'update-ref', project.ref, revision, previous)
+    project.accept(project.ref_revision(project.incoming))
 
 
 def valid_source(source, *, project=None):
@@ -279,7 +308,6 @@ def discover_project(project, state):
             raise ValueError('invalid project discovery cursor')
         if previous == revision:
             return 0
-        git(project.repo, 'merge-base', '--is-ancestor', previous, revision)
         names = git(project.repo, 'diff', '--no-renames', '--name-only', '--diff-filter=AM',
                     '-z', previous, revision, *roots)
     else:
@@ -308,9 +336,13 @@ def select_records(repo, task, gemini, *, project=None):
     source, revision = task['source'], task['revision']
     if not isinstance(revision, str) or not SHA.fullmatch(revision):
         raise ValueError('invalid evidence revision')
-    tip = project.revision() if project else published_revision(repo)
-    git(repo, 'merge-base', '--is-ancestor', revision, tip)
+    if project:
+        project.verify_published(revision)
+    else:
+        git(repo, 'merge-base', '--is-ancestor', revision, published_revision(repo))
     lines = read_lines(repo, revision, source, project=project)
+    if project:
+        lines = project_markdown(lines)
     # Preserve original line numbers and remove unsafe spans before the model sees them.
     excerpt = {str(index): line for index, line in enumerate(lines, 1) if safe_public(line)}
     answer = gemini(INSTRUCTIONS, {'path': source, 'query': task['query'], 'lines': excerpt})
@@ -320,16 +352,15 @@ def select_records(repo, task, gemini, *, project=None):
     return build_records(task, lines, answer['facts'], project=project)
 
 
-def deterministic_records(project, task):
-    """Select explicit verified Markdown findings with their original source lines."""
-    revision, source = task['revision'], task['source']
-    git(project.repo, 'merge-base', '--is-ancestor', revision, project.revision())
-    lines = read_lines(project.repo, revision, source, project=project)
-    candidates = []
-    name = project.name.split('/')[-1]
-    heading = Path(source).stem
+def project_markdown(lines):
+    """Preserve Git line numbers while excluding code examples and HTML comments."""
+    visible = ['\0'] * len(lines)
     fence = None
-    for number, line in enumerate(lines, 1):
+    comment = False
+    for index, line in enumerate(lines):
+        if comment or (fence is None and '<!--' in line):
+            comment = '-->' not in line.rsplit('<!--', 1)[-1]
+            continue
         marker = MARKDOWN_FENCE.match(line)
         if fence:
             if marker and marker[1].startswith(fence) and not line[marker.end():].strip():
@@ -338,10 +369,27 @@ def deterministic_records(project, task):
         if marker:
             fence = marker[1]
             continue
+        if line.startswith(('    ', '\t')):
+            continue
+        visible[index] = line
+    return visible
+
+
+def deterministic_records(project, task):
+    """Select explicit verified Markdown findings with their original source lines."""
+    revision, source = task['revision'], task['source']
+    project.verify_published(revision)
+    lines = project_markdown(read_lines(project.repo, revision, source, project=project))
+    candidates = []
+    name = project.name.split('/')[-1]
+    heading = Path(source).stem
+    for number, line in enumerate(lines, 1):
         if match := HEADING.fullmatch(line):
             heading = match[1]
         if line.startswith('- Verified: '):
-            focus = safe_query(f'{name} {heading}') or safe_query(f'{name} {Path(source).stem}')
+            phrase = re.sub(r'[^A-Za-z0-9 _.,?!/()\-]+', ' ', line.removeprefix('- Verified: '))
+            phrase = ' '.join(phrase.split())
+            focus = safe_query(f'{name} {phrase}'[:240]) or safe_query(f'{name} {heading}')
             candidates.append({'line_start': number, 'line_end': number, 'focus': focus, 'status': 'verified'})
     return build_records(task, lines, candidates, project=project)[:6]
 
@@ -401,9 +449,12 @@ def matches_current(payload, revision, cache, *, repo=None, project=None):
             return False
         try:
             checkout = project.repo if project else (repo or DEFAULT_REPO)
-            cache[source] = '\n'.join(read_lines(checkout, revision, source, project=project))
+            lines = read_lines(checkout, revision, source, project=project)
+            cache[source] = '\n'.join(project_markdown(lines) if project else lines)
         except (OSError, subprocess.SubprocessError, ValueError):
             cache[source] = ''
+    if project:
+        return re.search(r'(?m)^[ \t]*' + re.escape(text) + r'[ \t]*$', cache[source]) is not None
     return '\n' + text + '\n' in '\n' + cache[source] + '\n'
 
 
@@ -474,12 +525,22 @@ def reconcile_task(task, records, request, base, broker, metrics):
         if vectors is None:
             return False
         for vector, (_, expected) in zip(vectors, group):
-            points = request(f'{base}/points/query', {'query': vector, 'limit': 6,
-                             'filter': origin_filter, 'with_payload': False})['result']['points']
+            lookup = {'query': vector, 'limit': 6, 'filter': origin_filter, 'with_payload': False}
+            points = request(f'{base}/points/query', lookup)['result']['points']
             if not expected.intersection(hit['id'] for hit in points):
                 metrics['retrieval_misses'] += 1
-                return False
-            metrics['retrieval_hits'] += 1
+                if not task.get('repository'):
+                    return False
+                # A crowded public project can rank older revisions ahead of the
+                # new fact. Record the open miss and verify with this publication's IDs.
+                publication_filter = {'must': [*origin_filter['must'],
+                                                {'has_id': [pid for pid, _ in records]}]}
+                points = request(f'{base}/points/query', {**lookup, 'filter': publication_filter})['result']['points']
+                if not expected.intersection(hit['id'] for hit in points):
+                    return False
+                metrics['publication_retrieval_hits'] += 1
+            else:
+                metrics['retrieval_hits'] += 1
     return True
 
 

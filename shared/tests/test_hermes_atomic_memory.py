@@ -1,6 +1,7 @@
 """Regressions for source-only, durable feature-memory ingestion."""
 
 import importlib
+from collections import Counter
 import subprocess
 import sys
 from pathlib import Path
@@ -110,10 +111,32 @@ class AtomicMemoryTests(unittest.TestCase):
         self.assertEqual(payload['indexed_snapshot_commit'], self.rev)
         self.assertEqual(payload['line_start'], 3)
         self.assertTrue(memory.matches_current(payload, self.rev, {}, project=project))
-        (self.repo / source).write_text('# Backup cadence\n\n- Verified: Example runs backup checks every Sunday before maintenance.\n')
+        (self.repo / source).write_text(f'# Backup cadence\n\n{payload["text"]}  \n')
         self.publish()
         self.git('update-ref', 'refs/remotes/origin/main', self.rev)
-        self.assertFalse(memory.matches_current(payload, self.rev, {}, project=project))
+        self.assertTrue(memory.matches_current(payload, self.rev, {}, project=project))
+        for old_evidence in (f'```md\n{payload["text"]}\n```', f'<!--\n{payload["text"]}\n-->'):
+            (self.repo / source).write_text(f'# Backup cadence\n\n{old_evidence}\n')
+            self.publish()
+            self.git('update-ref', 'refs/remotes/origin/main', self.rev)
+            self.assertFalse(memory.matches_current(payload, self.rev, {}, project=project))
+
+    def test_rewritten_tip_retires_old_current_facts_and_preserves_published_history(self):
+        old = self.rev
+        self.git('update-ref', 'refs/remotes/origin/main', old)
+        project = memory.Project('iragonforce/example', 'main', self.repo)
+        self.assertEqual(memory.discover_project(project, self.state), 1)
+        self.git('switch', '--orphan', 'replacement')
+        (self.repo / REPORT).parent.mkdir(parents=True, exist_ok=True)
+        (self.repo / REPORT).write_text('# Replacement\n\n- Verified: The replacement branch publishes new project evidence.\n')
+        self.publish()
+        self.git('update-ref', project.incoming, self.rev)
+        with self.assertRaises(subprocess.CalledProcessError):
+            project.revision()
+        project.accept(self.rev)
+        self.assertEqual(project.revision(), self.rev)
+        project.verify_published(old)
+        self.assertEqual(memory.discover_project(project, self.state), 1)
 
     def test_deferred_gemini_does_not_block_deterministic_project_work(self):
         old = memory.enqueue(self.repo, self.state, REPORT, trigger='project_report')
@@ -132,3 +155,24 @@ class AtomicMemoryTests(unittest.TestCase):
         self.assertEqual(stats['deterministic_selections'], 1)
         self.assertEqual(stats['completed'], 1)
         self.assertFalse((memory.spool(self.state) / f'{old}.done').exists())
+
+    def test_project_facts_have_distinct_queries_and_crowded_results_can_be_verified(self):
+        (self.repo / REPORT).write_text(
+            '# Features\n\n- Verified: Example verifies each backup before storage.\n'
+            '- Verified: Example validates each restore on a disposable instance.\n')
+        self.publish()
+        self.git('update-ref', 'refs/remotes/origin/main', self.rev)
+        project = memory.Project('iragonforce/example', 'main', self.repo)
+        task_id = memory.enqueue(self.repo, self.state, REPORT, trigger='project_report', project=project)
+        task = memory.read_task(self.state, task_id)
+        records = memory.deterministic_records(project, task)
+        self.assertEqual(len({payload['focus'] for _, payload in records}), 2)
+        def request(_url, body):
+            restricted = any('has_id' in part for part in body['filter']['must'])
+            return {'result': {'points': [{'id': pid} for pid, _ in records] if restricted else []}}
+        metrics = Counter()
+        with patch.object(memory, 'embedded', return_value=[[0.1], [0.2]]), \
+                patch.object(memory, 'stored_points', return_value=dict(records)):
+            self.assertTrue(memory.reconcile_task(task, records, request, 'http://qdrant', None, metrics))
+        self.assertEqual(metrics['retrieval_misses'], 2)
+        self.assertEqual(metrics['publication_retrieval_hits'], 2)
