@@ -1,6 +1,7 @@
 """Exercise standby reclamation against a disposable controller state."""
 
 import fcntl
+from collections import defaultdict
 from contextlib import contextmanager
 import importlib.util
 import os
@@ -34,9 +35,15 @@ class StandbyReclamationTests(unittest.TestCase):
         # Older tests exercise pidfd and epoch mechanics independently of
         # checkpoint parsing; the dedicated checkpoint suite tests the real
         # pre-signal gate, saved inventory and PID/start-time matching.
-        checkpoint = patch.object(purge, 'capture_reclamation_checkpoint', return_value={})
+        checkpoint = patch.object(purge, 'capture_reclamation_checkpoint',
+                                  return_value=defaultdict(lambda: 111))
         checkpoint.start()
         self.addCleanup(checkpoint.stop)
+        # These legacy pidfd/epoch tests use synthetic target descriptors and
+        # intentionally bypass the separately tested evidence integration.
+        journal = patch.object(purge, 'open_termination_journal')
+        journal.start().return_value.observe_exit.return_value = False
+        self.addCleanup(journal.stop)
 
     def test_user_rejected_before_gpu_discovery(self):
         self.marker.unlink()

@@ -352,6 +352,174 @@ def capture(*, run_dir: Path = DEFAULT_RUN_DIR, epoch: int) -> Path:
         return _save_once(directory, snapshot)
 
 
+
+# This is a record of attempted and observed process termination, not a
+# capability to restart an app. Restoration has a separate admission policy.
+RECLAMATION_SCHEMA = 1
+RECLAMATION_PURPOSE = 'reclamation-evidence-only'
+
+
+class ReclamationJournal:
+    """Atomic, private, epoch-bound record of signal delivery and observed exits.
+
+    A durable pre-signal intent closes the otherwise invisible crash window.
+    An unconfirmed intent is *never* evidence that an application exited.
+    Only a successfully dispatched signal followed by PID/start-time exit
+    observation can produce `exit_observed_at_ns`.
+    """
+
+    def __init__(self, *, run_dir: Path, epoch: int, approved: dict[int, int | None]):
+        self.run_dir = Path(run_dir)
+        self.epoch = epoch
+        if (type(epoch) is not int or epoch <= 0 or not isinstance(approved, dict)
+                or any(type(pid) is not int or pid <= 0
+                       or (ticks is not None and (type(ticks) is not int or ticks <= 0))
+                       for pid, ticks in approved.items())):
+            raise CheckpointError('Invalid reclamation journal identity')
+        self.approved = approved.copy()
+        with standby_guard(self.run_dir, epoch):
+            self.boot_id = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+            directory = _checkpoint_directory(self.run_dir)
+            # Only a pre-existing, validated inventory can authorize evidence.
+            _validate_existing(directory / f'{self.boot_id}-{epoch}.json',
+                               epoch, self.boot_id)
+            self.path = directory / f'{self.boot_id}-{epoch}.reclamation.json'
+            if self.path.exists() or self.path.is_symlink():
+                self.state = self._load()
+            else:
+                self.state = {
+                    'schema': RECLAMATION_SCHEMA, 'purpose': RECLAMATION_PURPOSE,
+                    'uid': os.geteuid(), 'boot_id': self.boot_id,
+                    'standby_epoch_ns': epoch, 'entries': {},
+                }
+                self._store()
+
+    def _validate(self, state: dict):
+        if (not isinstance(state, dict) or state.get('schema') != RECLAMATION_SCHEMA
+                or state.get('purpose') != RECLAMATION_PURPOSE
+                or state.get('uid') != os.geteuid()
+                or state.get('boot_id') != self.boot_id
+                or state.get('standby_epoch_ns') != self.epoch
+                or not isinstance(state.get('entries'), dict)
+                or len(state['entries']) > 1024):
+            raise CheckpointError('Invalid or conflicting reclamation evidence')
+        for key, entry in state['entries'].items():
+            if (not key.isdecimal() or not isinstance(entry, dict)
+                    or int(key) not in self.approved
+                    or entry.get('start_ticks') != self.approved[int(key)]
+                    or type(entry.get('start_ticks')) is not int
+                    or not isinstance(entry.get('attempts'), list)
+                    or len(entry['attempts']) > 16):
+                raise CheckpointError('Ambiguous reclamation process identity')
+            for attempt in entry['attempts']:
+                if (not isinstance(attempt, dict)
+                        or attempt.get('signal') not in ('SIGTERM', 'SIGKILL')
+                        or attempt.get('status') not in ('intent', 'sent', 'not-delivered')
+                        or type(attempt.get('intent_at_ns')) is not int
+                        or (attempt.get('sent_at_ns') is not None
+                            and type(attempt['sent_at_ns']) is not int)):
+                    raise CheckpointError('Malformed reclamation signal evidence')
+                if (attempt['status'] == 'sent') != (attempt.get('sent_at_ns') is not None):
+                    raise CheckpointError('Contradictory signal delivery evidence')
+            exit_at = entry.get('exit_observed_at_ns')
+            if exit_at is not None and (type(exit_at) is not int
+                                        or not any(a['status'] == 'sent' for a in entry['attempts'])):
+                raise CheckpointError('Exit recorded without a delivered signal')
+
+    def _load(self):
+        with _private_file(self.path) as handle:
+            try:
+                state = json.load(handle)
+            except (ValueError, UnicodeError) as exc:
+                raise CheckpointError('Reclamation evidence is corrupt') from exc
+        self._validate(state)
+        return state
+
+    def _store(self):
+        directory = self.path.parent
+        # Refuse to replace a malicious or hard-linked journal file.
+        if self.path.exists() or self.path.is_symlink():
+            with _private_file(self.path):
+                pass
+        fd, temporary = tempfile.mkstemp(prefix='.reclamation-', dir=directory)
+        try:
+            os.fchmod(fd, 0o600)
+            with os.fdopen(fd, 'w', encoding='utf-8') as output:
+                fd = -1
+                json.dump(self.state, output, sort_keys=True, separators=(',', ':'))
+                output.write('\n')
+                output.flush()
+                os.fsync(output.fileno())
+            os.replace(temporary, self.path)
+            dir_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
+        finally:
+            if fd >= 0:
+                os.close(fd)
+            Path(temporary).unlink(missing_ok=True)
+
+    def intent(self, pid: int, start_ticks: int, signal_name: str) -> int:
+        if (type(pid) is not int or self.approved.get(pid) != start_ticks
+                or type(start_ticks) is not int or signal_name not in ('SIGTERM', 'SIGKILL')):
+            raise CheckpointError('Process was not authorized by the checkpoint')
+        # Re-read on each update to preserve events from an earlier reclaim pass.
+        self.state = self._load()
+        entry = self.state['entries'].setdefault(str(pid), {
+            'start_ticks': start_ticks, 'attempts': [], 'exit_observed_at_ns': None,
+        })
+        if entry['exit_observed_at_ns'] is not None or len(entry['attempts']) >= 16:
+            raise CheckpointError('Reclamation evidence already final or exhausted')
+        entry['attempts'].append({
+            'signal': signal_name, 'status': 'intent',
+            'intent_at_ns': time.time_ns(), 'sent_at_ns': None,
+        })
+        index = len(entry['attempts']) - 1
+        self._store()  # Must succeed before the signal is dispatched.
+        return index
+
+    def delivery(self, pid: int, index: int, sent: bool):
+        self.state = self._load()
+        entry = self.state['entries'].get(str(pid))
+        if not entry or type(index) is not int or not 0 <= index < len(entry['attempts']):
+            raise CheckpointError('Unknown reclamation signal intent')
+        attempt = entry['attempts'][index]
+        if attempt['status'] != 'intent' or type(sent) is not bool:
+            raise CheckpointError('Reclamation signal intent was already completed')
+        attempt['status'] = 'sent' if sent else 'not-delivered'
+        attempt['sent_at_ns'] = time.time_ns() if sent else None
+        self._store()
+
+    def observe_exit(self, pid: int, proc_root: Path = Path('/proc')) -> bool:
+        """Only confirm that the *original* process exited, never a new PID owner."""
+        self.state = self._load()
+        entry = self.state['entries'].get(str(pid))
+        if not entry or not any(a['status'] == 'sent' for a in entry['attempts']):
+            return False
+        if entry['exit_observed_at_ns'] is not None:
+            return True
+        try:
+            raw = (Path(proc_root) / str(pid) / 'stat').read_text()
+        except FileNotFoundError:
+            exited = True
+        except OSError:
+            return False  # Unknown is not evidence of exit.
+        else:
+            try:
+                close = raw.rfind(') ')
+                fields = raw[close + 2:].split() if close > 0 else []
+                if len(fields) <= 19:
+                    return False
+                exited = fields[0] in ('Z', 'X') or int(fields[19]) != entry['start_ticks']
+            except (IndexError, ValueError):
+                return False
+        if exited:
+            entry['exit_observed_at_ns'] = time.time_ns()
+            self._store()
+        return exited
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--standby-epoch', type=int, required=True,

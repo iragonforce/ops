@@ -79,6 +79,7 @@ class CheckpointReclamationTests(unittest.TestCase):
             return iter([(101, 10100)])
 
         with patch.object(purge, 'capture_reclamation_checkpoint', side_effect=capture), \
+             patch.object(purge, 'open_termination_journal'), \
              patch.object(purge, 'targets', side_effect=candidates), \
              patch.object(purge, 'signal_target', side_effect=lambda *_: events.append('TERM')), \
              patch.object(purge, 'graphics_clients', return_value=set()), \

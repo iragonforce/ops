@@ -169,34 +169,60 @@ def targets(*, display_only=False, checkpoint, proc_root=Path('/proc')):
 def signal_target(descriptor, sig):
     try:
         signal.pidfd_send_signal(descriptor, sig)
+        return True
     except ProcessLookupError:
-        pass
+        return False
+
+
+def open_termination_journal(run_dir, epoch, checkpoint):
+    try:
+        module = load_checkpoint_module()
+        return module.ReclamationJournal(run_dir=run_dir, epoch=epoch,
+                                         approved=checkpoint)
+    except (OSError, ValueError, TypeError, RuntimeError) as exc:
+        raise CheckpointUnavailable('Cannot initialize private reclamation evidence') from exc
 
 
 def reclaim(run_dir, epoch, *, display_only=False):
     with standby_guard(run_dir, epoch) as current_epoch:
         pass
-    # Capture and verify before even enumerating pidfds. If capture fails,
-    # no SIGTERM or SIGKILL can be attempted. A later display-only pass reuses
-    # the original inventory and cannot authorize newly spawned processes.
     checkpoint = capture_reclamation_checkpoint(run_dir, current_epoch)
+    # A wake can race capture. Return the existing standby error before trying
+    # to create a journal in a no-longer-authorized epoch.
+    with standby_guard(run_dir, current_epoch):
+        pass
+    # Journal creation is a prerequisite to enumeration/signalling, including
+    # any later display-only reclamation pass for the same standby epoch.
+    journal = open_termination_journal(run_dir, current_epoch, checkpoint)
     signaled = []
     try:
         for pid, descriptor in (targets(display_only=True, checkpoint=checkpoint) if display_only
                                 else targets(checkpoint=checkpoint)):
             signaled.append((pid, descriptor))
             with standby_guard(run_dir, current_epoch):
-                signal_target(descriptor, signal.SIGTERM)
+                index = journal.intent(pid, checkpoint[pid], 'SIGTERM')
+                delivered = signal_target(descriptor, signal.SIGTERM)
+                journal.delivery(pid, index, delivered is True)
         if signaled:
             time.sleep(3)
             with standby_guard(run_dir, current_epoch):
                 pass
             remaining = graphics_clients()
             for pid, descriptor in signaled:
-                if pid in remaining:
+                # A process that has ceased to exist no longer requires SIGKILL.
+                # Confirm exit only for an identity with a delivered signal.
+                exited = journal.observe_exit(pid)
+                if pid in remaining and not exited:
                     with standby_guard(run_dir, current_epoch):
-                        signal_target(descriptor, signal.SIGKILL)
+                        index = journal.intent(pid, checkpoint[pid], 'SIGKILL')
+                        delivered = signal_target(descriptor, signal.SIGKILL)
+                        journal.delivery(pid, index, delivered is True)
+                    journal.observe_exit(pid)
         return len(signaled)
+    except RuntimeError as exc:
+        if isinstance(exc, StandbyEnded):
+            raise
+        raise CheckpointUnavailable('Reclamation evidence failed; stopping further signals') from exc
     finally:
         for _, descriptor in signaled:
             os.close(descriptor)
