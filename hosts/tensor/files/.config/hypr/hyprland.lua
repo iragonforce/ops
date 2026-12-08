@@ -485,6 +485,8 @@ bind_cmd("XF86AudioRaiseVolume", up, { repeating = true })
 -- Ignore maximize requests from apps that assume a traditional stacking WM.
 hl.window_rule({ ["name"] = "migrated-8", ["suppress_event"] = "maximize", ["match"] = { ["class"] = ".*" } })
 hl.window_rule({ ["name"] = "migrated-9", ["no_initial_focus"] = true, ["match"] = { ["class"] = "^$", ["title"] = "^$", ["xwayland"] = true, ["float"] = true, ["fullscreen"] = false, ["pin"] = false } })
+-- Honor activation requests, including when an app launcher reopens an existing window.
+hl.config({ misc = { focus_on_activate = true } })
 
 -- Force utility dialogs to float instead of joining the tiling layout.
 hl.window_rule({ ["name"] = "migrated-10", ["float"] = true, ["match"] = { ["class"] = "^(pavucontrol)$" } })
@@ -498,7 +500,7 @@ hl.window_rule({ ["name"] = "migrated-14", ["float"] = true, ["match"] = { ["tit
 --#########################
 
 -- Workspace routing:
--- - 1..5 live on the ultrawide
+-- - 1..6 live on the ultrawide
 -- - 10 lives on the vertical 4K monitor
 -- - `default:true` keeps unassigned/new workspaces on the ultrawide by default
 hl.workspace_rule({ ["workspace"] = "1", ["monitor"] = "DP-5", ["default"] = true })
@@ -506,41 +508,18 @@ hl.workspace_rule({ ["workspace"] = "2", ["monitor"] = "DP-5" })
 hl.workspace_rule({ ["workspace"] = "3", ["monitor"] = "DP-5" })
 hl.workspace_rule({ ["workspace"] = "4", ["monitor"] = "DP-5" })
 hl.workspace_rule({ ["workspace"] = "5", ["monitor"] = "DP-5" })
+hl.workspace_rule({ ["workspace"] = "6", ["monitor"] = "DP-5" })
 hl.workspace_rule({ ["workspace"] = "10", ["monitor"] = "DP-3", ["default"] = true, ["persistent"] = true })
 
 -- Headless outputs for Sunshine remote streaming (modeline for 1800x1169@60Hz MacBook Pro 14")
 -- These rules apply to any headless output created via sunshine-remote.sh
 
--- Other app windows default to workspace 5; specific rules below override this.
-hl.window_rule({
-    name = "other-apps-workspace",
-    match = {
-        class = "negative:com[.]moonlight_stream[.]Moonlight"
-    },
-    workspace = "5 silent",
-    monitor = "DP-5"
-})
-
-hl.window_rule({
-    name = "moonlight-workspace",
-    match = {
-        class = "com[.]moonlight_stream[.]Moonlight"
-    },
-    workspace = "9 silent",
-    monitor = "DP-5"
-})
--- App placement rules for startup + recurring windows.
-hl.window_rule({ ["name"] = "migrated-22", ["workspace"] = "10 silent", ["monitor"] = "DP-3", ["match"] = { ["class"] = "^(com\\.btop\\.term)$" } })
-hl.window_rule({ ["name"] = "migrated-23", ["workspace"] = "1 silent", ["match"] = { ["class"] = "^(com\\.mitchellh\\.ghostty)$" } })
-hl.window_rule({ ["name"] = "migrated-24", ["workspace"] = "3 silent", ["match"] = { ["class"] = "^(zen)$" } })
-hl.window_rule({ ["name"] = "migrated-25", ["workspace"] = "2 silent", ["match"] = { ["class"] = "^(obsidian|md\\.obsidian\\.Obsidian)$" } })
+-- Normal launches use the current workspace. The startup script owns startup placement.
 hl.window_rule({ name = "obsidian-fullscreen", match = { class = "^(obsidian|md\\.obsidian\\.Obsidian)$" }, fullscreen = true })
-hl.window_rule({ ["name"] = "migrated-26", ["workspace"] = "4 silent", ["fullscreen"] = true, ["match"] = { ["class"] = "steam" } })
--- Steam child game windows open on workspace 5 and force fullscreen/immediate mode.
-hl.window_rule({ ["name"] = "migrated-27", ["workspace"] = "5 silent", ["match"] = { ["class"] = "^(steam_app_.*)$" } })
+hl.window_rule({ ["name"] = "migrated-26", ["fullscreen"] = true, ["match"] = { ["class"] = "steam" } })
+-- Preserve Steam game fullscreen and immediate mode without forcing a workspace.
 hl.window_rule({ ["name"] = "migrated-28", ["fullscreen"] = true, ["match"] = { ["class"] = "^(steam_app_.*)$" } })
 hl.window_rule({ ["name"] = "migrated-29", ["immediate"] = true, ["match"] = { ["class"] = "^(steam_app_.*)$" } })
-hl.window_rule({ ["name"] = "migrated-30", ["workspace"] = "5 silent", ["match"] = { ["class"] = "^(PenTablet)$" } })
 hl.window_rule({ name = "xppen-floating", match = { class = "^(PenTablet)$" }, float = true, size = "900 650", center = true })
 
 -- Let modal child windows follow their parent workspace and retain their own size.
@@ -567,9 +546,6 @@ hl.on("window.open", function(w)
     end)
 end)
 
--- Dashboard/utility placement helpers.
-hl.window_rule({ ["name"] = "migrated-31", ["workspace"] = "5 silent", ["match"] = { ["class"] = "^(tui\\..*)$" } })
-hl.window_rule({ ["name"] = "migrated-32", ["workspace"] = "5 silent", ["match"] = { ["class"] = "^(org.openrgb.OpenRGB)$" } })
 hl.window_rule({ name = "openrgb-floating", match = { class = "^(org\\.openrgb\\.OpenRGB)$" }, float = true, size = "900 650", center = true })
 
 -- Keep utility windows movable, unpinned and free of compositor decorations.
