@@ -805,7 +805,7 @@ def sync_chat(*, dry_run=False, bootstrap=False, limit=12):
     print('CHAT ' + ' '.join(f'{k}={v}' for k, v in sorted(counts.items())), flush=True)
 
 
-def sync_atomic(*, discover, limit):
+def sync_atomic(*, discover, limit, defer_gemini=False):
     """Reconcile independent durable tasks even if the public Git fetch fails."""
     metrics = {}
     if discover:
@@ -813,7 +813,23 @@ def sync_atomic(*, discover, limit):
             metrics['reports_queued'] = atomic.discover_reports(atomic.DEFAULT_REPO, STATE, refresh=True)
         except (OSError, subprocess.SubprocessError, ValueError) as exc:
             metrics['report_discovery_error'] = type(exc).__name__
-    metrics.update(atomic.reconcile(atomic.DEFAULT_REPO, STATE, request, QDRANT, limit=limit))
+    projects = {}
+    try:
+        projects = atomic.registered_projects(atomic.DEFAULT_REPO, STATE)
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        metrics['project_registry_error'] = type(exc).__name__
+    if discover:
+        metrics['projects'] = {}
+        for name, project in projects.items():
+            try:
+                atomic.refresh_project(project)
+                queued = atomic.discover_project(project, STATE)
+                metrics['projects'][name] = {'branch': project.branch, 'revision': project.revision(),
+                                             'sources_queued': queued}
+            except (OSError, subprocess.SubprocessError, ValueError) as exc:
+                metrics['projects'][name] = {'error': type(exc).__name__}
+    metrics.update(atomic.reconcile(atomic.DEFAULT_REPO, STATE, request, QDRANT, limit=limit,
+                                    projects=projects, defer_gemini=defer_gemini))
     print('ATOMIC ' + json.dumps(metrics, sort_keys=True), flush=True)
 
 
@@ -849,7 +865,8 @@ def main():
     chat_parser.add_argument('--dry-run', action='store_true', help='Count eligible turns without model, embedding or Qdrant writes')
     chat_parser.add_argument('--limit', type=int, default=12, help='Maximum settled chat turns per invocation (1–30)')
     atomic_parser = sub.add_parser('sync-atomic', help='Reconcile durable Git-backed feature-memory requests')
-    atomic_parser.add_argument('--discover-reports', action='store_true', help='Queue newly published dated Ops reports')
+    atomic_parser.add_argument('--discover-reports', action='store_true', help='Queue newly published registered project reports')
+    atomic_parser.add_argument('--defer-gemini', action='store_true', help='Preserve model-only work while indexing verified Git findings')
     atomic_parser.add_argument('--limit', type=int, choices=range(1, 13), default=3)
     report_parser = sub.add_parser('queue-report', help='Queue an exact published Ops Markdown report without inference')
     report_parser.add_argument('path')
@@ -912,7 +929,7 @@ def main():
         elif args.cmd == 'audit':
             return audit_memory(args)
         elif args.cmd == 'sync-atomic':
-            sync_atomic(discover=args.discover_reports, limit=args.limit)
+            sync_atomic(discover=args.discover_reports, limit=args.limit, defer_gemini=args.defer_gemini)
         elif args.cmd == 'sync-ops':
             sync_ops()
         elif args.cmd == 'update':

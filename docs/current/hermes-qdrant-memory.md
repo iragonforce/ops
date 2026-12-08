@@ -23,6 +23,32 @@ enables it with `mcp_servers.qdrant_memory.env.QDRANT_MEMORY_QUERY_FALLBACK_URL`
 set to `http://qdrant-query-embedding:11434`. Removing that setting restores
 the Tensor-only query path. The durable document writer uses Tensor FP16.
 
+## Registered GitHub projects
+
+`inventory/project-memory.json` registers public engineering repositories and
+their published branches. The existing Qdrant service's atomic pre-step
+fetches them anonymously into private bare Git mirrors under
+`/opt/data/state/qdrant-memory/project-git`. It queues new or modified dated
+reports in `docs/changes/` and technical records in `docs/current/`. Each
+repository and branch has its own revision cursor. Existing Ops requests,
+selection files, IDs and cursors retain their format.
+
+An exact `- Verified: ...` Markdown bullet can produce an atomic record
+without Gemini. Give it a descriptive heading and a self-contained test or
+source-backed assertion. Other sources remain queued for Hydrogen selection.
+The existing service currently uses `--defer-gemini` while quota is exhausted.
+Remove that flag via the managed drop-in when capacity returns. The same
+service can continue previously selected work and deterministic Git work
+during the quota interruption.
+
+Project points include the public repository, branch, exact Git SHA and
+source lines. Search with `repository` to focus on one authorized project.
+Use `current=true` for current excerpts and `current=false` for dated
+reports. Current search checks the exact excerpt against the latest
+successfully mirrored published revision. An edited or removed excerpt
+stays in historical retrieval and drops out of current search after the
+next successful fetch. Project source stays in its own repository.
+
 Current mode returns `git_unavailable` with `fallback=git` and
 `retry=false` when the approved published ref cannot be verified. The
 reply preserves the request ID and exits before embedding or querying

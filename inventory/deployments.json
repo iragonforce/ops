@@ -14081,12 +14081,12 @@
       "host": "nexus",
       "target": "/srv/containers/data/hermes/data/SOUL.md",
       "source": "hosts/nexus/files/srv/containers/data/hermes/data/SOUL.md",
-      "baseline_sha256": "1a6372e74e252a68a8ba81880f5ffcfe0b69e264057381d54484837e492a1d5a",
+      "baseline_sha256": "ebd4c14b12c59179dc6b2de035f55552f7999b3d92c58fc7d782cfa5e7feb627",
       "mode": 384,
       "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "allow_create": false,
-      "deployed_sha256": "ebd4c14b12c59179dc6b2de035f55552f7999b3d92c58fc7d782cfa5e7feb627",
+      "deployed_sha256": "5160a78cbf17065f24171e58bec22b514e8ed543ac5a777ac07e6a7f8c007ca7",
       "verified_at": "2026-12-07"
     },
     {
@@ -14672,14 +14672,14 @@
       "host": "nexus",
       "target": "/etc/systemd/system/qdrant-memory.service.d/40-atomic-memory.conf",
       "source": "hosts/nexus/files/etc/systemd/system/qdrant-memory.service.d/40-atomic-memory.conf",
-      "baseline_sha256": null,
+      "baseline_sha256": "1ac75aa64982d13eb98a5466c0d9847fd4033d38c4a51f56f6ee96b91f8b4f62",
       "allow_create": true,
       "mode": 420,
       "uid": 0,
       "gid": 0,
       "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
-      "deployed_sha256": "1ac75aa64982d13eb98a5466c0d9847fd4033d38c4a51f56f6ee96b91f8b4f62",
+      "deployed_sha256": "4c484591ff6cb0e7ef0a37bcc0067ad9d26ffb10fd49b29a07bf1ea459d95612",
       "verified_at": "2026-12-07"
     },
     {

@@ -92,3 +92,43 @@ class AtomicMemoryTests(unittest.TestCase):
                                               gemini=select, broker=unreachable)['error_ConnectionError'], 1)
         self.assertEqual(len(calls), 1)
         self.assertTrue(memory.read_task(self.state, task_id))
+
+    def test_project_discovery_persists_branch_specific_verified_selection_without_gemini(self):
+        source = REPORT
+        self.git('remote', 'set-url', 'origin', 'https://github.com/iragonforce/example')
+        (self.repo / source).write_text('# Backup cadence\n\n- Verified: Example runs backup checks every Saturday before maintenance.\n')
+        self.publish()
+        self.git('update-ref', 'refs/remotes/origin/main', self.rev)
+        project = memory.Project('iragonforce/example', 'main', self.repo)
+        self.assertEqual(memory.discover_project(project, self.state), 1)
+        self.assertEqual(memory.discover_project(project, self.state), 0)
+        request = next(memory.spool(self.state).glob('*.request'))
+        task = memory.read_task(self.state, request.stem)
+        self.assertEqual((task['repository'], task['branch']), (project.name, project.branch))
+        selection = memory.deterministic_records(project, task)
+        _, payload = selection[0]
+        self.assertEqual(payload['indexed_snapshot_commit'], self.rev)
+        self.assertEqual(payload['line_start'], 3)
+        self.assertTrue(memory.matches_current(payload, self.rev, {}, project=project))
+        (self.repo / source).write_text('# Backup cadence\n\n- Verified: Example runs backup checks every Sunday before maintenance.\n')
+        self.publish()
+        self.git('update-ref', 'refs/remotes/origin/main', self.rev)
+        self.assertFalse(memory.matches_current(payload, self.rev, {}, project=project))
+
+    def test_deferred_gemini_does_not_block_deterministic_project_work(self):
+        old = memory.enqueue(self.repo, self.state, REPORT, trigger='project_report')
+        source = REPORT
+        (self.repo / source).write_text('# Project verification\n\n- Verified: Example checks the backup report before accepting a scheduled run.\n')
+        self.publish()
+        self.git('update-ref', 'refs/remotes/origin/main', self.rev)
+        project = memory.Project('iragonforce/example', 'main', self.repo)
+        self.assertEqual(memory.discover_project(project, self.state), 1)
+        with patch.object(memory, 'reconcile_task', return_value=True), \
+                patch.object(memory.chat, 'gemini_json', side_effect=AssertionError('quota call')) as gemini:
+            stats = memory.reconcile(self.repo, self.state, None, 'http://qdrant', limit=1,
+                                     projects={project.name: project}, defer_gemini=True)
+        gemini.assert_not_called()
+        self.assertEqual(stats['deferred_gemini'], 1)
+        self.assertEqual(stats['deterministic_selections'], 1)
+        self.assertEqual(stats['completed'], 1)
+        self.assertFalse((memory.spool(self.state) / f'{old}.done').exists())

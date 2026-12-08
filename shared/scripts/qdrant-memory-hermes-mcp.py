@@ -27,7 +27,8 @@ from pathlib import Path, PurePosixPath
 from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener, urlopen
 
-from hermes_atomic_memory import ORIGIN as ATOMIC_ORIGIN, matches_current
+from hermes_atomic_memory import (DEFAULT_STATE, ORIGIN as ATOMIC_ORIGIN, REPOSITORY as OPS_REPOSITORY,
+                                  matches_current, registered_projects)
 from tensor_gpu_embedding import (DIMENSIONS, MAX_RESULT_BYTES, EmbeddingQueueTimeout,
                                   HandoffError, interactive_embed, validate_vectors)
 
@@ -45,12 +46,14 @@ MAX_REQUEST_BYTES = 256 * 1024
 MAX_PASSAGE_CHARS = 900
 MAX_SEARCH_CHARS = 3300
 SCOPE_TERM = re.compile(r'[a-z0-9][a-z0-9._-]{0,63}\Z')
+PUBLIC_GIT_LINK = re.compile(r'https://github\.com/[a-z0-9_-]+/[a-z0-9_.-]+/blob/[a-f0-9]{40}'
+                             r'/docs/(?:current|changes)/[A-Za-z0-9_/-]+\.md#L[0-9]+-L[0-9]+\Z')
 MAX_READ_CHARS = 7000
 INTERACTIVE_SECONDS = 29.5
 TENSOR_QUERY_SECONDS = 8
 NEXUS_EMBED_MODEL = 'qwen3-embedding:8b-q4_K_M'
 NEXUS_EMBED_DIGEST = '64b933495768fbd3b87c20583d379728a07471e0c66733a9df87cd1901b3c44b'
-NO_CURRENT_MATCHES = 'No shortlisted passages matched current ops Git content. Check Git directly.'
+NO_CURRENT_MATCHES = 'No shortlisted passages matched current published Git content. Check Git directly.'
 NO_HISTORICAL_MATCHES = 'No matching knowledge passages in selected Qdrant origins.'
 SENSITIVE = re.compile(
     r'-----BEGIN [A-Z ]*PRIVATE KEY-----|'
@@ -65,6 +68,8 @@ SEARCH_SCHEMA = {
         'limit': {'type': 'integer', 'minimum': 1, 'maximum': 6, 'default': 4},
         'current': {'type': 'boolean',
                     'description': 'Defaults to true when origins is omitted. Set false for unrestricted search unless origins is supplied.'},
+        'repository': {'type': 'string',
+                       'description': 'Optional GitHub owner/repository from the approved project registry.'},
         'scope': {
             'description': 'Local intelligence only. Literal project/host/component scope over approved public Ops Git documents.',
             'type': 'object', 'required': ['project'], 'additionalProperties': False,
@@ -73,7 +78,7 @@ SEARCH_SCHEMA = {
         },
         'origins': {
             'type': 'array', 'items': {'type': 'string', 'enum': list(ALLOWED_ORIGINS)},
-            'description': 'Optional source filter. Explicit origins preserve ordinary filtered search unless current is true; current allows Ops documents and verified Ops feature excerpts.',
+            'description': 'Optional source filter. Current mode verifies Ops documents and registered project feature excerpts against Git.',
             'uniqueItems': True,
         },
     },
@@ -95,7 +100,7 @@ READONLY = {
 TOOLS = [
     {
         'name': 'knowledge_search',
-        'description': ('Unfiltered searches default to Git-verified current ops passages. '
+        'description': ('Unfiltered searches default to Git-verified current project passages. '
                         'Use explicit origins for historical or source-filtered research, or current=false for unrestricted search. '
                         'Verify live state before making changes.'),
         'inputSchema': SEARCH_SCHEMA,
@@ -195,7 +200,10 @@ def is_superseded(payload):
 def format_point(hit, *, full=False, verified_commit=None):
     p = hit.get('payload') or {}
     text = clean_text(p.get('text', ''), MAX_READ_CHARS if full else MAX_PASSAGE_CHARS)
-    authority = 'git_verified_ops_document_not_live' if verified_commit else origin_authority(p)
+    authority = origin_authority(p)
+    if verified_commit:
+        owner = 'project' if p.get('repository') not in (None, OPS_REPOSITORY) else 'ops'
+        authority = f'git_verified_{owner}_document_not_live'
     lines = [
         f"id={hit.get('id', '?')} score={hit.get('score', 'n/a')}",
         f"source={source_label(p)} origin={p.get('origin', '?')} authority={authority}",
@@ -204,12 +212,16 @@ def format_point(hit, *, full=False, verified_commit=None):
         lines.append(f"superseded_by={str(p['memory_audit_superseded_by'])[:80]}")
     if verified_commit:
         lines.append(f'verified_git_commit={verified_commit}')
-    for k in ('heading', 'repository', 'indexed_snapshot_commit', 'line_start', 'line_end',
+    for k in ('heading', 'repository', 'branch', 'source_url', 'indexed_snapshot_commit', 'line_start', 'line_end',
               'observed_at', 'verification', 'record_status', 'confidence', 'parent_session_id',
               'compaction_session_id', 'evidence_paths', 'session_id',
               'user_message_id', 'assistant_message_id'):
+        if k == 'source_url' and (p.get('origin') != ATOMIC_ORIGIN or
+                                  not PUBLIC_GIT_LINK.fullmatch(str(p.get(k)))):
+            continue
         if p.get(k) is not None:
-            lines.append(f'{k}={str(p[k])[:180]}')
+            cap = 300 if k == 'source_url' else 180
+            lines.append(f'{k}={str(p[k])[:cap]}')
     lines += ['text:', text]
     return '\n'.join(lines)
 
@@ -334,6 +346,9 @@ def search(args):
     if type(current) is not bool:
         raise ValueError('current must be a boolean')
     scope = args.get('scope')
+    repository = args.get('repository')
+    if 'repository' in args and (not isinstance(repository, str) or scope is not None):
+        raise ValueError('repository must name a registered GitHub project and cannot be combined with scope')
     if 'scope' in args:
         if (not isinstance(scope, dict) or not {'project'} <= set(scope)
                 or set(scope) - {'project', 'host', 'component', 'history'}
@@ -343,12 +358,27 @@ def search(args):
                 or not current or origins not in (None, ['ops']) or limit > 3):
             raise ValueError('invalid local intelligence scope')
     revision = None
+    projects = {}
+    if (current and not scope) or repository:
+        try:
+            projects = registered_projects(OPS_CHECKOUT, DEFAULT_STATE)
+        except (OSError, subprocess.SubprocessError, ValueError):
+            if repository and repository != OPS_REPOSITORY:
+                raise GitVerificationUnavailable from None
+    if repository and repository not in projects and repository != OPS_REPOSITORY:
+        raise ValueError('repository is outside the public project registry')
     if current:
         if origins is not None and set(origins) - {'ops', ATOMIC_ORIGIN}:
-            raise ValueError('current searches support only Ops documents and source-linked features')
+            raise ValueError('current searches support only Ops documents and source-linked project features')
         if origins is None:
             origins = ['ops'] if scope else ['ops', ATOMIC_ORIGIN]
-        revision = published_ops_revision()
+        if repository in projects:
+            try:
+                revision = projects[repository].revision()
+            except (OSError, subprocess.SubprocessError, ValueError):
+                raise GitVerificationUnavailable from None
+        else:
+            revision = published_ops_revision()
         if not revision:
             raise GitVerificationUnavailable
 
@@ -362,26 +392,46 @@ def search(args):
         'with_payload': True,
         'with_vector': False,
     }
+    filters = []
     if origins:
-        request['filter'] = {'must': [{'key': 'origin', 'match': {'any': origins}}]}
+        filters.append({'key': 'origin', 'match': {'any': origins}})
+    if repository == OPS_REPOSITORY:
+        filters.append({'should': [{'key': 'repository', 'match': {'value': repository}},
+                                   {'key': 'origin', 'match': {'value': 'ops'}}]})
+    elif repository:
+        filters.append({'key': 'repository', 'match': {'value': repository}})
+    if filters:
+        request['filter'] = {'must': filters}
     hits = post(f'{QDRANT}/collections/{COLLECTION}/points/query', request).get('result', {}).get('points', [])
     if scope:
         records = scoped_records(hits, scope, revision, limit)
         return {'status': 'ok' if records else 'no_matches', 'records': records}
     results, by_source, char_count = [], Counter(), 0
     files, atomic_files, seen = {}, {}, set()
+    revisions = {repository: revision} if repository else {}
     for hit in hits:
         payload = hit.get('payload') or {}
         if payload.get('origin') not in ALLOWED_ORIGINS:
             continue
         if current and is_superseded(payload):
             continue
-        src_key = str(payload.get('origin')) + ':' + source_label(payload)
+        project_name = payload.get('repository')
+        src_key = (payload.get('origin'), str(project_name), source_label(payload))
         if by_source[src_key] >= 2:
             continue
+        verified_revision = revision
         if current:
             if payload['origin'] == ATOMIC_ORIGIN:
-                verified = matches_current(payload, revision, atomic_files, repo=OPS_CHECKOUT)
+                project = projects.get(project_name) if isinstance(project_name, str) else None
+                if project and project.name not in revisions:
+                    try:
+                        revisions[project.name] = project.revision()
+                    except (OSError, subprocess.SubprocessError, ValueError):
+                        revisions[project.name] = None
+                verified_revision = revisions.get(project.name) if project else revision
+                cache = atomic_files.setdefault(project.name if project else OPS_REPOSITORY, {})
+                verified = verified_revision and matches_current(payload, verified_revision, cache,
+                                                                 repo=OPS_CHECKOUT, project=project)
             else:
                 verified = payload['origin'] == 'ops' and matches_ops_source(payload, revision, files)
             if not verified:
@@ -390,7 +440,7 @@ def search(args):
             if excerpt in seen:
                 continue
             seen.add(excerpt)
-        formatted = format_point(hit, verified_commit=revision)
+        formatted = format_point(hit, verified_commit=verified_revision)
         if char_count + len(formatted) > MAX_SEARCH_CHARS:
             # Preserve useful hits when a long first passage exhausts the budget.
             if not results:
@@ -502,7 +552,7 @@ def search_result(args):
         try:
             value = search(args)
         except GitVerificationUnavailable:
-            status, value = 'git_unavailable', 'Current public Ops Git verification is unavailable.'
+            status, value = 'git_unavailable', 'Current public project Git verification is unavailable.'
         except EmbeddingQueueTimeout:
             status, value = 'queue_timeout', 'Tensor embedding did not finish within the interactive budget.'
         except HandoffError:

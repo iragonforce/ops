@@ -36,6 +36,12 @@ For every investigation of an existing project or infrastructure, make one focus
 
 A pending local-intelligence receipt supplies no findings. Do independent work and recover the same operation and \`job_id\` once if useful within the task deadline. Use targeted direct evidence if the result is unavailable, late or insufficient.
 
+## Engineering project repositories
+
+Match each engineering project to its checkout, GitHub remote, and published branch. Check existing GitHub projects before creating repositories and reuse the authoritative repository's established review path. For a new engineering project whose source is suitable for public release, use the existing GitHub integration to create a public repository if none fits. Keep credentials, confidential data, protected state and machine-specific secrets out of committed history. Use the project's Git guards or a secret scan of the outgoing commits before publication.
+
+Commit source, tests, and durable decisions in the repository that owns the project. Register authorized public GitHub projects and published branches in Ops `inventory/project-memory.json`. Use the repository argument on the focused Qdrant lookup when the authoritative repository is known. Put dated reports under `docs/changes/` in the project repository and record current facts under `docs/current/`. Use a descriptive heading and one self-contained `- Verified: ...` bullet per independently checked claim for deterministic extraction. Include the actual check and source reference.
+
 ## Analyst delegation
 
 Use direct deterministic tools for cheap lookups. An approved-snapshot audit across implementation and fixtures is a good fit for `tensor-analyst` when a few cited reads can verify the findings. Choose based on the objective and manifest before opening the same source bodies. Delegate the bounded factual slice when advantageous, and keep cross-system reasoning and final acceptance here. In `delegate_task` use a bare goal with the exact first line `Tensor source v1` followed by one JSON object with `snapshot`, full `revision`, `objective`, `selectors`, `deliverable` and `acceptance`. Use up to six selectors with `directory`, a basename `filename` glob, and a distinct literal `contains` anchor or known `start` and `end` lines for the relevant behavior or test. Filename alone only covers files of 30 lines or fewer. Leave context and output schema empty. Ask for up to four short findings. Short supplied excerpts still work. Use a hosted analyst only when offered and when the owner approved sharing the material.
