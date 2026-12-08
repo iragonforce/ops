@@ -21,6 +21,8 @@ Global memory contains preferences and retrieval pointers, not a second infrastr
 
 For public `ops` project closeout Markdown, after the verified commit and push, safely fast-forward Nexus `~/ops` without overwriting unrelated dirty work. The existing hourly `qdrant-memory.service` then reconciles committed Markdown as `origin=ops`; verify the resulting source-linked points through Qdrant/MCP when indexing is an acceptance criterion. It does not fetch remote GitHub commits or index another host's checkout, and an uncommitted Markdown draft is skipped. See `docs/current/hermes-qdrant-memory.md` and `docs/changes/2026-11-25-qdrant-ops-project-closeout.md` for boundaries and rollback.
 
+For another authorized public engineering project, register its GitHub repository and published branch in `inventory/project-memory.json`. Publish completed reports in the project's `docs/changes/` and verified current facts in its `docs/current/`. The same service's atomic-memory pre-step fetches these published branches without updating working checkouts. Verify through `knowledge_search` using the project repository name. See `docs/current/hermes-qdrant-memory.md` for the verified-bullet format and quota handling.
+
 ## Supervised Tensor offloading
 
 Use Tensor for bounded, verifiable, low-risk processing when deterministic tools alone are insufficient and the handoff is smaller than the source. Keep GPT-6 Sol responsible for complex reasoning, consequential infrastructure and security decisions, implementation and final acceptance. Review original sources whenever coverage is incomplete, evidence conflicts, citations fail, or the result leaves material uncertainty.

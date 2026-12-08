@@ -55,9 +55,11 @@ The unreachable test used a temporary host route in the Hermes container
 network namespace. It was removed after the test. A later ordinary session
 also returned the same point while Tensor's SSH route was timing out during
 its reboot. That MCP call took 10.93 seconds and the CLI took 25.88 seconds.
-An additional successful MCP lookup started with a live ACTIVE worker and
-took 5.73 seconds as the queue drained. The eight-second cutoff and CPU
-selection under a persistent queue timeout passed regression coverage.
+The successful ACTIVE probe returned the same timer point in 16.73 seconds.
+Tensor reported ACTIVE both before and after this fresh lookup. The Nexus
+Ollama log recorded the CPU embedding request at 8.40 seconds after the
+eight-second Tensor budget. The cutoff and CPU selection under a persistent
+queue timeout also passed regression coverage.
 The production CPU cgroup recorded zero OOM events and zero restarts after
 the live tests.
 
