@@ -24,6 +24,40 @@ def lookup(**args):
 
 
 class InteractiveRetrieval(unittest.TestCase):
+    def test_enabled_fallback_preserves_tensor_preference_and_reserves_time(self):
+        vector = [[0.01] * 4096]
+        with patch.dict('os.environ', {'QDRANT_MEMORY_QUERY_FALLBACK_URL': 'http://embedding:11434'}), \
+                patch.object(mcp, 'interactive_embed', return_value=vector) as tensor, \
+                patch.object(mcp, 'nexus_query_embed', return_value=vector) as nexus:
+            started = time.monotonic()
+            deadline = started + 28.5
+            self.assertEqual(mcp.query_embedding(['test'], deadline=deadline), vector)
+            self.assertLess(tensor.call_args.kwargs['deadline'], deadline - 19)
+            nexus.assert_not_called()
+
+            for error in (mcp.EmbeddingQueueTimeout, mcp.HandoffError):
+                tensor.side_effect = error
+                self.assertEqual(mcp.query_embedding(['test'], deadline=deadline), vector)
+                nexus.assert_called_with(['test'], 'http://embedding:11434', deadline=deadline)
+
+    def test_nexus_checks_digest_and_vector_before_returning(self):
+        model = {'name': mcp.NEXUS_EMBED_MODEL, 'digest': mcp.NEXUS_EMBED_DIGEST}
+        vector = [[0.01] * 4096]
+        deadline = time.monotonic() + 10
+        with patch.object(mcp, 'nexus_embedding_request', side_effect=[{'models': [model]},
+                                                                      {'embeddings': vector}]) as request:
+            self.assertEqual(mcp.nexus_query_embed(['test'], 'http://embedding:11434', deadline=deadline), vector)
+            self.assertEqual(request.call_args.args[1]['model'], model['name'])
+            self.assertFalse(request.call_args.args[1]['truncate'])
+        with patch.object(mcp, 'nexus_embedding_request', return_value={'models': [{**model, 'digest': 'other'}]}) as request:
+            with self.assertRaises(mcp.HandoffError):
+                mcp.nexus_query_embed(['test'], 'http://embedding:11434', deadline=deadline)
+            self.assertEqual(request.call_count, 1)
+        with patch.object(mcp, 'nexus_embedding_request', side_effect=[{'models': [model]},
+                                                                      {'embeddings': [[float('nan')] * 4096]}]):
+            with self.assertRaises(mcp.HandoffError):
+                mcp.nexus_query_embed(['test'], 'http://embedding:11434', deadline=deadline)
+
     def test_interactive_expiration_does_not_hold_fifo_or_touch_a_writer(self):
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / "queue.sqlite3"

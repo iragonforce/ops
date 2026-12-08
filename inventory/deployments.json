@@ -14655,6 +14655,21 @@
     },
     {
       "host": "nexus",
+      "target": "/srv/containers/compose/qdrant/compose.yaml",
+      "source": "hosts/nexus/files/srv/containers/compose/qdrant/compose.yaml",
+      "baseline_sha256": "bce3f304ff4d6d9dd4a0a7952e63cdd8b4144c803a361da38cc48c4238090685",
+      "allow_create": false,
+      "mode": 420,
+      "uid": 0,
+      "gid": 0,
+      "deployed": true,
+      "purpose": "Run the existing Qdrant service and its bounded Nexus CPU query-embedding fallback.",
+      "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
+      "deployed_sha256": "5c6448f5eea5a708b6fdaebe0f8b93e42ac03e96d232c110ad3289c6f85c270c",
+      "verified_at": "2026-12-07"
+    },
+    {
+      "host": "nexus",
       "target": "/etc/systemd/system/qdrant-memory.service.d/40-atomic-memory.conf",
       "source": "hosts/nexus/files/etc/systemd/system/qdrant-memory.service.d/40-atomic-memory.conf",
       "baseline_sha256": null,

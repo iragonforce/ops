@@ -2,10 +2,27 @@
 
 Ordinary Nexus Hermes uses the Git-owned MCP search adapter at
 `/opt/data/workspace/ops/shared/scripts/qdrant-memory-hermes-mcp.py`.
-Search submits one interactive embedding through the existing Tensor FIFO.
-Its 29.5-second deadline covers submission, polling, Qdrant and Git verification.
-A queued timeout or embedding failure returns a structured error and the
-coordinator continues with Git under its existing one-search policy.
+Search gives the existing Tensor FIFO up to eight seconds to return an
+interactive query embedding. If Tensor declines, cannot be reached, or is
+busy beyond that budget, search sends the same query to the Nexus CPU model
+on the Qdrant Compose network. The CPU fallback checks the approved Ollama
+artifact digest and the 4,096-dimensional response before querying Qdrant.
+The 29.5-second deadline covers both routes, Qdrant and Git verification.
+If both routes fail, the coordinator continues with Git under its existing
+one-search policy.
+
+The Nexus runtime uses `qdrant-query-embedding` from the Qdrant Compose
+definition and a read-only store at `/srv/containers/data/qdrant-query-embedding`.
+Provision that store with `qwen3-embedding:8b-q4_K_M` using the same pinned
+Ollama image in a temporary writable container, confirm the model digest
+`64b933495768fbd3b87c20583d379728a07471e0c66733a9df87cd1901b3c44b`,
+then start only `qdrant-query-embedding` in the existing Compose project.
+The normal service publishes no host ports and has four vCPUs, a 6 GiB
+memory cap, zero additional swap, and one inference slot. Nexus Hermes
+enables it with `mcp_servers.qdrant_memory.env.QDRANT_MEMORY_QUERY_FALLBACK_URL`
+set to `http://qdrant-query-embedding:11434`. Removing that setting restores
+the Tensor-only query path. The durable document writer uses Tensor FP16.
+
 Current mode returns `git_unavailable` with `fallback=git` and
 `retry=false` when the approved published ref cannot be verified. The
 reply preserves the request ID and exits before embedding or querying

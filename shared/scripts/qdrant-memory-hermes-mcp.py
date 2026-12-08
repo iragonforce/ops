@@ -2,9 +2,10 @@
 """Read-only MCP stdio bridge for the existing Nexus Qdrant knowledge collection.
 
 Purpose: expose source-cited semantic search and exact-point read tools to Hermes
-without changing the existing Qdrant schema or adding a persistent service.
+without changing the existing Qdrant schema.
 Input: newline-delimited MCP JSON-RPC on stdin; Qdrant at localhost:6333 and
-embeddings through the Tensor FIFO. Output: newline-delimited MCP JSON-RPC on stdout;
+queries embedded through the Tensor FIFO or the verified Nexus CPU fallback.
+Output: newline-delimited MCP JSON-RPC on stdout;
 errors go to stderr. Current searches read shortlisted passages from Git.
 No Qdrant writes or secret output.
 
@@ -24,10 +25,11 @@ import uuid
 from collections import Counter
 from pathlib import Path, PurePosixPath
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.request import ProxyHandler, Request, build_opener, urlopen
 
 from hermes_atomic_memory import ORIGIN as ATOMIC_ORIGIN, matches_current
-from tensor_gpu_embedding import EmbeddingQueueTimeout, HandoffError, interactive_embed
+from tensor_gpu_embedding import (DIMENSIONS, MAX_RESULT_BYTES, EmbeddingQueueTimeout,
+                                  HandoffError, interactive_embed, validate_vectors)
 
 QDRANT = os.environ.get('QDRANT_URL', 'http://127.0.0.1:6333')
 COLLECTION = 'qdrant_memory'
@@ -45,6 +47,9 @@ MAX_SEARCH_CHARS = 3300
 SCOPE_TERM = re.compile(r'[a-z0-9][a-z0-9._-]{0,63}\Z')
 MAX_READ_CHARS = 7000
 INTERACTIVE_SECONDS = 29.5
+TENSOR_QUERY_SECONDS = 8
+NEXUS_EMBED_MODEL = 'qwen3-embedding:8b-q4_K_M'
+NEXUS_EMBED_DIGEST = '64b933495768fbd3b87c20583d379728a07471e0c66733a9df87cd1901b3c44b'
 NO_CURRENT_MATCHES = 'No shortlisted passages matched current ops Git content. Check Git directly.'
 NO_HISTORICAL_MATCHES = 'No matching knowledge passages in selected Qdrant origins.'
 SENSITIVE = re.compile(
@@ -110,6 +115,47 @@ def post(url, obj, *, timeout=60):
                   headers={'Content-Type': 'application/json'}, method='POST')
     with urlopen(req, timeout=timeout) as resp:
         return json.load(resp)
+
+
+def nexus_embedding_request(url, payload, *, deadline):
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise HandoffError('Nexus query embedding deadline exceeded')
+    request = Request(url, None if payload is None else json.dumps(payload).encode('utf-8'),
+                      headers={'Content-Type': 'application/json'})
+    opener = build_opener(ProxyHandler({}))
+    with opener.open(request, timeout=remaining if payload is not None else min(2, remaining)) as response:
+        raw = response.read(MAX_RESULT_BYTES + 1)
+    if len(raw) > MAX_RESULT_BYTES:
+        raise HandoffError('Nexus query embedding response exceeded bound')
+    return json.loads(raw)
+
+
+def nexus_query_embed(inputs, url, *, deadline):
+    try:
+        tags = nexus_embedding_request(f'{url}/api/tags', None, deadline=deadline)
+        if not any(model.get('name') == NEXUS_EMBED_MODEL and model.get('digest') == NEXUS_EMBED_DIGEST
+                   for model in tags['models']):
+            raise HandoffError('Nexus query embedding model did not match the verified artifact')
+        result = nexus_embedding_request(f'{url}/api/embed', {
+            'model': NEXUS_EMBED_MODEL, 'input': inputs, 'truncate': False,
+            'options': {'num_ctx': 8192, 'num_thread': 4, 'num_gpu': 0},
+        }, deadline=deadline)
+        vectors = result['embeddings']
+        validate_vectors(vectors, len(inputs))
+        return vectors
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        raise HandoffError('Nexus query embedding unavailable') from None
+
+
+def query_embedding(inputs, *, deadline):
+    fallback_url = os.environ.get('QDRANT_MEMORY_QUERY_FALLBACK_URL')
+    if not fallback_url:
+        return interactive_embed(inputs, deadline=deadline)
+    try:
+        return interactive_embed(inputs, deadline=min(deadline, time.monotonic() + TENSOR_QUERY_SECONDS))
+    except (HandoffError, KeyError):
+        return nexus_query_embed(inputs, fallback_url.rstrip('/'), deadline=deadline)
 
 
 def clean_text(obj, limit):
@@ -307,9 +353,9 @@ def search(args):
             raise GitVerificationUnavailable
 
     # Reserve time for a structured reply even when the embedding is still queued.
-    embedding = interactive_embed([query.strip()], deadline=started + INTERACTIVE_SECONDS - 1)
-    if len(embedding) != 1 or len(embedding[0]) != 4096:
-        raise ValueError('embedding vector did not match qdrant_memory (4096)')
+    embedding = query_embedding([query.strip()], deadline=started + INTERACTIVE_SECONDS - 1)
+    if len(embedding) != 1 or len(embedding[0]) != DIMENSIONS:
+        raise ValueError(f'embedding vector did not match qdrant_memory ({DIMENSIONS})')
     request = {
         'query': embedding[0],
         'limit': 50,
@@ -460,7 +506,7 @@ def search_result(args):
         except EmbeddingQueueTimeout:
             status, value = 'queue_timeout', 'Tensor embedding did not finish within the interactive budget.'
         except HandoffError:
-            status, value = 'embedding_failure', 'Tensor embedding failed or the handoff was unavailable.'
+            status, value = 'embedding_failure', 'Query embedding failed or the configured routes were unavailable.'
         except RetrievalDeadline:
             status, value = 'retrieval_timeout', 'Knowledge search exceeded its interactive deadline.'
         else:
