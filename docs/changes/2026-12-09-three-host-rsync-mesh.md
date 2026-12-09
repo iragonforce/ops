@@ -47,3 +47,19 @@ Local validation: **five isolated tests passed** in a temporary three-host files
 Upgrade requirement: stop **both** old timers before installing either new coordinator; rerun tests on both machines; run a successful baseline cycle before attempting deletions. Event history and backup directories must not be discarded. Do not reactivate the old code after deletion events have been created, or stale files may be resurrected.
 
 This remains an rsync-based best-effort polling mesh, not a conflict-free distributed filesystem.
+
+## Live deletion acceptance — 2026-12-09
+
+The owner upgraded both coordinators together after stopping the prior timers. Deployment reported matching Python engine files and enabled/active Nexus system and Tensor user timers. Each service completed successful bidirectional pull/push cycles in its journal. The owner reran the isolated regression suite on both machines: 5/5 passed per host.
+
+**Three-host live acceptance PASS:** disposable file `rsync-delete-test-20261209T194903-3384571.txt` was:
+1. Created on Tensor → observed present on Tensor, Nexus and Qubit.
+2. Deleted on Qubit → observed absent everywhere.
+3. Recreated on Nexus → observed present everywhere.
+4. Deleted on Nexus → observed absent everywhere.
+5. Recreated on Qubit → observed present everywhere.
+6. Deleted on Tensor → observed absent everywhere.
+
+The test required stable presence/absence across repeated checks. This validates all three machines in the normal running topology, not simultaneous conflicting edits or all failure/recovery modes.
+
+Still pending: real folder deletion/recreation, Qubit↔Tensor test with Nexus timer stopped, long-term offline stale-peer recovery, reboot persistence, and live restore of an archived deletion. Keep journal and snapshot directories intact.
