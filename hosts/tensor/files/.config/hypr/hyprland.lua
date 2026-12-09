@@ -779,3 +779,19 @@ hl.on("window.destroy", function(w)
         ))
     end
 end)
+
+-- BEGIN Keycue Super-key integration
+-- Keycue owns its listener in the independent ~/src/keycue repository.
+-- No HID access or changes to existing keybindings.
+do
+    local path = os.getenv("HOME") .. "/src/keycue/keycue/lua/keycue-events.lua"
+    local file = io.open(path, "r")
+
+    if file then
+        file:close()
+        if _G.__keycue_hook == nil then
+            dofile(path)
+        end
+    end
+end
+-- END Keycue Super-key integration

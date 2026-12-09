@@ -132,6 +132,17 @@ run_in_workspace 5 xppentablet '"$HOME/.local/bin/xppentablet" --background'
 
 sleep 0.5
 
+# BEGIN Keycue overlay startup
+# Separate Quickshell instance; does not replace the existing desktop bar.
+keycue_qml="$HOME/src/keycue/keycue/qml/shell.qml"
+
+if [[ -r "$keycue_qml" ]] && command -v qs >/dev/null 2>&1; then
+  if ! pgrep -u "$USER" -f "qs -p $HOME/src/keycue/keycue/qml/shell\\.qml" >/dev/null 2>&1; then
+    nohup env       KEYCUE_DEMO=0       PYTHONPATH="$HOME/src/keycue${PYTHONPATH:+:$PYTHONPATH}"       /usr/bin/qs -p "$keycue_qml"       >>"$LOGDIR/keycue.log" 2>&1 &
+  fi
+fi
+# END Keycue overlay startup
+
 # Startup apps are suppressed while a GPU lease or standby marker is active.
 # Ultrawide startup: 1 zsh, 2 Obsidian, 3 Zen, 4 Steam, 5 ChatGPT, 6 Hermes.
 if /usr/bin/python3 -B "$HOME/.local/share/tensor-control/gpu-app-restore.py" --startup-admit; then
