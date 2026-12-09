@@ -12,18 +12,18 @@ repo="${OPS_REPO:-$HOME/ops}"
   printf 'Missing source at %s; pull ops first.\n' "$repo" >&2
   exit 1
 }
-[[ -r "$HOME/.ssh/id_ed25519_rsync_mesh" ]] || {
-  printf 'Missing SSH key; complete bootstrap in docs/current/rsync-mesh.md.\n' >&2
-  exit 1
-}
+# SSH identities are loaded from existing Host aliases in ~/.ssh/config.
 
 mkdir -p "$HOME/rsync/.rsync-mesh-conflicts"
-# Fail before enabling a timer if the key cannot authenticate to either host.
-for target in 192.168.1.3 100.103.67.56; do
-  if ! ssh -i "$HOME/.ssh/id_ed25519_rsync_mesh" -o BatchMode=yes \
-       -o StrictHostKeyChecking=yes -o ConnectTimeout=5 \
-       "iragonforce@$target" true; then
-    printf 'SSH preflight failed: %s\n' "$target" >&2
+# Reject installation if existing SSH identities cannot connect over their
+# mandated links (Qubit via Tailscale, Tensor via direct LAN).
+for entry in "tensor 192.168.1.3" "qubit 100.103.67.56"; do
+  read -r peer addr <<< "$entry"
+  if ! ssh -o "HostName=$addr" -o ProxyCommand=none -o ProxyJump=none \
+       -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=5 \
+       "iragonforce@$peer" \
+       'mkdir -p "$HOME/rsync/.rsync-mesh-conflicts" && command -v rsync >/dev/null && test -w "$HOME/rsync"'; then
+    printf 'SSH preflight failed: %s (%s)\n' "$peer" "$addr" >&2
     exit 1
   fi
 done
