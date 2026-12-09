@@ -8,4 +8,6 @@ Executable and manual source are in [minecraft-server revision `ad16671`](https:
 
 The UDP test passed for two clients, stable peer routing, and rejection of an out-of-subnet sender. The native discovery response passed on a test port under the service account. After the switch, systemd verification and guarded installer readback passed. Tensor received the native `1.26.70` LAN card with protocol `2259` and online authentication enabled. Bedrock stayed healthy with the same container ID, start time and restart count. No host reboot was performed.
 
+The owner relaunched Minecraft on Xbox, selected Serega Craft from the LAN list and confirmed the world loaded. Bedrock logged a fresh spawn at 01:14 EST and one player was online at the follow-up check.
+
 To restore the former listener, move only `/etc/systemd/system/nethernet-proxy.service.d/bedrock-lan-relay.conf` out of the systemd drop-in directory after checking its manifest digest. Run `systemctl daemon-reload` and restart `nethernet-proxy.service`. The original proxy binary, unit and config remain installed. Verify UDP 7551 and leave the Bedrock service running. The former proxy is expected to reproduce the `1.26.70` LAN join failure.
