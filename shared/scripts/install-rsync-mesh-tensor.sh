@@ -14,9 +14,11 @@ source_script="$repo/shared/scripts/rsync-mesh-sync.sh"
   exit 1
 }
 # SSH identities are loaded from existing Host aliases in ~/.ssh/config.
+# Preflight ignores SSH_AUTH_SOCK because the unattended systemd service
+# cannot assume an interactive agent is available.
 
 mkdir -p "$HOME/rsync/.rsync-mesh-conflicts"
-if ! ssh -o HostName=100.103.67.56 \
+if ! env -u SSH_AUTH_SOCK -u SSH_ASKPASS ssh -o HostName=100.103.67.56 \
     -o ProxyCommand=none -o ProxyJump=none \
     -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=5 \
     iragonforce@qubit \
