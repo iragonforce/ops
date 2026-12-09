@@ -1,6 +1,6 @@
 # Current infrastructure facts
 
-Three-host [rsync mesh](rsync-mesh.md): Nexus↔Tensor (LAN), Nexus↔Qubit (Tailscale), Tensor↔Qubit (Tailscale). Original file replication is deployed and nine copies were verified on 2026-12-09. The new deletion/recreation journal is committed but **not yet deployed or physically tested**; see the upgrade procedure before deleting synced files.
+Three-host [rsync mesh](rsync-mesh.md): Nexus↔Tensor (LAN), Nexus↔Qubit (Tailscale), Tensor↔Qubit (Tailscale). Original file replication is deployed and nine copies were verified on 2026-12-09. Deletion/recreation journals are now deployed on both Linux coordinators, and a six-transition, three-host live test passed on 2026-12-09. Offline recovery, reboot persistence and concurrent-edit conflicts remain unverified.
 
 Verified 2026-11-06 unless marked otherwise. Task-specific physical acceptance remains separate.
 
