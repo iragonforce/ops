@@ -1,5 +1,7 @@
 # Current infrastructure facts
 
+Pending deployment: [three-host rsync mesh](rsync-mesh.md) — Nexus↔Tensor (LAN), Nexus↔Qubit (Tailscale), Tensor↔Qubit (Tailscale). Do not treat this as deployed until the host acceptance tests pass.
+
 Verified 2026-11-06 unless marked otherwise. Task-specific physical acceptance remains separate.
 
 | Host | Role | Agent state | Access |
