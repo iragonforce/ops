@@ -8520,8 +8520,9 @@
       "target": "/srv/containers/compose/minecraft-bedrock/compose.yaml",
       "source": "hosts/nexus/files/srv/containers/compose/minecraft-bedrock/compose.yaml",
       "baseline_sha256": "0390f1472eec090c59ff187d291402e12c671f4c75414f3afe0c33187626a322",
+      "deployed_sha256": "873f4f7e06afa7ae04e640422fbf0c875de60e439860a9473b2c0a0581025b27",
       "mode": 384,
-      "deployed": false,
+      "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest"
     },
     {

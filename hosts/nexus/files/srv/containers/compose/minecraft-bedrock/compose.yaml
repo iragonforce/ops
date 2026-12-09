@@ -14,6 +14,8 @@ services:
     env_file:
     - path: /etc/nexus/secrets/minecraft-bedrock/minecraft-bedrock.env
       format: raw
+    environment:
+      VERSION: "1.26.70.3"
     volumes:
     - type: bind
       source: /srv/containers/data/minecraft-server
