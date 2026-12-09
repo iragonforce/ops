@@ -22,8 +22,8 @@ else
   git -C "$HOME/ops" worktree add --detach "$HOME/ops-rsync-mesh" origin/consolidate
 fi
 mkdir -p "$HOME/rsync/.rsync-mesh-conflicts"
-ssh iragonforce@192.168.1.3 'mkdir -p "$HOME/rsync/.rsync-mesh-conflicts"'
-ssh iragonforce@100.103.67.56 'mkdir -p "$HOME/rsync/.rsync-mesh-conflicts"'
+ssh -o HostName=192.168.1.3 -o ProxyCommand=none -o ProxyJump=none tensor 'mkdir -p "$HOME/rsync/.rsync-mesh-conflicts"'
+ssh -o HostName=100.103.67.56 -o ProxyCommand=none -o ProxyJump=none qubit 'mkdir -p "$HOME/rsync/.rsync-mesh-conflicts"'
 ```
 
 On **Tensor** (as iragonforce), do the same:
@@ -42,26 +42,26 @@ On Qubit, verify that **System Settings → General → Sharing → Remote Login
 
 The isolated `~/ops-rsync-mesh` worktree is for installation only. Do not store shared transfer data there; it remains in `~/rsync`.
 
-## Step 2: authorize two dedicated SSH keys
+## Step 2: verify the existing SSH identities (no new keys)
 
-On **Nexus**, create a dedicated key and authorize it on **both Tensor and Qubit**:
+Use the identities already configured for the `Host tensor` and `Host qubit` aliases in each Linux machine's `~/.ssh/config`. The mesh explicitly overrides the **destination address** and disables `ProxyCommand` / `ProxyJump` while preserving each alias's existing `IdentityFile`, `UserKnownHostsFile`, and `HostKeyAlias`.
 
-```bash
-install -d -m 700 "$HOME/.ssh"
-test -f "$HOME/.ssh/id_ed25519_rsync_mesh" || ssh-keygen -t ed25519 -N '' -f "$HOME/.ssh/id_ed25519_rsync_mesh" -C nexus-rsync-mesh
-ssh-copy-id -i "$HOME/.ssh/id_ed25519_rsync_mesh.pub" iragonforce@192.168.1.3
-ssh-copy-id -i "$HOME/.ssh/id_ed25519_rsync_mesh.pub" iragonforce@100.103.67.56
-```
+This is essential because Qubit's existing convenience `ProxyCommand` can choose `192.168.1.4`, `192.168.1.5`, or `100.103.67.56`. The mesh must **never** fall back to LAN for Qubit.
 
-On **Tensor**, create a separate key and authorize it on **Qubit**:
+On **Nexus**, check the identities that SSH will select:
 
 ```bash
-install -d -m 700 "$HOME/.ssh"
-test -f "$HOME/.ssh/id_ed25519_rsync_mesh" || ssh-keygen -t ed25519 -N '' -f "$HOME/.ssh/id_ed25519_rsync_mesh" -C tensor-rsync-mesh
-ssh-copy-id -i "$HOME/.ssh/id_ed25519_rsync_mesh.pub" iragonforce@100.103.67.56
+ssh -G -o HostName=192.168.1.3 -o ProxyCommand=none -o ProxyJump=none tensor | grep -Ei '^(hostname|identityfile|hostkeyalias|proxycommand|proxyjump) '
+ssh -G -o HostName=100.103.67.56 -o ProxyCommand=none -o ProxyJump=none qubit | grep -Ei '^(hostname|identityfile|hostkeyalias|proxycommand|proxyjump) '
 ```
 
-Use existing SSH authentication to authorize the keys. If `ssh-copy-id` is unavailable on a host, append its `*.pub` contents manually to the destination's `~/.ssh/authorized_keys` with directory permission `700` and file permission `600`. Never put private keys, authentication information, or the synced files in Git.
+On **Tensor**, check the direct Qubit identity:
+
+```bash
+ssh -G -o HostName=100.103.67.56 -o ProxyCommand=none -o ProxyJump=none qubit | grep -Ei '^(hostname|identityfile|hostkeyalias|proxycommand|proxyjump) '
+```
+
+These commands show key **paths**, not private key contents. Confirm the selected existing identities are authorized on the destination. If SSH reports an unknown host key, verify the fingerprint against the target machine before adding it to known_hosts. Existing key files and SSH configuration are otherwise unchanged. No `ssh-keygen` or `ssh-copy-id` is required when the existing keys already authenticate without prompting.
 
 ## Step 3: inspect planned changes, then install
 
@@ -80,7 +80,7 @@ OPS_REPO="$HOME/ops-rsync-mesh" bash "$HOME/ops-rsync-mesh/shared/scripts/instal
 sudo loginctl enable-linger iragonforce
 ```
 
-Nexus uses a **system** `rsync-mesh.timer`. Tensor uses a **user** `rsync-mesh.timer`, plus lingering so the user service can run when not logged in. The script checks routing on each cycle and refuses to use nonconforming interfaces. Both timers recheck five seconds after each completed service run, subject to service execution time.
+Nexus uses a **system** `rsync-mesh.timer`. Tensor uses a **user** `rsync-mesh.timer`, plus lingering so the user service can run when not logged in. The script checks routing on each cycle, pins SSH to each prescribed IP address, and disables the existing SSH proxy fallback. It refuses to use nonconforming interfaces. Both timers recheck five seconds after each completed service run, subject to service execution time.
 
 ## Step 4: verify each leg
 
@@ -127,7 +127,7 @@ rm -f "$HOME/.config/systemd/user/rsync-mesh."{service,timer} "$HOME/.local/bin/
 systemctl --user daemon-reload
 ```
 
-Keep the three `~/rsync` folders and conflict backups. Revoke the dedicated public keys from the SSH servers for permanent retirement. Do not disable lingering if other user services depend on it.
+Keep the three `~/rsync` folders and conflict backups. The existing SSH identities remain untouched. Do not disable lingering if other user services depend on it.
 
 ## Verification status
 
