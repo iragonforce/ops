@@ -8527,6 +8527,17 @@
     },
     {
       "host": "nexus",
+      "target": "/etc/systemd/system/nethernet-proxy.service.d/bedrock-lan-relay.conf",
+      "source": "hosts/nexus/files/etc/systemd/system/nethernet-proxy.service.d/bedrock-lan-relay.conf",
+      "baseline_sha256": null,
+      "allow_create": true,
+      "mode": 420,
+      "deployed": true,
+      "deployed_sha256": "683b5b5daa4f4ecf42466db98873db95747d0167c7e6e9c49ddfae50ec836d08",
+      "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest"
+    },
+    {
+      "host": "nexus",
       "target": "/srv/containers/compose/monitoring/compose.yaml",
       "source": "hosts/nexus/files/srv/containers/compose/monitoring/compose.yaml",
       "baseline_sha256": "cd6ec39fdc099093ffa3f985687dd0ac26982f918ae9b0889af2640bb256e7b3",
