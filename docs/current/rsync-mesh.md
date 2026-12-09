@@ -167,5 +167,6 @@ Keep the three `~/rsync` folders, conflict backups, replicated event journals an
 
 - Repo source and deployment guides: committed to `consolidate`.
 - Original (no-deletion) version: physical installation and all nine file copies were verified by the owner on 2026-12-09.
-- Deletion-aware revision: isolated Python integration tests pass; deployment and real-file deletion/recreation tests are **pending**.
-- Do not mark this live until the six directional transfers and a Nexus-offline Tensor↔Qubit test pass.
+- Deletion-aware revision: **deployed** on Nexus (systemd system timer) and Tensor (systemd user timer). Both active/enabled; installed Python engines compared equal to the committed sources. Five isolated regression tests passed on each host.
+- **Live acceptance on 2026-12-09:** a uniquely named disposable file was created on Tensor, deleted from Qubit, recreated on Nexus, deleted from Nexus, recreated on Qubit, and deleted from Tensor. All six transitions converged on all three hosts, with three copies present or absent as expected. The final test file was absent on all hosts. The user supplied the successful output.
+- **Remaining checks:** test folder deletion and recreation live; verify Tensor↔Qubit directly with Nexus's timer stopped; confirm offline recovery after a prolonged disconnect, conflicting simultaneous edits, reboot persistence and archive restoration.
