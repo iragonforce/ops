@@ -30,3 +30,20 @@ Set up folders and peer SSH keys; install and verify each timer on the correspon
 The owner already has host-specific SSH identities configured. Source and installers were updated to use the existing `tensor` and `qubit` SSH aliases rather than demanding `id_ed25519_rsync_mesh` or adding authorized keys. Each connection overrides `HostName` with its required endpoint and sets `ProxyCommand=none` and `ProxyJump=none` to bypass Qubit's convenience proxy that can prefer LAN. Host-specific identity selection and known-host checks remain effective.
 
 Updated tests assert the forced transport and use of aliases. **These updated tests have been committed but must be rerun on Nexus and Tensor before installation.** Live peer authentication, route enforcement, and transfers are still pending.
+
+## Deletion propagation extension — 2026-12-09
+
+The first production installation completed successfully on Nexus and Tensor. The owner verified all nine file copies (three original test files across three machines). Deletion propagation was subsequently requested.
+
+Source changes:
+- `shared/scripts/rsync-mesh-engine.py`: persistent per-host observation snapshots, replicated immutable delete/revive events, safe path validation, deterministic event ordering, recovery archives and deletion-before-data reconciliation.
+- `shared/scripts/rsync-mesh-sync.sh`: stable Bash entrypoint to the new Python engine.
+- Installers now copy both components and stop the local legacy timer before replacement.
+- `shared/tests/test_rsync_mesh_engine.py` tests file deletion, re-creation, folder deletion, folder re-creation, offline peer recovery and direct Tensor–Qubit operation using real local rsync with mocked SSH.
+- The shell regression entrypoint executes syntax checks and the integration suite.
+
+Local validation: **five isolated tests passed** in a temporary three-host filesystem simulation. Production deletion-mode upgrade, concurrent-host interactions, SSH-linked file deletion, power-loss recovery and restart persistence are **not verified**. The previous live version did not propagate deletions and remains in service until the owner deploys this change.
+
+Upgrade requirement: stop **both** old timers before installing either new coordinator; rerun tests on both machines; run a successful baseline cycle before attempting deletions. Event history and backup directories must not be discarded. Do not reactivate the old code after deletion events have been created, or stale files may be resurrected.
+
+This remains an rsync-based best-effort polling mesh, not a conflict-free distributed filesystem.
