@@ -9594,8 +9594,8 @@
       "purpose": "Configuration or supporting source; see Git-owned file for exact contents.",
       "potential_duplicates": [],
       "ownership": {
-        "repository": "iragonforce/ops",
-        "source": "hosts/tensor/files/.config/hypr/hyprland.lua"
+        "repository": "iragonforce/tensor",
+        "source": "user/.config/hypr/hyprland.lua"
       }
     },
     {
@@ -9923,8 +9923,8 @@
       "purpose": "Configuration or supporting source; see Git-owned file for exact contents.",
       "potential_duplicates": [],
       "ownership": {
-        "repository": "iragonforce/ops",
-        "source": "hosts/tensor/files/.config/hypr/scripts/session-start.sh"
+        "repository": "iragonforce/tensor",
+        "source": "user/.config/hypr/scripts/session-start.sh"
       }
     },
     {

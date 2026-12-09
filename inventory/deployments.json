@@ -4383,15 +4383,6 @@
     },
     {
       "host": "tensor",
-      "target": "/home/iragonforce/.config/hypr/hyprland.lua",
-      "source": "hosts/tensor/files/.config/hypr/hyprland.lua",
-      "baseline_sha256": "97d41dc0dccdaa087a6252d20739abe1a74cc1fc000beaacfda99ecacba32e77",
-      "mode": 420,
-      "deployed": false,
-      "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest"
-    },
-    {
-      "host": "tensor",
       "target": "/home/iragonforce/.config/hypr/hyprlock.conf",
       "source": "hosts/tensor/files/.config/hypr/hyprlock.conf",
       "baseline_sha256": "c1a40c47a7d408bb33c9f55e304e75dd9c8a7de903526cabedac1b944a00c164",
@@ -4508,20 +4499,6 @@
       "group": "scripts-extra",
       "help_added": true,
       "deployed_sha256": "2be785a9554c6c31851fb66a584d22cb8f359918df279f1fa08e4810b9d60e90",
-      "verified_at": "2026-11-06"
-    },
-    {
-      "host": "tensor",
-      "target": "/home/iragonforce/.config/hypr/scripts/session-start.sh",
-      "source": "hosts/tensor/files/.config/hypr/scripts/session-start.sh",
-      "baseline_sha256": "515dd1740be32078f73923cea51168acab5b120199acf4ef060132ce7140767f",
-      "mode": 493,
-      "deployed": true,
-      "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
-      "purpose": "Run the existing host-specific Hyprland session startup integration.",
-      "group": "scripts-extra",
-      "help_added": true,
-      "deployed_sha256": "339a2681e5c4b3a3e9aa5af482d76bccdb99678828e3b12b31bb1a46dff60985",
       "verified_at": "2026-11-06"
     },
     {
