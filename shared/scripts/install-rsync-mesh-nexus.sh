@@ -30,6 +30,11 @@ for entry in "tensor 192.168.1.3" "qubit 100.103.67.56"; do
   fi
 done
 
+# Prevent an older timer run from reintroducing deleted files during upgrade.
+sudo systemctl stop rsync-mesh.timer || true
+sudo systemctl stop rsync-mesh.service || true
+sudo install -D -m 0755 "$repo/shared/scripts/rsync-mesh-engine.py" \
+  /usr/local/libexec/rsync-mesh-engine.py
 sudo install -D -m 0755 "$repo/shared/scripts/rsync-mesh-sync.sh" \
   /usr/local/libexec/rsync-mesh-sync
 sudo install -D -m 0644 \
