@@ -1,0 +1,15 @@
+[Unit]
+Description=Nexus three-host rsync mesh (LAN Tensor, Tailscale Qubit)
+Wants=network-online.target
+After=network-online.target tailscaled.service
+
+[Service]
+Type=oneshot
+User=iragonforce
+Group=iragonforce
+Environment=HOME=/home/iragonforce
+ExecStart=/usr/local/libexec/rsync-mesh-sync
+TimeoutStartSec=10min
+NoNewPrivileges=true
+PrivateTmp=true
+UMask=0077
