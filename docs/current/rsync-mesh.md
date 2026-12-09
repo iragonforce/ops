@@ -111,10 +111,31 @@ systemctl --user status rsync-mesh.timer
 journalctl --user -u rsync-mesh.service -n 60 --no-pager
 ```
 
+## Deletion propagation upgrade (2026-12-09)
+
+The deletion-aware implementation is in `shared/scripts/rsync-mesh-engine.py`, invoked through the existing `rsync-mesh-sync.sh` entrypoint. Both Linux hosts need the **same revision** before their timers resume. Never add bare `--delete` to a bidirectional rsync command.
+
+1. On **both** Nexus and Tensor, fetch `consolidate` and update their detached `~/ops-rsync-mesh` worktrees. Run `bash ~/ops-rsync-mesh/shared/tests/test_rsync_mesh.sh` on each. It checks real local rsync operations in isolated test directories, but does **not** test the production SSH links.
+2. Stop **both** old timers/services before installing either replacement. From Tensor, stop the Tensor user timer with `systemctl --user stop rsync-mesh.timer rsync-mesh.service`; on Nexus run `sudo systemctl stop rsync-mesh.timer rsync-mesh.service`. Keep both stopped while the upgrade is in progress.
+3. Deploy both scripts and the Python engine with the existing installers, `OPS_REPO=~/ops-rsync-mesh bash ~/ops-rsync-mesh/shared/scripts/install-rsync-mesh-{nexus,tensor}.sh` on their respective hosts. These installers stop their local service before copying the new engine and wrapper and enable it after installation.
+4. Let both coordinators complete at least one successful sync **before testing deletion**. This creates the baseline per-host inventories under `~/.local/state/rsync-mesh`.
+5. Test with a uniquely named disposable file and folder. Verify file deletion and folder deletion on each host propagate to both others, and that re-creating a deleted filename propagates again. Repeat Tensor↔Qubit with Nexus's timer temporarily stopped; check `journalctl` for journal errors.
+
+### How deletion works
+
+- Each coordinator records per-host observations and an immutable file/folder event journal under `~/rsync/.rsync-mesh-events/`, replicated across all reachable hosts using rsync.
+- The journal carries **deletions and recreations**. Rejoining peers retrieve it before data transfer, so stale offline copies cannot silently resurrect previously deleted data.
+- When a deletion is observed, each available copy is **moved** (not unlinked) into its host's `~/rsync/.rsync-mesh-conflicts/deleted/<event-id>/...` as a recovery archive. These archives and the journal are excluded from regular data transfers.
+- Journal and snapshot history must be retained. Do **not** manually remove `.rsync-mesh-events` or `~/.local/state/rsync-mesh`; doing so can break deletion detection or cause stale file resurrection.
+- An initial successful observation is required: items deleted before a host's first deletion-aware inventory may not be recognized as deletions.
+- This is a best-effort polling mesh. Concurrent updates, deletes and recreations on different machines can still conflict, even with deterministic event ordering and archives. Do not use this for databases or actively shared mutable repositories.
+- Archives and append-only event files accumulate; do not automate pruning until a documented retention policy and offline-host acknowledgments are implemented.
+- Upgrading only one coordinator while the old version runs on the other can cause file resurrection. Never mix versions during activation.
+
 ### Safety limits
 
-- No `--delete`: deleting or renaming a file on one host does not remove it elsewhere. Old names can reappear from another host.
-- `--update`: newer destination files are not overwritten by older ones. Replaced versions are saved under the receiving host's hidden `~/rsync/.rsync-mesh-conflicts/` directory, excluded from syncing. Backups accumulate and require separate periodic review.
+- File and directory deletion now propagates, after the initial deletion-aware baseline has been captured. There is **no** global `--delete` flag; deletion events explicitly identify affected paths.
+- `--update`: newer destination files are not overwritten by older ones. Replaced versions and deletion archives are saved under the receiving host's hidden `~/rsync/.rsync-mesh-conflicts/` directory. Backups accumulate and require separate periodic review.
 - Rsync is **not conflict-free three-way merge**: equal timestamps with different content and simultaneous modifications can cause unexpected choices. Backups reduce loss risk, but do not guarantee recovery of every racing write. Use unique file names for transfers.
 - For very large or long-running writes, write the file outside `~/rsync`, then move it into the folder only when complete.
 - Tailscale and normal SSH must already be working, and `rsync` must be available on all three hosts. No firewall rule opens new public SSH access.
@@ -140,10 +161,11 @@ rm -f "$HOME/.config/systemd/user/rsync-mesh."{service,timer} "$HOME/.local/bin/
 systemctl --user daemon-reload
 ```
 
-Keep the three `~/rsync` folders and conflict backups. The existing SSH identities remain untouched. Do not disable lingering if other user services depend on it.
+Keep the three `~/rsync` folders, conflict backups, replicated event journals and per-coordinator observation snapshots. Do not reactivate the old rsync script without reviewing journaled deletions, because it could resurrect stale copies. The existing SSH identities remain untouched. Do not disable lingering if other user services depend on it.
 
 ## Verification status
 
 - Repo source and deployment guides: committed to `consolidate`.
-- Physical installation, network route checks, key authentication, conflict behavior, reboot persistence and real replication: **not verified on hosts**.
+- Original (no-deletion) version: physical installation and all nine file copies were verified by the owner on 2026-12-09.
+- Deletion-aware revision: isolated Python integration tests pass; deployment and real-file deletion/recreation tests are **pending**.
 - Do not mark this live until the six directional transfers and a Nexus-offline Tensor↔Qubit test pass.
