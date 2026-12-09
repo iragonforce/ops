@@ -1,60 +1,101 @@
-# Three-host rsync mesh — deployment pending
+# Three-machine rsync mesh — deployment pending
 
-Owner: `iragonforce`. Coordinator: **nexus** (Debian). Shared folder: `~/rsync`.
+Owner: `iragonforce`. All three machines share `~/rsync`. **All three pairs sync bidirectionally** using SSH/rsync, without a separate daemon or any public ports.
 
-| Host | Folder | Transport from Nexus |
-|---|---|---|
-| Nexus | `/home/iragonforce/rsync` | Coordinator |
-| Tensor | `/home/iragonforce/rsync` | LAN SSH to `192.168.1.3` from `192.168.1.2` |
-| Qubit | `/Users/iragonforce/rsync` | Tailscale SSH to `100.103.67.56` via `tailscale0` |
+| Pair | Coordinator | Remote SSH address | Transport |
+|---|---|---|---|
+| Nexus ↔ Tensor | Nexus | `192.168.1.3` | Direct LAN, source `192.168.1.2` |
+| Nexus ↔ Qubit | Nexus | `100.103.67.56` | Tailscale only |
+| Tensor ↔ Qubit | Tensor | `100.103.67.56` | Tailscale only |
 
-The Nexus systemd timer pulls from each reachable host, then pushes to each whose pull succeeded. A new cycle starts approximately five seconds after the previous finishes. No agent or background rsync daemon is installed on Tensor or Qubit.
+Paths: Nexus and Tensor `/home/iragonforce/rsync`; Qubit `/Users/iragonforce/rsync`. Both Linux hosts coordinate the links shown above. Qubit only needs SSH access and the bundled macOS `rsync`, not a polling service. A file on any one machine reaches both others, even when Nexus is temporarily offline **provided Tensor and Qubit are online**. When Nexus comes back, it catches up through the two remaining connections.
 
-## Bootstrap on Nexus (as iragonforce)
+## Step 1: prepare folders and pull ops
 
-1. Pull source, create the three folders. SSH access to both peers must already work (enable macOS Remote Login if necessary):
+On **Nexus** (as iragonforce):
 
-   ```bash
-   git -C "$HOME/ops" pull --ff-only
-   mkdir -p "$HOME/rsync/.rsync-mesh-conflicts"
-   ssh iragonforce@192.168.1.3 'mkdir -p "$HOME/rsync/.rsync-mesh-conflicts"'
-   ssh iragonforce@100.103.67.56 'mkdir -p "$HOME/rsync/.rsync-mesh-conflicts"'
-   ```
+```bash
+git -C "$HOME/ops" pull --ff-only
+mkdir -p "$HOME/rsync/.rsync-mesh-conflicts"
+ssh iragonforce@192.168.1.3 'mkdir -p "$HOME/rsync/.rsync-mesh-conflicts"'
+ssh iragonforce@100.103.67.56 'mkdir -p "$HOME/rsync/.rsync-mesh-conflicts"'
+```
 
-2. Generate a **dedicated unattended SSH key** on Nexus and authorize it on both peers. Authentication prompts may appear; verify the SSH host-key fingerprints before accepting first connections. **Never commit the private or public key into ops.**
+On **Tensor** (as iragonforce):
 
-   ```bash
-   install -d -m 700 "$HOME/.ssh"
-   test -f "$HOME/.ssh/id_ed25519_rsync_mesh" || ssh-keygen -t ed25519 -N '' -f "$HOME/.ssh/id_ed25519_rsync_mesh" -C nexus-rsync-mesh
-   ssh-copy-id -i "$HOME/.ssh/id_ed25519_rsync_mesh.pub" iragonforce@192.168.1.3
-   ssh-copy-id -i "$HOME/.ssh/id_ed25519_rsync_mesh.pub" iragonforce@100.103.67.56
-   ```
+```bash
+git -C "$HOME/ops" pull --ff-only
+mkdir -p "$HOME/rsync/.rsync-mesh-conflicts"
+```
 
-3. Preview and install the timer:
+On Qubit, verify that **System Settings → General → Sharing → Remote Login** permits the `iragonforce` account. Verify `rsync --version` locally. If SSH host keys are unknown, validate the reported fingerprints independently before accepting.
 
-   ```bash
-   bash "$HOME/ops/shared/scripts/rsync-mesh-sync.sh" --dry-run
-   bash "$HOME/ops/shared/scripts/install-rsync-mesh-nexus.sh"
-   ```
+## Step 2: authorize two dedicated SSH keys
 
-4. Test with one uniquely named file dropped in each machine's `~/rsync`, confirm that each appears on the other two, then inspect:
+On **Nexus**, create a dedicated key and authorize it on **both Tensor and Qubit**:
 
-   ```bash
-   systemctl status rsync-mesh.timer
-   journalctl -u rsync-mesh.service -n 60 --no-pager
-   ```
+```bash
+install -d -m 700 "$HOME/.ssh"
+test -f "$HOME/.ssh/id_ed25519_rsync_mesh" || ssh-keygen -t ed25519 -N '' -f "$HOME/.ssh/id_ed25519_rsync_mesh" -C nexus-rsync-mesh
+ssh-copy-id -i "$HOME/.ssh/id_ed25519_rsync_mesh.pub" iragonforce@192.168.1.3
+ssh-copy-id -i "$HOME/.ssh/id_ed25519_rsync_mesh.pub" iragonforce@100.103.67.56
+```
 
-## Semantics and safeguards
+On **Tensor**, create a separate key and authorize it on **Qubit**:
 
-- **No deletion propagation:** deleting a file on one machine is not a way to delete it everywhere; another copy can bring it back.
-- **Newest mtime generally wins:** rsync `--update` avoids overwriting a newer destination. When an existing destination file is replaced, its older version is backed up under `~/rsync/.rsync-mesh-conflicts/` on that machine. That folder is excluded from transfer.
-- **Conflicts:** simultaneous edits, unsynchronized system clocks, and different contents with identical size/mtime may not converge as expected. This is suited for drop-folder transfer, not conflict-free collaboration. Use the existing Syncthing deployment if automatic deletion propagation or robust conflict tracking is required.
-- **In-progress writes:** the service may copy a file while it is being written. For large files, write outside `~/rsync` and move the finished file into it.
-- **Network isolation:** Tensor's SSH connection is refused by the script unless the route is direct LAN with Nexus source `192.168.1.2`. Qubit requires `tailscale0`. Routes are checked on every cycle.
-- **Offline hosts:** unreachable peers are skipped; next timer cycle retries. The script uses SSH BatchMode and strict host-key verification.
-- **Secrets:** never put secrets in `~/rsync`. The unattended SSH private key resides only on Nexus at `~/.ssh/id_ed25519_rsync_mesh`.
+```bash
+install -d -m 700 "$HOME/.ssh"
+test -f "$HOME/.ssh/id_ed25519_rsync_mesh" || ssh-keygen -t ed25519 -N '' -f "$HOME/.ssh/id_ed25519_rsync_mesh" -C tensor-rsync-mesh
+ssh-copy-id -i "$HOME/.ssh/id_ed25519_rsync_mesh.pub" iragonforce@100.103.67.56
+```
 
-## Rollback
+Use existing SSH authentication to authorize the keys. If `ssh-copy-id` is unavailable on a host, append its `*.pub` contents manually to the destination's `~/.ssh/authorized_keys` with directory permission `700` and file permission `600`. Never put private keys, authentication information, or the synced files in Git.
+
+## Step 3: inspect planned changes, then install
+
+On **Nexus**:
+
+```bash
+bash "$HOME/ops/shared/scripts/rsync-mesh-sync.sh" --dry-run
+bash "$HOME/ops/shared/scripts/install-rsync-mesh-nexus.sh"
+```
+
+On **Tensor**:
+
+```bash
+bash "$HOME/ops/shared/scripts/rsync-mesh-sync.sh" --dry-run
+bash "$HOME/ops/shared/scripts/install-rsync-mesh-tensor.sh"
+sudo loginctl enable-linger iragonforce
+```
+
+Nexus uses a **system** `rsync-mesh.timer`. Tensor uses a **user** `rsync-mesh.timer`, plus lingering so the user service can run when not logged in. The script checks routing on each cycle and refuses to use nonconforming interfaces. Both timers recheck five seconds after each completed service run, subject to service execution time.
+
+## Step 4: verify each leg
+
+1. Create three unique filenames, one in each local `~/rsync`.
+2. Wait for both timers to run and verify that **each file exists on all three hosts**, including Tensor ↔ Qubit when Nexus's timer is stopped.
+3. Inspect services:
+
+```bash
+# Nexus:
+systemctl status rsync-mesh.timer
+journalctl -u rsync-mesh.service -n 60 --no-pager
+
+# Tensor:
+systemctl --user status rsync-mesh.timer
+journalctl --user -u rsync-mesh.service -n 60 --no-pager
+```
+
+### Safety limits
+
+- No `--delete`: deleting or renaming a file on one host does not remove it elsewhere. Old names can reappear from another host.
+- `--update`: newer destination files are not overwritten by older ones. Replaced versions are saved under the receiving host's hidden `~/rsync/.rsync-mesh-conflicts/` directory, excluded from syncing. Backups accumulate and require separate periodic review.
+- Rsync is **not conflict-free three-way merge**: equal timestamps with different content and simultaneous modifications can cause unexpected choices. Backups reduce loss risk, but do not guarantee recovery of every racing write. Use unique file names for transfers.
+- For very large or long-running writes, write the file outside `~/rsync`, then move it into the folder only when complete.
+- Tailscale and normal SSH must already be working, and `rsync` must be available on all three hosts. No firewall rule opens new public SSH access.
+- Tensor/Nexus transport enforcement is performed by `ip route get`: direct LAN to Tensor, `tailscale0` to Qubit. Network topology may need revalidation if addresses or interfaces change.
+
+### Rollback (preserves data)
 
 On Nexus:
 
@@ -65,9 +106,19 @@ sudo rm -f /etc/systemd/system/rsync-mesh.{service,timer} /usr/local/libexec/rsy
 sudo systemctl daemon-reload
 ```
 
-This intentionally retains the three `~/rsync` directories and conflict backups. Revoke the dedicated public key on peers if decommissioning permanently.
+On Tensor:
+
+```bash
+systemctl --user disable --now rsync-mesh.timer
+systemctl --user stop rsync-mesh.service
+rm -f "$HOME/.config/systemd/user/rsync-mesh."{service,timer} "$HOME/.local/bin/rsync-mesh-sync"
+systemctl --user daemon-reload
+```
+
+Keep the three `~/rsync` folders and conflict backups. Revoke the dedicated public keys from the SSH servers for permanent retirement. Do not disable lingering if other user services depend on it.
 
 ## Verification status
 
-- Bash syntax, systemd unit syntax, and mocked two-pull/two-push ordering: **passed locally**.
-- Real-machine SSH authorization, LAN/Tailscale routing, reboot persistence, bidirectional transfers, backup retention and throughput: **pending physical verification**.
+- Repo source and deployment guides: committed to `consolidate`.
+- Physical installation, network route checks, key authentication, conflict behavior, reboot persistence and real replication: **not verified on hosts**.
+- Do not mark this live until the six directional transfers and a Nexus-offline Tensor↔Qubit test pass.
