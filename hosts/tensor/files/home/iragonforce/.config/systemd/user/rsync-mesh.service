@@ -1,0 +1,11 @@
+[Unit]
+Description=Tensor-to-Qubit direct Tailscale rsync mesh
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/rsync-mesh-sync
+TimeoutStartSec=10min
+NoNewPrivileges=true
+UMask=0077
