@@ -13,16 +13,14 @@ source_script="$repo/shared/scripts/rsync-mesh-sync.sh"
   printf 'Missing %s; pull ops first.\n' "$source_script" >&2
   exit 1
 }
-[[ -r "$HOME/.ssh/id_ed25519_rsync_mesh" ]] || {
-  printf 'Missing dedicated SSH key; see docs/current/rsync-mesh.md\n' >&2
-  exit 1
-}
+# SSH identities are loaded from existing Host aliases in ~/.ssh/config.
 
 mkdir -p "$HOME/rsync/.rsync-mesh-conflicts"
-if ! ssh -i "$HOME/.ssh/id_ed25519_rsync_mesh" \
+if ! ssh -o HostName=100.103.67.56 \
+    -o ProxyCommand=none -o ProxyJump=none \
     -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=5 \
-    iragonforce@100.103.67.56 \
-    'test -d "$HOME/rsync/.rsync-mesh-conflicts" && command -v rsync >/dev/null'; then
+    iragonforce@qubit \
+    'mkdir -p "$HOME/rsync/.rsync-mesh-conflicts" && command -v rsync >/dev/null && test -w "$HOME/rsync"'; then
   printf 'Qubit remote prerequisite check failed.\n' >&2
   exit 1
 fi
