@@ -1,0 +1,11 @@
+[Unit]
+Description=Check Tensor-Qubit direct sync every five seconds
+
+[Timer]
+OnBootSec=20s
+OnUnitInactiveSec=5s
+AccuracySec=1s
+Unit=rsync-mesh.service
+
+[Install]
+WantedBy=timers.target
