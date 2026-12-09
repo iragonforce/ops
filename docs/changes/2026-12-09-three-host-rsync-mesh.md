@@ -63,3 +63,16 @@ The owner upgraded both coordinators together after stopping the prior timers. D
 The test required stable presence/absence across repeated checks. This validates all three machines in the normal running topology, not simultaneous conflicting edits or all failure/recovery modes.
 
 Still pending: real folder deletion/recreation, Qubit↔Tensor test with Nexus timer stopped, long-term offline stale-peer recovery, reboot persistence, and live restore of an archived deletion. Keep journal and snapshot directories intact.
+
+## Tensor–Qubit direct-link isolation acceptance — 2026-12-09
+
+The owner temporarily stopped the Nexus systemd timer and service and verified both inactive, then performed live tests over the direct Tensor–Qubit Tailscale connection:
+
+1. Created a disposable file on Tensor → appeared on Qubit (**PASS**).
+2. Deleted it on Qubit → deletion propagated to Tensor (**PASS**).
+3. Created a disposable file on Qubit → appeared on Tensor (**PASS**).
+4. Deleted it on Tensor → deletion propagated to Qubit (**PASS**).
+
+Nexus's synchronization timer and service were restarted by the test's cleanup trap (**PASS**). This validates independent bidirectional replication and deletion between Tensor and Qubit while the Nexus coordinator is stopped; Nexus itself remained reachable for timer control. It does not prove operation during a full Nexus network outage.
+
+Remaining validation: live folder deletion/recreation, prolonged offline-host catch-up, simultaneous conflict behavior, reboot persistence and recovery archives.
