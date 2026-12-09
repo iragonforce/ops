@@ -34,6 +34,14 @@ RUN --mount=type=bind,target=/mnt/hermes-build,readonly \
           /mnt/hermes-build/compat/qdrant-memory-lifecycle.patch; \
         git apply --check "$@"; \
         git apply "$@" ;; \
+      1.0.0) \
+        version=$(hermes --version); \
+        if ! printf '%s\n' "$version" | sed -n '1p' | grep -Eq '^Hermes Agent v1\.0\.0([[:space:]]|$)'; then \
+          echo 'Hermes v1.0.0 required for compatibility patch' >&2; exit 1; \
+        fi; \
+        cd /opt/hermes; \
+        git apply -p2 --check /mnt/hermes-build/compat/v1.0.0-compat.patch; \
+        git apply -p2 /mnt/hermes-build/compat/v1.0.0-compat.patch ;; \
       *) echo 'Unsupported Hermes compatibility version' >&2; exit 1 ;; \
     esac
 
