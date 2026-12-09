@@ -7,7 +7,7 @@ if [[ $(id -un) != iragonforce || $(hostname -s) != nexus ]]; then
   exit 2
 fi
 
-repo="$HOME/ops"
+repo="${OPS_REPO:-$HOME/ops}"
 [[ -f "$repo/shared/scripts/rsync-mesh-sync.sh" ]] || {
   printf 'Missing source at %s; pull ops first.\n' "$repo" >&2
   exit 1
