@@ -434,6 +434,7 @@ def _lease_available() -> bool:
         if spec is None or spec.loader is None:
             return False
         guard = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = guard
         spec.loader.exec_module(guard)
         state = guard.read_state(Path.home() / '.local/state/tensor-gpu-lease/queue.sqlite3')
         return (state.get('mode') == 'normal' and state.get('leases') == 0
