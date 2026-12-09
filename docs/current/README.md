@@ -1,6 +1,6 @@
 # Current infrastructure facts
 
-Pending deployment: [three-host rsync mesh](rsync-mesh.md) — Nexus↔Tensor (LAN), Nexus↔Qubit (Tailscale), Tensor↔Qubit (Tailscale). Do not treat this as deployed until the host acceptance tests pass.
+Three-host [rsync mesh](rsync-mesh.md): Nexus↔Tensor (LAN), Nexus↔Qubit (Tailscale), Tensor↔Qubit (Tailscale). Original file replication is deployed and nine copies were verified on 2026-12-09. The new deletion/recreation journal is committed but **not yet deployed or physically tested**; see the upgrade procedure before deleting synced files.
 
 Verified 2026-11-06 unless marked otherwise. Task-specific physical acceptance remains separate.
 
