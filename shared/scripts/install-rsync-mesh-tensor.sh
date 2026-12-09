@@ -29,6 +29,10 @@ fi
 
 # User units do not require root. Enable lingering for headless boot operation
 # separately (sudo loginctl enable-linger iragonforce).
+# Prevent an older timer run from reintroducing deleted files during upgrade.
+systemctl --user stop rsync-mesh.timer || true
+systemctl --user stop rsync-mesh.service || true
+install -D -m 0755 "$repo/shared/scripts/rsync-mesh-engine.py" "$HOME/.local/bin/rsync-mesh-engine.py"
 install -D -m 0755 "$source_script" "$HOME/.local/bin/rsync-mesh-sync"
 install -D -m 0644 \
   "$repo/hosts/tensor/files/home/iragonforce/.config/systemd/user/rsync-mesh.service" \
