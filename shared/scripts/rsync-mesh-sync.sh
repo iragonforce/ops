@@ -33,24 +33,24 @@ esac
 
 root="$HOME/rsync"
 state="$HOME/.local/state/rsync-mesh"
-key="$HOME/.ssh/id_ed25519_rsync_mesh"
-if [[ ! -r "$key" ]]; then
-  printf 'SSH key missing: %s (see docs/current/rsync-mesh.md)\n' "$key" >&2
-  exit 1
-fi
+# Reuse existing identities selected by ~/.ssh/config (Host tensor/qubit).
+# Each transport overrides HostName, ProxyCommand and ProxyJump, so a
+# convenience ProxyCommand cannot silently fall back to the wrong network.
 
 mkdir -p "$root/.rsync-mesh-conflicts" "$state" || exit 1
 exec 9>"$state/lock"
 flock -n 9 || exit 0
 
-ssh_opts=(-i "$key" -o BatchMode=yes -o StrictHostKeyChecking=yes
+ssh_opts=(-o BatchMode=yes -o StrictHostKeyChecking=yes
+          -o ProxyCommand=none -o ProxyJump=none
           -o ConnectTimeout=5 -o ConnectionAttempts=1
           -o ServerAliveInterval=15 -o ServerAliveCountMax=2)
-ssh_rsh="ssh -i $key -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=5 -o ConnectionAttempts=1 -o ServerAliveInterval=15 -o ServerAliveCountMax=2"
+# rsync -e is a shell-style command string. Every interpolated address below
+# is a fixed literal from the case table, never user input.
 run_id="$(date -u +%Y%m%dT%H%M%S)-$$-$host"
 rsync_opts=(-rltp --update --backup --backup-dir=.rsync-mesh-conflicts
             --exclude='/.rsync-mesh-conflicts/' --exclude='.DS_Store'
-            --exclude='._*' --itemize-changes --timeout=90 -e "$ssh_rsh")
+            --exclude='._*' --itemize-changes --timeout=90)
 if [[ ${1:-} == --dry-run ]]; then
   rsync_opts+=(--dry-run)
   printf 'DRY RUN: transfers are simulated; subsequent phases do not reflect simulated pulls.\n'
@@ -83,15 +83,16 @@ for i in "${!peers[@]}"; do
     printf 'SKIP %s: required LAN/Tailscale route unavailable\n' "$peer" >&2
     continue
   fi
-  if ! ssh "${ssh_opts[@]}" "iragonforce@$addr" \
+  if ! ssh "${ssh_opts[@]}" -o "HostName=$addr" "iragonforce@$peer" \
        "test -d '$path/.rsync-mesh-conflicts' && test -w '$path' && command -v rsync >/dev/null" \
        >/dev/null 2>&1; then
     printf 'SKIP %s: SSH, folder or remote rsync unavailable\n' "$peer" >&2
     continue
   fi
   printf 'PULL %s\n' "$peer"
-  if rsync "${rsync_opts[@]}" --suffix=".bak-$run_id-from-$peer" \
-      "iragonforce@$addr:$path/" "$root/"; then
+  ssh_rsh="ssh -o HostName=$addr -o ProxyCommand=none -o ProxyJump=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=5 -o ConnectionAttempts=1 -o ServerAliveInterval=15 -o ServerAliveCountMax=2"
+  if rsync "${rsync_opts[@]}" -e "$ssh_rsh" --suffix=".bak-$run_id-from-$peer" \
+      "iragonforce@$peer:$path/" "$root/"; then
     eligible[i]=1
   else
     printf 'ERROR %s: pull failed, push disabled for this cycle\n' "$peer" >&2
@@ -105,8 +106,9 @@ for i in "${!peers[@]}"; do
   addr=${addresses[i]}
   path=${paths[i]}
   printf 'PUSH %s\n' "$peer"
-  if ! rsync "${rsync_opts[@]}" --suffix=".bak-$run_id-to-$peer" \
-      "$root/" "iragonforce@$addr:$path/"; then
+  ssh_rsh="ssh -o HostName=$addr -o ProxyCommand=none -o ProxyJump=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=5 -o ConnectionAttempts=1 -o ServerAliveInterval=15 -o ServerAliveCountMax=2"
+  if ! rsync "${rsync_opts[@]}" -e "$ssh_rsh" --suffix=".bak-$run_id-to-$peer" \
+      "$root/" "iragonforce@$peer:$path/"; then
     printf 'ERROR %s: push failed, retry on next cycle\n' "$peer" >&2
   fi
 done
