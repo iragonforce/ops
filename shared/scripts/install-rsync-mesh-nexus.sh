@@ -13,13 +13,15 @@ repo="${OPS_REPO:-$HOME/ops}"
   exit 1
 }
 # SSH identities are loaded from existing Host aliases in ~/.ssh/config.
+# Preflight ignores SSH_AUTH_SOCK because the unattended systemd service
+# cannot assume an interactive agent is available.
 
 mkdir -p "$HOME/rsync/.rsync-mesh-conflicts"
 # Reject installation if existing SSH identities cannot connect over their
 # mandated links (Qubit via Tailscale, Tensor via direct LAN).
 for entry in "tensor 192.168.1.3" "qubit 100.103.67.56"; do
   read -r peer addr <<< "$entry"
-  if ! ssh -o "HostName=$addr" -o ProxyCommand=none -o ProxyJump=none \
+  if ! env -u SSH_AUTH_SOCK -u SSH_ASKPASS ssh -o "HostName=$addr" -o ProxyCommand=none -o ProxyJump=none \
        -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=5 \
        "iragonforce@$peer" \
        'mkdir -p "$HOME/rsync/.rsync-mesh-conflicts" && command -v rsync >/dev/null && test -w "$HOME/rsync"'; then
