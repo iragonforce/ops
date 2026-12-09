@@ -12,23 +12,35 @@ Paths: Nexus and Tensor `/home/iragonforce/rsync`; Qubit `/Users/iragonforce/rsy
 
 ## Step 1: prepare folders and pull ops
 
-On **Nexus** (as iragonforce):
+On **Nexus** (as iragonforce), fetch the configuration without touching the active worktree:
 
 ```bash
-git -C "$HOME/ops" pull --ff-only
+git -C "$HOME/ops" fetch origin consolidate
+if [[ -d "$HOME/ops-rsync-mesh" ]]; then
+  git -C "$HOME/ops-rsync-mesh" checkout --detach origin/consolidate
+else
+  git -C "$HOME/ops" worktree add --detach "$HOME/ops-rsync-mesh" origin/consolidate
+fi
 mkdir -p "$HOME/rsync/.rsync-mesh-conflicts"
 ssh iragonforce@192.168.1.3 'mkdir -p "$HOME/rsync/.rsync-mesh-conflicts"'
 ssh iragonforce@100.103.67.56 'mkdir -p "$HOME/rsync/.rsync-mesh-conflicts"'
 ```
 
-On **Tensor** (as iragonforce):
+On **Tensor** (as iragonforce), do the same:
 
 ```bash
-git -C "$HOME/ops" pull --ff-only
+git -C "$HOME/ops" fetch origin consolidate
+if [[ -d "$HOME/ops-rsync-mesh" ]]; then
+  git -C "$HOME/ops-rsync-mesh" checkout --detach origin/consolidate
+else
+  git -C "$HOME/ops" worktree add --detach "$HOME/ops-rsync-mesh" origin/consolidate
+fi
 mkdir -p "$HOME/rsync/.rsync-mesh-conflicts"
 ```
 
 On Qubit, verify that **System Settings → General → Sharing → Remote Login** permits the `iragonforce` account. Verify `rsync --version` locally. If SSH host keys are unknown, validate the reported fingerprints independently before accepting.
+
+The isolated `~/ops-rsync-mesh` worktree is for installation only. Do not store shared transfer data there; it remains in `~/rsync`.
 
 ## Step 2: authorize two dedicated SSH keys
 
@@ -56,15 +68,15 @@ Use existing SSH authentication to authorize the keys. If `ssh-copy-id` is unava
 On **Nexus**:
 
 ```bash
-bash "$HOME/ops/shared/scripts/rsync-mesh-sync.sh" --dry-run
-bash "$HOME/ops/shared/scripts/install-rsync-mesh-nexus.sh"
+bash "$HOME/ops-rsync-mesh/shared/scripts/rsync-mesh-sync.sh" --dry-run
+OPS_REPO="$HOME/ops-rsync-mesh" bash "$HOME/ops-rsync-mesh/shared/scripts/install-rsync-mesh-nexus.sh"
 ```
 
 On **Tensor**:
 
 ```bash
-bash "$HOME/ops/shared/scripts/rsync-mesh-sync.sh" --dry-run
-bash "$HOME/ops/shared/scripts/install-rsync-mesh-tensor.sh"
+bash "$HOME/ops-rsync-mesh/shared/scripts/rsync-mesh-sync.sh" --dry-run
+OPS_REPO="$HOME/ops-rsync-mesh" bash "$HOME/ops-rsync-mesh/shared/scripts/install-rsync-mesh-tensor.sh"
 sudo loginctl enable-linger iragonforce
 ```
 
