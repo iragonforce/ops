@@ -61,7 +61,20 @@ On **Tensor**, check the direct Qubit identity:
 ssh -G -o HostName=100.103.67.56 -o ProxyCommand=none -o ProxyJump=none qubit | grep -Ei '^(hostname|identityfile|hostkeyalias|proxycommand|proxyjump) '
 ```
 
-These commands show key **paths**, not private key contents. Confirm the selected existing identities are authorized on the destination. If SSH reports an unknown host key, verify the fingerprint against the target machine before adding it to known_hosts. Existing key files and SSH configuration are otherwise unchanged. No `ssh-keygen` or `ssh-copy-id` is required when the existing keys already authenticate without prompting.
+These commands show key **paths**, not private key contents. Confirm the selected existing identities are authorized on the destination.
+
+Before installing, test authentication **without the interactive SSH agent** (as will be required for systemd):
+
+```bash
+# Nexus:
+env -u SSH_AUTH_SOCK -u SSH_ASKPASS ssh -o HostName=192.168.1.3 -o ProxyCommand=none -o ProxyJump=none -o BatchMode=yes tensor true
+env -u SSH_AUTH_SOCK -u SSH_ASKPASS ssh -o HostName=100.103.67.56 -o ProxyCommand=none -o ProxyJump=none -o BatchMode=yes qubit true
+
+# Tensor:
+env -u SSH_AUTH_SOCK -u SSH_ASKPASS ssh -o HostName=100.103.67.56 -o ProxyCommand=none -o ProxyJump=none -o BatchMode=yes qubit true
+```
+
+If these fail but an interactive SSH session works, the existing key may rely on an agent. Configure an unattended authorized identity or a reliable agent socket before enabling the timers; the installers fail closed when agentless authentication is unavailable. If SSH reports an unknown host key, verify the fingerprint against the target machine before adding it to known_hosts. Existing key files and SSH configuration are otherwise unchanged. No `ssh-keygen` or `ssh-copy-id` is required when the existing keys already authenticate without prompting.
 
 ## Step 3: inspect planned changes, then install
 
