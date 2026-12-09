@@ -4385,7 +4385,7 @@
       "host": "tensor",
       "target": "/home/iragonforce/.config/hypr/hyprland.lua",
       "source": "hosts/tensor/files/.config/hypr/hyprland.lua",
-      "baseline_sha256": "97d41dc0dccdaa087a6252d20739abe1a74cc1fc000beaacfda99ecacba32e77",
+      "baseline_sha256": "b0ac7cdf1b33024d1047a97b5e89ee4b0339a55e13c22bd458629cf4cd56680a",
       "mode": 420,
       "deployed": false,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest"
@@ -4514,7 +4514,7 @@
       "host": "tensor",
       "target": "/home/iragonforce/.config/hypr/scripts/session-start.sh",
       "source": "hosts/tensor/files/.config/hypr/scripts/session-start.sh",
-      "baseline_sha256": "515dd1740be32078f73923cea51168acab5b120199acf4ef060132ce7140767f",
+      "baseline_sha256": "cfa3d0b5d42efa1fddc5139be5aeb9962ddadaaa9f695068934a34d67c23d393",
       "mode": 493,
       "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",

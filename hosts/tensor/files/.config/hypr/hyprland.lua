@@ -232,7 +232,11 @@ hl.bind("SUPER + space", hl.dsp.exec_cmd("walker"))
 hl.bind("SUPER + T", hl.dsp.exec_cmd("ghostty"))
 
 -- Command+N = File manager (new window in macOS, but we'll use for file manager)
-hl.bind("SUPER + N", hl.dsp.exec_cmd("dolphin"))
+hl.on("hyprland.start", function()
+    hl.exec_cmd("/home/iragonforce/.local/bin/dolphin-warm --preload")
+end)
+
+hl.bind("SUPER + N", hl.dsp.exec_cmd("dolphin-warm"))
 
 -- Only these shortcuts wake standby. Super+L still locks while awake.
 hl.config({ misc = { mouse_move_enables_dpms = false, key_press_enables_dpms = false } })
@@ -245,7 +249,15 @@ hl.bind("CTRL + L", hl.dsp.exec_cmd("~/.local/bin/tensor-standby-key ctrl"), { l
 --#########################
 
 -- Command+Q = Kill focused app
-hl.bind("SUPER + Q", hl.dsp.window.close())
+hl.bind("SUPER + Q", function()
+    local w = hl.get_active_window()
+    local cls = w and w.class
+    if type(cls) == "string" and cls:lower():find("dolphin", 1, true) then
+        hl.dispatch(hl.dsp.exec_cmd("/home/iragonforce/.local/bin/dolphin-warm --preload"))
+    else
+        hl.dispatch(hl.dsp.window.close())
+    end
+end)
 
 -- Command+Shift+Q = Quit Hyprland (dangerous, like Command+Q quits apps in macOS)
 
@@ -345,8 +357,8 @@ hl.bind("SUPER + 9", hl.dsp.focus({ workspace = "9" }))
 -- Command+Shift+1-9 = Move window to workspace
 hl.bind("SUPER + SHIFT + 1", hl.dsp.window.move({ workspace = "1", follow = true }))
 hl.bind("SUPER + SHIFT + 2", hl.dsp.window.move({ workspace = "2", follow = true }))
-hl.bind("SUPER + ALT + SHIFT + 3", hl.dsp.window.move({ workspace = "3", follow = true }))
-hl.bind("SUPER + ALT + SHIFT + 4", hl.dsp.window.move({ workspace = "4", follow = true }))
+hl.bind("SUPER + SHIFT + 3", hl.dsp.window.move({ workspace = "3", follow = true }))
+hl.bind("SUPER + SHIFT + 4", hl.dsp.window.move({ workspace = "4", follow = true }))
 hl.bind("SUPER + SHIFT + 5", hl.dsp.window.move({ workspace = "5", follow = true }))
 hl.bind("SUPER + SHIFT + 6", hl.dsp.window.move({ workspace = "6", follow = true }))
 hl.bind("SUPER + SHIFT + 7", hl.dsp.window.move({ workspace = "7", follow = true }))
@@ -368,9 +380,157 @@ end)
 
 -- Print = region screenshot with grim + slurp.
 -- Screenshots are saved to ~/screenshots as "Screenshot YYYY-MM-DD at H.MM.SS AM.png".
-hl.bind("Print", hl.dsp.exec_cmd("bash -lc 'mkdir -p \"$HOME/screenshots\"; grim -g \"$(slurp)\" \"$HOME/screenshots/$(date \"+Screenshot %Y-%m-%d at %-I.%M.%S %p\").png\"'"))
-hl.bind("SUPER + SHIFT + 3", hl.dsp.exec_cmd("bash -lc 'mkdir -p \"$HOME/screenshots\"; grim \"$HOME/screenshots/$(date \"+Screenshot %Y-%m-%d at %-I.%M.%S %p\").png\"'"))
-hl.bind("SUPER + SHIFT + 4", hl.dsp.exec_cmd("bash -lc 'mkdir -p \"$HOME/screenshots\"; grim -g \"$(slurp)\" \"$HOME/screenshots/$(date \"+Screenshot %Y-%m-%d at %-I.%M.%S %p\").png\"'"))
+hl.bind("Print", hl.dsp.exec_cmd("bash -lc '$HOME/.local/bin/omasnap --capture-region'"))
+
+-- BEGIN desktop-config modifier chords
+-- Order-independent modifier-only launchers.
+-- XKB keycodes support left and right modifiers.
+-- No ordinary keystrokes are recorded or logged.
+do
+    local modifier = {
+        [37] = "ctrl",  [105] = "ctrl",
+        [64] = "alt",   [108] = "alt",
+        [133] = "super", [134] = "super",
+    }
+
+    local pressed = {}
+    local chord_active = false
+    local used_other_key = false
+    local launched = false
+
+    local function held(kind)
+        for key, role in pairs(modifier) do
+            if role == kind and pressed[key] then
+                return true
+            end
+        end
+        return false
+    end
+
+    local function any_modifier_held()
+        return held("ctrl") or held("alt") or held("super")
+    end
+
+    local function other_key_held()
+        for key in pairs(pressed) do
+            if not modifier[key] then
+                return true
+            end
+        end
+        return false
+    end
+
+
+    -- Toggle an existing window without terminating its process.
+    -- Minimize into a hidden scratchpad; restore into normal tiling.
+    local function toggle_desktop_app(class_part, name, command)
+        local target
+
+        for _, w in ipairs(hl.get_windows()) do
+            if w.class
+                and w.class:lower():find(class_part, 1, true)
+            then
+                target = w
+                break
+            end
+        end
+
+        if not target then
+            hl.exec_cmd(command)
+            return
+        end
+
+        local active = hl.get_active_window()
+        local special_name = "special:" .. name
+        local parked = target.workspace
+            and target.workspace.name == special_name
+
+        -- Hide the focused application without terminating it.
+        if not parked and active
+            and active.address == target.address
+        then
+            hl.dispatch(hl.dsp.window.move({
+                window = target,
+                workspace = special_name,
+                follow = false
+            }))
+            return
+        end
+
+        -- Restore into the current normal tiling workspace.
+        local ws = hl.get_active_workspace()
+        if not ws then return end
+
+        hl.dispatch(hl.dsp.window.move({
+            window = target,
+            workspace = tostring(ws.id),
+            follow = false
+        }))
+
+        -- Remove any previous floating/overlay state.
+        hl.dispatch(hl.dsp.window.float({
+            action = "disable",
+            window = target
+        }))
+
+        -- Close an old visible scratchpad from the previous setup.
+        local special = hl.get_active_special_workspace()
+        if special and special.name == special_name then
+            hl.dispatch(hl.dsp.workspace.toggle_special(name))
+        end
+
+        hl.dispatch(hl.dsp.focus({ window = target }))
+    end
+
+    hl.on("input.keyboard.key", function(keycode, _, state)
+        -- Ignore key repeats.
+        if state == 2 then return end
+
+        local is_modifier = modifier[keycode] ~= nil
+
+        if state == 1 then
+            if is_modifier and not any_modifier_held() then
+                chord_active = true
+                used_other_key = other_key_held()
+                launched = false
+            end
+
+            pressed[keycode] = true
+
+            if not is_modifier and chord_active then
+                used_other_key = true
+            end
+
+        elseif state == 0 then
+            -- Evaluate the complete chord BEFORE removing
+            -- the released modifier.
+            if is_modifier
+                and pressed[keycode]
+                and chord_active
+                and not launched
+                and not used_other_key
+            then
+                if held("ctrl") and held("alt") and held("super") then
+                    launched = true
+                    toggle_desktop_app("hermes", "hermes", "/home/iragonforce/.local/bin/hermes desktop --skip-build")
+                elseif not held("ctrl") and held("alt") and held("super") then
+                    launched = true
+                    toggle_desktop_app("chatgpt", "chatgpt", "chatgpt")
+                end
+            end
+
+            pressed[keycode] = nil
+
+            -- Allow only one launch per complete chord.
+            if not any_modifier_held() then
+                chord_active = false
+                used_other_key = false
+                launched = false
+            end
+        end
+    end)
+end
+-- END desktop-config modifier chords
 
 -- Command+Shift+V = Clipboard history paste (using cliphist and wofi)
 hl.bind("SUPER + SHIFT + V", hl.dsp.exec_cmd("cliphist list | wofi --dmenu -p \"Clipboard\" | cliphist decode | wl-copy"))
@@ -402,10 +562,10 @@ hl.bind("F11", hl.dsp.exec_cmd("swayosd-client --output-volume lower --max-volum
 hl.bind("F12", hl.dsp.exec_cmd("swayosd-client --output-volume raise --max-volume 100"), { ["repeating"] = true, ["locked"] = true })
 
 -- Playback control
-hl.bind("XF86AudioNext", hl.dsp.exec_cmd("playerctl next"), { ["locked"] = true })
-hl.bind("XF86AudioPause", hl.dsp.exec_cmd("playerctl play-pause"), { ["locked"] = true })
-hl.bind("XF86AudioPlay", hl.dsp.exec_cmd("playerctl play-pause"), { ["locked"] = true })
-hl.bind("XF86AudioPrev", hl.dsp.exec_cmd("playerctl previous"), { ["locked"] = true })
+hl.bind("XF86AudioNext", hl.dsp.exec_cmd("~/.local/bin/qubit-media next plain"), { ["locked"] = true })
+hl.bind("XF86AudioPause", hl.dsp.exec_cmd("~/.local/bin/qubit-media toggle plain"), { ["locked"] = true })
+hl.bind("XF86AudioPlay", hl.dsp.exec_cmd("~/.local/bin/qubit-media toggle plain"), { ["locked"] = true })
+hl.bind("XF86AudioPrev", hl.dsp.exec_cmd("~/.local/bin/qubit-media previous plain"), { ["locked"] = true })
 
 
 -- Function keys: F1-F12
@@ -440,20 +600,16 @@ local mic = "swayosd-client --input-volume mute-toggle"
 bind_cmd("F6", mic)
 
 -- F7: Previous track
-local prev = "swayosd-client --playerctl prev"
+local prev = "~/.local/bin/qubit-media previous osd"
 bind_cmd("F7", prev)
-bind_cmd("XF86AudioPrev", prev)
 
 -- F8: Play / Pause
-local toggle = "swayosd-client --playerctl play-pause"
+local toggle = "~/.local/bin/qubit-media toggle osd"
 bind_cmd("F8", toggle)
-bind_cmd("XF86AudioPlay", toggle)
-bind_cmd("XF86AudioPause", toggle)
 
 -- F9: Next track
-local next = "swayosd-client --playerctl next"
+local next = "~/.local/bin/qubit-media next osd"
 bind_cmd("F9", next)
-bind_cmd("XF86AudioNext", next)
 
 -- F10: Mute speaker audio
 local mute = "swayosd-client --output-volume mute-toggle --max-volume 100"
@@ -551,7 +707,55 @@ hl.window_rule({ name = "openrgb-floating", match = { class = "^(org\\.openrgb\\
 -- Keep utility windows movable, unpinned and free of compositor decorations.
 -- Override the general Steam fullscreen rule for the actual picker only;
 -- Wallpaper Engine's blank Wine desktop window has an empty title.
+-- ChatGPT and Hermes participate in ordinary Hyprland tiling.
+hl.window_rule({
+    name = "chatgpt-native-tiling",
+    match = { class = "^(Chatgpt|chatgpt)$" },
+    tile = true
+})
+hl.window_rule({
+    name = "hermes-native-tiling",
+    match = { class = "^(com\\.nousresearch\\.hermes)$" },
+    tile = true
+})
+
 hl.window_rule({ name = "wallpaper-picker-floating", match = { class = "^(steam_app_431960)$", initial_title = "^(Wallpaper UI)$" }, fullscreen = false, float = true, pin = false, size = "1400 900", center = true, decorate = false, border_size = 0, no_shadow = true })
+
+-- Hide Wine-generated border surfaces, not the main Wallpaper UI.
+hl.window_rule({
+    name = "wallpaper-picker-wine-frames",
+    match = {
+        class = "^(steam_app_431960)$",
+        initial_title = "^$",
+        xwayland = true
+    },
+    opacity = "0.0 override 0.0 override 0.0 override",
+    decorate = false,
+    border_size = 0,
+    no_shadow = true,
+    no_focus = true,
+    no_anim = true,
+    suppress_event = "fullscreen"
+})
+
+-- BEGIN wallpaper-wine-fullscreen-guard
+-- Prevent invisible Wine border surfaces from taking over a workspace.
+hl.on("window.fullscreen", function(w)
+    if not w then return end
+    if w.class ~= "steam_app_431960" then return end
+    if w.title ~= "" then return end
+
+    if w.fullscreen ~= 0 then
+        hl.dispatch(hl.dsp.window.fullscreen_state({
+            window = w,
+            action = "set",
+            internal = 0,
+            client = 0
+        }))
+    end
+end)
+-- END wallpaper-wine-fullscreen-guard
+
 hl.window_rule({ name = "blueman-manager-floating", match = { class = "^(blueman-manager)$" }, float = true, pin = false, size = "900 650", center = true, decorate = false, border_size = 0, no_shadow = true })
 hl.window_rule({ name = "solaar-floating", match = { class = "^(solaar)$" }, float = true, pin = false, size = "900 650", center = true, decorate = false, border_size = 0, no_shadow = true })
 
@@ -562,8 +766,16 @@ end)
 
 hl.config({ render = { cm_auto_hdr = 0 } })
 
-
-require("sonobus_background")
-
 -- Added by hyprmoncfg: its generated monitor rules load last, so nothing before this can override the applied layout.
 do local path = os.getenv("HOME") .. "/.config/hypr/hyprmoncfg-monitors.lua"; local file = io.open(path, "r"); if file then file:close(); dofile(path) end end
+
+
+-- Recreate a warm window after Dolphin is closed.
+hl.on("window.destroy", function(w)
+    local cls = w and w.class
+    if type(cls) == "string" and cls:lower():find("dolphin", 1, true) then
+        hl.dispatch(hl.dsp.exec_cmd(
+            "/usr/bin/bash -c 'sleep 0.5; /home/iragonforce/.local/bin/dolphin-warm --ensure'"
+        ))
+    end
+end)

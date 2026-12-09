@@ -132,7 +132,9 @@ run_in_workspace 5 xppentablet '"$HOME/.local/bin/xppentablet" --background'
 
 sleep 0.5
 
+# Startup apps are suppressed while a GPU lease or standby marker is active.
 # Ultrawide startup: 1 zsh, 2 Obsidian, 3 Zen, 4 Steam, 5 ChatGPT, 6 Hermes.
+if /usr/bin/python3 -B "$HOME/.local/share/tensor-control/gpu-app-restore.py" --startup-admit; then
 run_in_workspace 1 ghostty-main 'ghostty -e /usr/bin/zsh -l'
 run_in_workspace 2 obsidian '"$HOME/.local/bin/obsidian-gpu"'
 run_in_workspace 3 zen-browser 'zen-browser'
@@ -145,3 +147,6 @@ run_in_workspace 5 tailscale-gui 'tailscale-gui'
 run_in_workspace 5 bambu-studio 'flatpak run com.bambulab.BambuStudio'
 # Only btop launches on the secondary monitor, on workspace 10.
 /usr/bin/python3 /home/iragonforce/.local/share/tensor-control/desktop.py btop >>"$LOGDIR/btop-placement.log" 2>&1 &
+else
+  printf '%s\n' 'GPU lease or standby active: skipping automatic app startup' >>"$LOGDIR/gpu-autostart.log"
+fi
