@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Read-only restoration eligibility for GPU-reclaimed desktop applications.
+"""Guarded restoration for GPU-reclaimed desktop applications.
 
-This source-only stage *never* runs a saved command line, launches a process,
-restarts a service, or changes a display. It builds a conservative restoration
-plan from the verified, private checkpoint and its termination journal.
+Only built-in, fixed commands are launched from validated journal evidence;
+process arguments, window titles and checkpoint data are never executed.
 
-Usage: gpu-app-restore.py --plan --standby-epoch EPOCH
+Usage: gpu-app-restore.py (--plan | --run | --startup-admit) [--standby-epoch EPOCH]
 """
 from __future__ import annotations
 
@@ -271,6 +270,13 @@ LAUNCH_COMMANDS = {
     'ghostty': ('/usr/bin/ghostty',),
     'zen-browser': ('/usr/bin/zen-browser',),
     'telegram': ('/usr/bin/Telegram',),
+    'openrgb-client': ('/usr/bin/openrgb', '--gui', '--client', '127.0.0.1:6742'),
+    'bitwarden': ('/usr/bin/flatpak', 'run', 'com.bitwarden.desktop'),
+    'proton-mail': ('/usr/bin/snap', 'run', 'proton-mail'),
+    'chatgpt': ('/usr/bin/chatgpt',),
+    'hermes': ('/home/iragonforce/.local/bin/hermes', 'desktop'),
+    'steam': ('/usr/bin/steam',),
+    'swaync-service': ('/usr/bin/systemctl', '--user', 'start', 'swaync.service'),
 }
 REQUEST_SCHEMA = 1
 DISPATCH_SCHEMA = 1

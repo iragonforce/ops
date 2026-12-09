@@ -312,6 +312,10 @@ def main(action):
             fcntl.flock(rgb_lock, fcntl.LOCK_EX)
 
             if action == 'enter':
+                # Read live application presence before blanking any display.
+                # Do not use old reclamation journals as a session-restoration list.
+                app_session = module('gpu-app-session')
+                app_session.capture_pre_standby(run_dir=RUN)
                 MARKER.write_text('entering\n')
 
                 try:
@@ -321,6 +325,7 @@ def main(action):
                     cpu_power('enter')
                     gpu_power('enter')
                     MARKER.write_text('standby\n')
+                    app_session.bind_standby_epoch(MARKER.stat().st_mtime_ns, run_dir=RUN)
                 except BaseException:
                     print(
                         'Standby entry failed; attempting recovery',
@@ -339,6 +344,12 @@ def main(action):
 
             elif action == 'resume':
                 restored_epoch = restore_standby()
+                if restored_epoch is not None:
+                    # Invalidate pending earlier epochs *before* dropping the
+                    # exclusive standby lock. A stale worker can never win the
+                    # gap between display wake and the new restore request.
+                    module('gpu-app-session').supersede_legacy_restore(
+                        restored_epoch, run_dir=RUN)
 
             else:
                 raise SystemExit('Use enter, resume, or status')
@@ -352,8 +363,13 @@ def main(action):
         # workload. No process is relaunched from a saved command line.
         if restored_epoch is not None:
             try:
-                app_restore = module('gpu-app-restore')
-                app_restore.request_restore(restored_epoch, run_dir=RUN)
+                app_session = module('gpu-app-session')
+                if app_session.session_present(restored_epoch, run_dir=RUN):
+                    app_session.request_session_restore(restored_epoch, run_dir=RUN)
+                else:
+                    # Legacy epoch captured before pre-standby session snapshots existed.
+                    app_restore = module('gpu-app-restore')
+                    app_restore.request_restore(restored_epoch, run_dir=RUN)
             except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
                 print(f'GPU application restore request deferred: {type(error).__name__}',
                       file=sys.stderr)

@@ -75,13 +75,14 @@ class WakeHookTests(unittest.TestCase):
                 fcntl.flock(f.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
             operations.append('queued')
         app.request_restore.side_effect = request
+        app.session_present.return_value = False
         desktop = Mock()
         desktop.dispatch.side_effect = lambda expr: operations.append('audio')
         func = isolate('main', {
             'os': __import__('os'), 'fcntl': fcntl, 'RUN': self.run_dir,
             'MARKER': self.marker,
             'rgb': types.SimpleNamespace(STATE=self.run_dir),
-            'restore_standby': restore, 'module': lambda name: app if name == 'gpu-app-restore' else None,
+            'restore_standby': restore, 'module': lambda name: app,
             'subprocess': subprocess, 'desktop': desktop,
             'pathlib': __import__('pathlib'), 'json': json, 'shlex': shlex,
             'sys': __import__('sys'),
@@ -92,6 +93,7 @@ class WakeHookTests(unittest.TestCase):
 
     def test_no_request_when_recovery_epoch_unavailable(self):
         app = Mock()
+        app.session_present.return_value = False
         func = isolate('main', {
             'os': __import__('os'), 'fcntl': fcntl, 'RUN': self.run_dir,
             'MARKER': self.marker,
@@ -104,6 +106,60 @@ class WakeHookTests(unittest.TestCase):
         })
         func('resume')
         app.request_restore.assert_not_called()
+
+
+    def test_enter_captures_running_apps_before_dpms_off(self):
+        operations = []
+        session = types.SimpleNamespace(
+            capture_pre_standby=lambda **kw: operations.append('capture'),
+            bind_standby_epoch=lambda epoch, **kw: operations.append('bind'))
+        desktop = types.SimpleNamespace(dispatch=lambda expr: operations.append('dpms-off'))
+        func = isolate('main', {
+            'os': __import__('os'), 'fcntl': fcntl, 'RUN': self.run_dir,
+            'MARKER': self.marker,
+            'rgb': types.SimpleNamespace(STATE=self.run_dir,
+                saved_profile=lambda x: operations.append('rgb-off'),
+                hub_profile=lambda x: operations.append('hub-off')),
+            'cpu_power': lambda x: operations.append('cpu-off'),
+            'gpu_power': lambda x: operations.append('gpu-off'),
+            'desktop': desktop, 'module': lambda _: session,
+            'restore_standby': Mock(), 'wake_gpu_queue': lambda: operations.append('queue'),
+            'sys': __import__('sys'),
+        })
+        self.marker.unlink()
+        func('enter')
+        self.assertEqual(operations, [
+            'capture', 'dpms-off', 'rgb-off', 'hub-off', 'cpu-off', 'gpu-off', 'bind', 'queue'])
+        self.assertEqual(self.marker.read_text(), 'standby\n')
+
+    def test_resume_prefers_session_and_invalidates_legacy_inside_lock(self):
+        operations = []
+        session = Mock()
+        session.session_present.return_value = True
+        def supersede(epoch, **kwargs):
+            # This function runs under the exclusive standby lock; it must
+            # complete before a stale worker could acquire the shared lock.
+            operations.append('supersede')
+            self.assertEqual(epoch, self.epoch)
+        session.supersede_legacy_restore.side_effect = supersede
+        session.request_session_restore.side_effect = lambda epoch, **kw: operations.append('session-request')
+        old = Mock()
+        def restore():
+            self.marker.unlink()
+            operations.append('awake')
+            return self.epoch
+        func = isolate('main', {
+            'os': __import__('os'), 'fcntl': fcntl, 'RUN': self.run_dir,
+            'MARKER': self.marker, 'rgb': types.SimpleNamespace(STATE=self.run_dir),
+            'restore_standby': restore,
+            'module': lambda name: session if name == 'gpu-app-session' else old,
+            'subprocess': subprocess, 'desktop': Mock(),
+            'pathlib': __import__('pathlib'), 'json': json, 'shlex': shlex,
+            'sys': __import__('sys'),
+        })
+        func('resume')
+        self.assertEqual(operations, ['awake', 'supersede', 'session-request'])
+        old.request_restore.assert_not_called()
 
 
 if __name__ == '__main__':

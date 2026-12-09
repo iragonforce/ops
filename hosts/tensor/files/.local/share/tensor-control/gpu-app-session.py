@@ -1,0 +1,345 @@
+#!/usr/bin/env python3
+"""Capture the *pre-standby* desktop and recover allowlisted missing apps on wake.
+
+No saved argv, title, environment or executable is used as a launch command.
+Session evidence is replaced at each standby entry: an older termination journal
+must never resurrect apps that were already closed before the latest standby.
+"""
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+RUN_DIR = Path(f'/run/user/{os.getuid()}')
+SESSION = 'pre-standby-session.json'
+SCHEMA = 1
+
+# Match only known window classes to fixed launchers. A window with an unknown
+# class is not an authorization to replay its command line.
+WINDOW_CLASSES = {
+    'com.mitchellh.ghostty': 'ghostty',
+    'zen': 'zen-browser',
+    'telegramdesktop': 'telegram',
+    'openrgb': 'openrgb-client',
+    'bitwarden': 'bitwarden',
+    'chatgpt': 'chatgpt',
+    'proton-mail': 'proton-mail',
+    'com.nousresearch.hermes': 'hermes',
+}
+# Tray or windowless apps: a pre-standby live process is meaningful even when
+# Hyprland has no mapped window for it. OpenRGB is deliberately not here: the
+# long-running SDK service MUST NOT imply that its GUI was open.
+TRAY_COMM = {
+    'Telegram': 'telegram',
+    'bitwarden-app': 'bitwarden',
+    'steam': 'steam',
+    'swaync': 'swaync-service',
+}
+WINDOW_COMM = {
+    'ghostty': frozenset({'ghostty'}),
+    'zen-browser': frozenset({'zen-bin'}),
+    'telegram': frozenset({'Telegram'}),
+    'openrgb-client': frozenset({'openrgb'}),
+    'bitwarden': frozenset({'bitwarden-app'}),
+    'chatgpt': frozenset({'ChatGPT'}),
+    'proton-mail': frozenset({'Proton Mail', 'proton-mail'}),
+    'hermes': frozenset({'Hermes', 'hermes'}),
+}
+RUNNING_COMM = {
+    'ghostty': 'ghostty', 'zen-bin': 'zen-browser',
+    'Telegram': 'telegram', 'bitwarden-app': 'bitwarden',
+    'ChatGPT': 'chatgpt', 'Proton Mail': 'proton-mail',
+    'hermes': 'hermes', 'steam': 'steam', 'swaync': 'swaync-service',
+}
+EXCLUDED = frozenset({'linux-wallpaperengine', 'explorer.exe', 'steamwebhelper',
+                      'quickshell', 'qs', 'Hyprland', 'Xwayland'})
+
+
+def restore_module():
+    path = Path(__file__).with_name('gpu-app-restore.py')
+    spec = importlib.util.spec_from_file_location('gpu_app_session_restore_runtime', path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError('Restore runtime unavailable')
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _path(run_dir: Path, restore) -> Path:
+    return restore._directory(run_dir) / SESSION
+
+
+def _boot() -> str:
+    return Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+
+
+def _process(pid: int, proc_root: Path = Path('/proc')) -> dict | None:
+    if type(pid) is not int or pid <= 0:
+        return None
+    item = proc_root / str(pid)
+    try:
+        if item.stat().st_uid != os.geteuid():
+            return None
+        raw = (item / 'stat').read_text()
+        after = raw.rsplit(')', 1)[1].split()
+        if len(after) <= 19 or after[0] in ('Z', 'X'):
+            return None
+        ticks = int(after[19])
+        ppid = int(after[1])
+        comm = (item / 'comm').read_text().strip()
+        exe = os.readlink(item / 'exe').removesuffix(' (deleted)')
+        if ticks <= 0 or not exe.startswith('/') or not comm:
+            return None
+        return {'pid': pid, 'start_ticks': ticks, 'ppid': ppid,
+                'comm': comm, 'exe': exe}
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def _observed_apps(windows: list, *, proc_root: Path = Path('/proc')) -> list[dict]:
+    if not isinstance(windows, list):
+        raise RuntimeError('Cannot verify pre-standby desktop windows')
+    observed: dict[str, dict] = {}
+    for window in windows:
+        if not isinstance(window, dict):
+            continue
+        klass = window.get('class')
+        if not isinstance(klass, str):
+            continue
+        launcher = WINDOW_CLASSES.get(klass.lower())
+        if not launcher:
+            continue
+        proc = _process(window.get('pid'), proc_root)
+        if (proc is None or proc['comm'] in EXCLUDED
+                or proc['comm'] not in WINDOW_COMM[launcher]):
+            continue
+        observed.setdefault(launcher, {
+            'launcher': launcher, 'pid': proc['pid'], 'start_ticks': proc['start_ticks'],
+            'comm': proc['comm'], 'exe': proc['exe'], 'class': klass,
+        })
+    # Tray apps may have no Hyprland window. Only record outer processes, not
+    # helpers that inherit the same process name from an already-recorded parent.
+    for item in proc_root.iterdir():
+        if not item.name.isdecimal():
+            continue
+        proc = _process(int(item.name), proc_root)
+        if proc is None:
+            continue
+        launcher = TRAY_COMM.get(proc['comm'])
+        if not launcher or launcher in observed:
+            continue
+        parent = _process(proc['ppid'], proc_root)
+        if parent is not None and parent['comm'] == proc['comm']:
+            continue
+        observed[launcher] = {
+            'launcher': launcher, 'pid': proc['pid'], 'start_ticks': proc['start_ticks'],
+            'comm': proc['comm'], 'exe': proc['exe'], 'class': None,
+        }
+    return [observed[k] for k in sorted(observed)]
+
+
+
+def current_app_processes(proc_root: Path = Path('/proc')) -> list[dict]:
+    result = []
+    for item in proc_root.iterdir():
+        if not item.name.isdecimal():
+            continue
+        proc = _process(int(item.name), proc_root)
+        if proc is not None and proc['comm'] in RUNNING_COMM:
+            result.append({'launcher': RUNNING_COMM[proc['comm']], **proc})
+    return result
+
+def capture_pre_standby(*, run_dir: Path = RUN_DIR, desktop_context=None,
+                        observe=None) -> dict:
+    """Call while the standby transition lock is held and *before* DPMS off."""
+    restore = restore_module()
+    if desktop_context is None:
+        desktop_context = restore._desktop_context
+    if observe is None:
+        observe = _observed_apps
+    marker = Path(run_dir) / 'tensor-visual-standby.json'
+    if marker.exists() or marker.is_symlink():
+        raise RuntimeError('Already entering standby')
+    _, windows = desktop_context(run_dir)
+    entries = observe(windows)
+    if not isinstance(entries, list):
+        raise RuntimeError('Invalid pre-standby application inventory')
+    record = {'schema': SCHEMA, 'uid': os.geteuid(), 'boot_id': _boot(),
+              'captured_at_ns': time.time_ns(), 'standby_epoch_ns': None,
+              'entries': entries}
+    base = Path(run_dir) / restore.DIRECTORY
+    base.mkdir(mode=0o700, exist_ok=True)
+    restore._directory(run_dir)  # Reject symlink, public or foreign-owned directories.
+    restore._atomic_json(_path(run_dir, restore), record)
+    return record
+
+
+def _read_session(run_dir: Path, restore) -> dict:
+    result = restore._read_private_json(_path(run_dir, restore))
+    if (result.get('schema') != SCHEMA or result.get('uid') != os.geteuid()
+            or result.get('boot_id') != _boot()
+            or type(result.get('captured_at_ns')) is not int
+            or result['captured_at_ns'] <= 0 or not isinstance(result.get('entries'), list)
+            or len(result['entries']) > len(WINDOW_CLASSES) + len(TRAY_COMM)):
+        raise RuntimeError('Invalid or obsolete pre-standby session')
+    seen = set()
+    for e in result['entries']:
+        if (not isinstance(e, dict) or e.get('launcher') not in set(WINDOW_CLASSES.values()) | set(TRAY_COMM.values())
+                or e['launcher'] in seen or type(e.get('pid')) is not int or e['pid'] <= 0
+                or type(e.get('start_ticks')) is not int or e['start_ticks'] <= 0
+                or not isinstance(e.get('comm'), str) or not isinstance(e.get('exe'), str)
+                or not e['exe'].startswith('/') or len(e['exe']) > 4096
+                or len(e['comm']) > 256 or
+                (e.get('class') is not None and
+                 (not isinstance(e['class'], str) or len(e['class']) > 256))):
+            raise RuntimeError('Ambiguous pre-standby application')
+        seen.add(e['launcher'])
+    return result
+
+
+def bind_standby_epoch(epoch: int, *, run_dir: Path = RUN_DIR) -> None:
+    """Commit the epoch after the controller has written its final standby marker."""
+    restore = restore_module()
+    marker = Path(run_dir) / 'tensor-visual-standby.json'
+    if (type(epoch) is not int or epoch <= 0 or marker.read_text() != 'standby\n'
+            or marker.stat().st_mtime_ns != epoch):
+        raise RuntimeError('Standby epoch changed before application snapshot was bound')
+    record = _read_session(run_dir, restore)
+    if record['standby_epoch_ns'] is not None:
+        raise RuntimeError('Session has already been bound to a standby epoch')
+    record['standby_epoch_ns'] = epoch
+    restore._atomic_json(_path(run_dir, restore), record)
+
+
+def session_present(epoch: int, *, run_dir: Path = RUN_DIR) -> bool:
+    restore = restore_module()
+    base = Path(run_dir) / restore.DIRECTORY
+    if not base.exists() and not base.is_symlink():
+        return False
+    if not (base / SESSION).exists() and not (base / SESSION).is_symlink():
+        return False
+    return _read_session(run_dir, restore).get('standby_epoch_ns') == epoch
+
+
+def supersede_legacy_restore(epoch: int, *, run_dir: Path = RUN_DIR) -> None:
+    """Under the standby transition lock, invalidate older pending workers."""
+    restore = restore_module()
+    base = Path(run_dir) / restore.DIRECTORY
+    if not base.exists() and not base.is_symlink():
+        return
+    restore._atomic_json(restore._request_path(run_dir), {
+        'schema': restore.REQUEST_SCHEMA, 'uid': os.geteuid(),
+        'boot_id': _boot(), 'standby_epoch_ns': epoch})
+
+
+def request_session_restore(epoch: int, *, run_dir: Path = RUN_DIR,
+                            run=subprocess.run) -> bool:
+    restore = restore_module()
+    record = _read_session(run_dir, restore)
+    if record.get('standby_epoch_ns') != epoch:
+        raise RuntimeError('Stale standby session')
+    marker = Path(run_dir) / 'tensor-visual-standby.json'
+    if marker.exists() or marker.is_symlink():
+        raise RuntimeError('Cannot relaunch apps while standby recovery is active')
+    # Idempotent even if the wake controller already invalidated older workers
+    # while holding the standby lock.
+    supersede_legacy_restore(epoch, run_dir=run_dir)
+    if not record['entries']:
+        return False
+    command = ['/usr/bin/systemd-run', '--user', '--no-block', '--collect',
+               f'--unit=gpu-session-restore-{epoch}', '--property=Restart=on-failure',
+               '--property=RestartSec=10s', '--', '/usr/bin/python3', '-B',
+               str(Path(__file__).resolve()), '--run', '--standby-epoch', str(epoch)]
+    run(command, check=True, capture_output=True, text=True, timeout=8)
+    return True
+
+
+def _dispatch_file(run_dir: Path, epoch: int, restore) -> Path:
+    return restore._directory(run_dir) / f'{_boot()}-{epoch}.session-dispatch.json'
+
+
+def restore_session_once(*, epoch: int, run_dir: Path = RUN_DIR,
+                         run=subprocess.run, lease_available=None,
+                         desktop_context=None, process_status=None,
+                         list_processes=None) -> str:
+    restore = restore_module()
+    if lease_available is None:
+        lease_available = restore._lease_available
+    if desktop_context is None:
+        desktop_context = restore._desktop_context
+    if process_status is None:
+        process_status = restore.original_identity_status
+    if list_processes is None:
+        list_processes = current_app_processes
+    with restore._dispatch_guard(run_dir), restore._awake_guard(run_dir):
+        record = _read_session(run_dir, restore)
+        if record.get('standby_epoch_ns') != epoch:
+            return 'superseded'
+        if not lease_available():
+            return 'deferred'
+        env, windows = desktop_context(run_dir)
+        state_file = _dispatch_file(run_dir, epoch, restore)
+        state = (restore._read_private_json(state_file)
+                 if state_file.exists() or state_file.is_symlink()
+                 else {'schema': SCHEMA, 'uid': os.geteuid(), 'boot_id': _boot(),
+                       'standby_epoch_ns': epoch,
+                       'captured_at_ns': record['captured_at_ns'], 'attempted': []})
+        if (any(state.get(k) != record[k] for k in ('uid', 'boot_id', 'standby_epoch_ns', 'captured_at_ns'))
+                or state.get('schema') != SCHEMA or not isinstance(state.get('attempted'), list)
+                or any(not isinstance(v, str) or v not in set(WINDOW_CLASSES.values()) | set(TRAY_COMM.values())
+                       for v in state['attempted'])
+                or len(set(state['attempted'])) != len(state['attempted'])):
+            raise RuntimeError('Invalid session dispatch record')
+        for entry in record['entries']:
+            launcher = entry['launcher']
+            if launcher in state['attempted']:
+                continue
+            if (launcher != 'openrgb-client'
+                    and process_status(entry['pid'], entry['start_ticks']) != 'exited'):
+                continue
+            # Recheck after any launch. Do not launch a second instance if another
+            # process or mapped window already replaced the original one.
+            env, windows = desktop_context(run_dir)
+            if not lease_available():
+                return 'deferred'
+            current = list_processes()
+            if launcher == 'openrgb-client':
+                exists = any(isinstance(w, dict) and str(w.get('class', '')).lower() == 'openrgb' for w in windows)
+            else:
+                exists = any(isinstance(w, dict) and isinstance(w.get('class'), str)
+                             and WINDOW_CLASSES.get(w['class'].lower()) == launcher for w in windows)
+                exists |= any(p.get('launcher') == launcher for p in current)
+            if exists:
+                continue
+            state['attempted'].append(launcher)
+            restore._atomic_json(state_file, state)
+            try:
+                command = restore._launch_command(launcher, launcher, epoch, env)
+                run(command, check=True, capture_output=True, text=True, timeout=8)
+            except (OSError, subprocess.SubprocessError, restore.RestoreError) as exc:
+                print(f'Pre-standby GUI relaunch not verified: {launcher}: {type(exc).__name__}', file=sys.stderr)
+        return 'done'
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--run', action='store_true', required=True)
+    p.add_argument('--standby-epoch', required=True, type=int)
+    a = p.parse_args(argv)
+    try:
+        result = restore_session_once(epoch=a.standby_epoch)
+    except (OSError, RuntimeError, ValueError) as exc:
+        print(f'Pre-standby GUI restore refused: {exc}', file=sys.stderr)
+        return 75
+    return 75 if result == 'deferred' else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
