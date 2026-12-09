@@ -1,0 +1,11 @@
+[Unit]
+Description=Check three-host rsync mesh every five seconds after each run
+
+[Timer]
+OnBootSec=15s
+OnUnitInactiveSec=5s
+AccuracySec=1s
+Unit=rsync-mesh.service
+
+[Install]
+WantedBy=timers.target
