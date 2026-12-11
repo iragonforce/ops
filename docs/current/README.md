@@ -1,5 +1,8 @@
 # Current infrastructure facts
 
+**Staged proposal (not deployed):** [directed rsync peer folders with LAN-first failover](rsync-directed-pairs.md). This is a breaking replacement for the live three-way broadcast mesh. Keep both existing timers in place until the coordinated preflight and cutover are accepted.
+
+
 Three-host [rsync mesh](rsync-mesh.md): Nexus↔Tensor (LAN), Nexus↔Qubit (Tailscale), Tensor↔Qubit (Tailscale). Original file replication is deployed and nine copies were verified on 2026-12-09. Deletion/recreation journals are now deployed on both Linux coordinators, and a six-transition, three-host live test passed on 2026-12-09. Offline recovery, reboot persistence and concurrent-edit conflicts remain unverified.
 
 Verified 2026-11-06 unless marked otherwise. Task-specific physical acceptance remains separate.
