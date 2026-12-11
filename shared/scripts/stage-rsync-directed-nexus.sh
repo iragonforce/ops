@@ -10,6 +10,7 @@ base="/usr/local/libexec/rsync-directed"
 [[ -f "$src/rsync-directed-pairs.py" && -f "$src/rsync-mesh-engine.py" ]] || {
   echo "Incomplete source checkout: $repo" >&2; exit 1;
 }
+python3 -c 'import sys; assert sys.version_info >= (3, 9), "Python >=3.9 is required"'
 python3 - "$src/rsync-directed-pairs.py" "$src/rsync-mesh-engine.py" <<'PY'
 from pathlib import Path
 import sys
