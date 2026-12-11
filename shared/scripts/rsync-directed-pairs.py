@@ -108,7 +108,10 @@ def pair_state(root, host, peer):
 
 
 def preflight_remote(peer, remote_dir, *, dry_run):
-    command = f"test -d {core.shell(remote_dir)} && test -w {core.shell(remote_dir)} && command -v rsync >/dev/null && command -v find >/dev/null"
+    command = (f"test ! -L {core.shell(remote_dir)} && "
+               f"test -d {core.shell(remote_dir)} && "
+               f"test -w {core.shell(remote_dir)} && "
+               f"command -v rsync >/dev/null && command -v find >/dev/null")
     if dry_run:
         return core.remote_shell(peer, command, check=False, capture=True).returncode == 0
     # Never alter another pair's data. Reserve only hidden metadata for this pair.
