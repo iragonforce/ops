@@ -29,19 +29,17 @@ These must not be deleted. This is an rsync polling service, not a multi-writer 
 Only one coordinator owns each pair. The other side is an SSH/rsync endpoint.
 This avoids two independent hosts applying competing delete events:
 
-- **Nexus** owns Nexus↔Tensor and Nexus↔Qubit.
-- **Qubit** owns Qubit↔Tensor using a macOS launchd agent.
+- **Nexus** owns Nexus↔Tensor.
+- **Qubit** owns Qubit↔Nexus and Qubit↔Tensor using a macOS launchd agent.
 - **Tensor** provides SSH and rsync, and its **old** mesh timer must be retired at cutover.
 
 | Coordinator dialing peer | Attempt 1 | Attempt 2 | Final fallback |
 |---|---|---|---|
 | Nexus → Tensor | `192.168.1.3` (LAN) | — | `100.114.178.50` (Tailscale) |
-| Nexus → Qubit | `192.168.1.4` (LAN) | `192.168.1.5` (LAN) | `100.103.67.56` (Tailscale) |
+| Qubit → Nexus | `192.168.1.2` (LAN) | — | `100.96.255.81` (Tailscale) |
 | Qubit → Tensor | `192.168.1.3` (LAN) | — | `100.114.178.50` (Tailscale) |
 
-Qubit→Nexus transfers are **pulled by Nexus** over its selected route to Qubit; there
-is no separate Qubit→Nexus SSH connection in the default schedule. The route table
-also defines Qubit→Nexus (`192.168.1.2` → `100.96.255.81`) for future coordinator ownership changes, but it is **not used by the default schedule**.
+Qubit→Nexus transfers are initiated by Qubit over the direct LAN to `192.168.1.2`, falling back to the Nexus Tailscale IP `100.96.255.81` when LAN cannot be reached. Nexus→Qubit files are pulled by Qubit through that same pair connection.
 
 Address corrections: requested `192.192.168.5` interpreted as Qubit's known
 `192.168.1.5`; requested `192.168.2` interpreted as Nexus's known
@@ -56,9 +54,9 @@ the pair observation snapshot until both directions finish.
 
 ## Preflight before stopping anything
 
-1. Ensure Qubit has Python 3.9+ and rsync, and that its existing SSH identity
-   authenticates to Tensor without interaction: `ssh -o HostName=192.168.1.3 -o ProxyCommand=none -o ProxyJump=none -o BatchMode=yes tensor true`.
-2. On Nexus, verify SSH to Tensor and Qubit at their chosen LAN/Tailscale candidates.
+1. Ensure Qubit has Python 3.9+ and rsync, and that its existing SSH identities
+   authenticate to both Nexus and Tensor without interaction: `ssh -o HostName=192.168.1.3 -o ProxyCommand=none -o ProxyJump=none -o BatchMode=yes tensor true`.
+2. On Nexus, verify SSH to Tensor at its LAN/Tailscale candidates. On Qubit, verify SSH to both Nexus and Tensor, including the fallback Tailscale addresses.
    Confirm `ssh -G` selects existing identities, and verify any new host-key fingerprints independently.
 3. Fetch this feature branch into **separate** `~/ops-rsync-directed` Git worktrees on all
    three hosts. Do not update your running `~/ops-rsync-mesh` worktrees.
@@ -101,7 +99,7 @@ journals and archives; inspect/reconcile before changing routing again.
 
 - Six directions of **pair-only** file creation; confirm third machine never gets file.
 - Each pair's deletion and recreation in both directions, with archived old copies.
-- Nexus inactive: Tensor↔Qubit direct synchronization continues.
+- Nexus coordinator inactive: Tensor↔Qubit direct synchronization continues (Qubit owns that pair).
 - All advertised LAN IPs unavailable: Tailscale gets selected.
 - Qubit moving between Wi-Fi/Ethernet networks: route choice recovers.
 - Reboot persistence for systemd and macOS launchd.
