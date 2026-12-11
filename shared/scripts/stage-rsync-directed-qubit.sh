@@ -13,6 +13,7 @@ agent="$HOME/Library/LaunchAgents/com.blinkwired.rsync-directed.plist"
 }
 command -v python3 >/dev/null
 command -v rsync >/dev/null
+python3 -c 'import sys; assert sys.version_info >= (3, 9), "Python >=3.9 is required"'
 python3 - "$src/rsync-directed-pairs.py" "$src/rsync-mesh-engine.py" <<'PY'
 from pathlib import Path
 import sys
