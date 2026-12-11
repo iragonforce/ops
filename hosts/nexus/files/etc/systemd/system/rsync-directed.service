@@ -1,5 +1,5 @@
 [Unit]
-Description=Pairwise routed rsync (Nexus to Tensor and Qubit)
+Description=Pairwise routed rsync (Nexus to Tensor)
 Wants=network-online.target
 After=network-online.target tailscaled.service
 
