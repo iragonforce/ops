@@ -25,6 +25,8 @@ class RouteTests(unittest.TestCase):
         )
 
     def test_qubit_can_reach_tensor_and_nexus_lan_first(self):
+        self.assertEqual(directed.COORDINATORS["qubit"], ("nexus", "tensor"))
+        self.assertEqual(directed.COORDINATORS["nexus"], ("tensor",))
         self.assertEqual(directed.candidate_addresses("tensor")[0][0], "192.168.1.3")
         self.assertEqual(directed.candidate_addresses("nexus")[0][0], "192.168.1.2")
         self.assertEqual(directed.candidate_addresses("tensor")[-1][0], "100.114.178.50")
@@ -109,20 +111,20 @@ class DirectedIntegrationTests(unittest.TestCase):
         qubit = self.paths["qubit"] / "nexus"
         tensor = self.paths["tensor"] / "qubit"
 
-        self.pair("nexus", "qubit")  # Baseline snapshots
+        self.pair("qubit", "nexus")  # Baseline snapshots
         (nexus / "hello.txt").write_text("from nexus")
-        self.pair("nexus", "qubit")
+        self.pair("qubit", "nexus")
         self.assertEqual((qubit / "hello.txt").read_text(), "from nexus")
         self.assertFalse((tensor / "hello.txt").exists())
 
         (qubit / "hello.txt").unlink()
-        self.pair("nexus", "qubit")
+        self.pair("qubit", "nexus")
         self.assertFalse((nexus / "hello.txt").exists())
         self.assertFalse((qubit / "hello.txt").exists())
         self.assertTrue(list((nexus / ".rsync-mesh-conflicts" / "deleted").rglob("hello.txt")))
 
         (qubit / "hello.txt").write_text("recreated on qubit")
-        self.pair("nexus", "qubit")
+        self.pair("qubit", "nexus")
         self.assertEqual((nexus / "hello.txt").read_text(), "recreated on qubit")
 
         self.pair("qubit", "tensor")  # Entirely different pair
