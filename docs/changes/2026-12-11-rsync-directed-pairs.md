@@ -14,11 +14,13 @@ to Tailscale without SSH proxy shortcuts.
 - Added `shared/scripts/rsync-directed-pairs.py` reusing the verified
   `rsync-mesh-engine.py` deletion journal and archive primitives, now scoped
   independently per pair.
-- Nexus coordinates Nexus↔Tensor and Nexus↔Qubit; Qubit launchd coordinates
-  Qubit↔Tensor. Tensor acts as SSH peer, not a competing coordinator.
-- Candidate routes: Linux→Qubit 192.168.1.4, 192.168.1.5, then 100.103.67.56;
+- Nexus coordinates Nexus↔Tensor; Qubit launchd coordinates Qubit↔Nexus
+  and Qubit↔Tensor. Tensor acts as SSH peer, not a competing coordinator.
+- Candidate routes: Qubit→Nexus 192.168.1.2, then 100.96.255.81;
   Qubit→Tensor 192.168.1.3, then 100.114.178.50. Nexus→Tensor uses LAN then
-  Tailscale. Qubit→Nexus traffic is collected by Nexus on its chosen route.
+  Tailscale. Qubit's own address candidates 192.168.1.4, 192.168.1.5,
+  100.103.67.56 are defined for future peer-ownership changes, but are not
+  dialed in the default coordinator topology.
 - Added standalone stage-only installers, Nexus systemd units, Qubit launchd
   agent, local regression tests and Ubuntu/macOS CI workflow.
 - Only the paired peer folder is read/written. Existing files directly under
@@ -52,7 +54,8 @@ best-effort and may need manual conflict recovery.
 
 1. Isolated regression results on Ubuntu and macOS.
 2. Qubit noninteractive SSH to Tensor using the existing identity.
-3. Verify Qubit direct LAN and Tailscale fallback, Nexus route order and pair isolation.
+3. Verify Qubit→Nexus and Qubit→Tensor direct LAN then Tailscale fallback,
+   as well as Nexus→Tensor route order and pair isolation.
 4. Stage installers, coordinated cutover, live creation/deletion, offline/reboot
    acceptance, and archive recovery.
 5. Only then consider merging the feature branch into `consolidate`.
