@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Directed, pairwise rsync. Each pair owns its own data, events and snapshots.
 
-Nexus coordinates nexus<->tensor and nexus<->qubit.
-Qubit coordinates qubit<->tensor so that pair works without Nexus.
+Nexus coordinates nexus<->tensor.
+Qubit coordinates qubit<->nexus and qubit<->tensor.
 No peer pair is coordinated by two running hosts.
 """
 import argparse
@@ -21,7 +21,7 @@ core = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(core)
 
 HOSTS = ("nexus", "tensor", "qubit")
-COORDINATORS = {"nexus": ("tensor", "qubit"), "qubit": ("tensor",)}
+COORDINATORS = {"nexus": ("tensor",), "qubit": ("nexus", "tensor")}
 HOME_ROOT = {
     "nexus": "/home/iragonforce/rsync",
     "tensor": "/home/iragonforce/rsync",
