@@ -111,8 +111,10 @@ def preflight_remote(peer, remote_dir, *, dry_run):
     command = f"test -d {core.shell(remote_dir)} && test -w {core.shell(remote_dir)} && command -v rsync >/dev/null && command -v find >/dev/null"
     if dry_run:
         return core.remote_shell(peer, command, check=False, capture=True).returncode == 0
-    # Never alter the peer's other host folders; create only this pair folder.
-    ensure = f"mkdir -p {core.shell(remote_dir)} && {command}"
+    # Never alter another pair's data. Reserve only hidden metadata for this pair.
+    ensure = (f"mkdir -p {core.shell(remote_dir)} "
+              f"{core.shell(remote_dir + '/.rsync-mesh-events')} "
+              f"{core.shell(remote_dir + '/.rsync-mesh-conflicts')} && {command}")
     return core.remote_shell(peer, ensure, check=False, capture=True).returncode == 0
 
 
