@@ -1,0 +1,35 @@
+name: Directed rsync pair tests
+
+on:
+  push:
+    branches: [feat/rsync-directed-pairs-lan-first]
+    paths:
+      - 'shared/scripts/rsync-directed-*'
+      - 'shared/scripts/rsync-mesh-engine.py'
+      - 'shared/scripts/stage-rsync-directed-*'
+      - 'shared/tests/test_rsync_directed*'
+      - '.github/workflows/rsync-directed-tests.yml'
+  pull_request:
+    paths:
+      - 'shared/scripts/rsync-directed-*'
+      - 'shared/scripts/rsync-mesh-engine.py'
+      - 'shared/scripts/stage-rsync-directed-*'
+      - 'shared/tests/test_rsync_directed*'
+      - '.github/workflows/rsync-directed-tests.yml'
+
+jobs:
+  isolated-tests:
+    name: Directed sync tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check installed runtime
+        run: |
+          python3 --version
+          rsync --version | head -n 2
+      - name: Run no-network regression suite
+        run: bash shared/tests/test_rsync_directed.sh
