@@ -8811,6 +8811,23 @@
     },
     {
       "host": "nexus",
+      "target": "/usr/local/bin/hermes-shortcut",
+      "source": "hosts/nexus/files/usr/local/bin/hermes-shortcut",
+      "mode": 493,
+      "deployed": false,
+      "policy": "install only when absent or when the existing digest matches the recorded deployment",
+      "purpose": "Start an owner Hermes conversation from an SSH text input."
+    },
+    {
+      "host": "nexus",
+      "target": "/usr/local/share/man/man1/hermes-shortcut.1",
+      "source": "man/nexus/hermes-shortcut.1",
+      "mode": 420,
+      "deployed": false,
+      "policy": "install only when absent or when the existing digest matches the recorded deployment"
+    },
+    {
+      "host": "nexus",
       "target": "/usr/local/bin/hermes-login",
       "source": "hosts/nexus/files/usr/local/bin/hermes-login",
       "baseline_sha256": "7b9d6f5e9a14b7221c823188e179842778d17dd63fc715e8d3e8de391209912c",

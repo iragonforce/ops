@@ -1,0 +1,107 @@
+.TH HERMES-SHORTCUT 1 "December 2026" "Nexus Ops"
+.SH NAME
+hermes-shortcut \- open an interactive Hermes conversation from standard input
+.SH SYNOPSIS
+.B runuser \-u iragonforce \-\- /usr/local/bin/hermes-shortcut
+.SH DESCRIPTION
+Reads one UTF-8 message through end of file, up to 32768 bytes.
+The message must contain non-whitespace text.
+Tabs and newlines are supported.
+Other ASCII and C1 control characters are rejected.
+.PP
+Opens a detached window at the first available index starting at 3 in the
+existing
+.B nexus
+tmux session on the owner's default socket.
+Simultaneous shortcut launches serialize window allocation.
+Each window name starts with
+.B hermes-shortcut-
+and includes a unique launch ID.
+.PP
+Runs the live
+.B hermes
+container's default profile as its
+.B hermes
+user, from
+.BR /opt/data/workspace .
+The launcher passes the message through a private container staging file and
+removes it before starting the TUI.
+The native TUI startup prompt trims surrounding whitespace and submits the
+message literally. Hermes records the resulting conversation normally.
+.SH OUTPUT
+Standard output contains one JSON result.
+On exit status 0,
+.B ok
+is true,
+.B stage
+is
+.BR ready ,
+and
+.B attachment_status
+is
+.BR attached ,
+and
+.BR launch_id ,
+.BR tmux_session ,
+.BR window_index ,
+.BR window_id ,
+.BR window_name ,
+.BR pane_id ,
+and
+.B session_id
+identify the launch and attached conversation.
+A private, per-launch native TUI marker provides the stored Hermes session ID.
+Attachment reports the TUI session at verification time.
+The launcher then polls the container's
+.B gateway.photon_shortcut_status
+helper for that exact session.
+Both
+.B admitted
+and
+.B photon_attached
+must be true before the launcher attempts a Photon confirmation containing
+the window and pane identifiers.
+.B notification_status
+reports
+.BR sent ,
+.BR failed ,
+or
+.BR not_attempted .
+A delivery failure preserves a successful launch result.
+.PP
+On exit status 1,
+.B ok
+is false and
+.B stage
+is one of
+.BR input ,
+.BR stage_input ,
+.BR allocate ,
+.BR attach ,
+or
+.BR photon .
+.B error
+contains a fixed diagnostic.
+The attachment status is
+.BR not_started ,
+.BR unconfirmed ,
+or
+.BR attached .
+A failure after allocation may have started a turn. Check the returned pane
+and session identifiers, when available, before retrying.
+For an invocation by the owner, the launcher attempts a fixed Photon notice
+with the failed stage, including for invalid input.
+Each notification gets one attempt with a 12-second launcher timeout.
+.SH DEPENDENCIES
+Linux, Python 3, tmux with direct multi-argument window execution,
+the owner's private
+.BR /run/user/UID
+directory, Docker access to the local socket, and an existing Hermes container
+with the native TUI startup-query and active-session file support.
+The Photon status helper must be installed in the container.
+.SH SOURCE
+hosts/nexus/files/usr/local/bin/hermes-shortcut in the Ops repository.
+.SH SEE ALSO
+.BR hermes (1),
+.BR runuser (1),
+.BR tmux (1)

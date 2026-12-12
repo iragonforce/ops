@@ -1,0 +1,61 @@
+diff --git a/__init__.py b/__init__.py
+--- a/__init__.py
++++ b/__init__.py
+@@ -21,5 +21,7 @@
+ import time
+ from pathlib import Path
+ from typing import Any
++
++from .command_menu import CommandMenu, LOCAL_ID, linked_local_row, protected_action
+
+ log = logging.getLogger(__name__)
+@@ -213,6 +215,14 @@
+
+ async def _inbound(event=None, gateway=None, **_):
+     """Owner-only command intercept; rewrites selection to native guarded slash commands."""
++    try:
++        result = _command_menu.prepare(event, gateway)
++        if result is not None:
++            return result
++    except Exception:
++        log.warning("Photon command menu unavailable", exc_info=False)
++        if protected_action(event):
++            return {"action": "skip", "reason": "Photon session confirmation unavailable"}
+     text = str(getattr(event, "text", "") or "").strip()
+     command, _, args = text.partition(" ")
+     if command.lower() not in ("/session", "/model", "/next", "/back"):
+@@ -364,7 +374,7 @@
+                 turn["announced"] = True
+         if announce:
+             _notify_start(session_id)
+-    elif key and platform == "photon" and _PRIMARY_ID.fullmatch(session_id):
++    elif key and platform == "photon" and (_PRIMARY_ID.fullmatch(session_id) or LOCAL_ID.fullmatch(session_id)):
+         try:
+             owner = _owner()
+             home = _home() if owner else None
+@@ -458,11 +468,14 @@
+         with closing(conn):
+             if _route_session(conn, owner, home[1]) != session_id:
+                 return None
+-            row = conn.execute("SELECT id, title, source, created_source, profile_name, model_config "
++            row = conn.execute("SELECT id, title, source, created_source, profile_name, model_config, archived, hidden "
+                                "FROM sessions WHERE id=?",
+                                (session_id,)).fetchone()
+         native = (row and row["source"] == "photon" and row["created_source"] == "photon"
+                   and row["profile_name"] == "default")
+-        if not native and not _eligible(row):
++        if LOCAL_ID.fullmatch(session_id):
++            if not linked_local_row(row):
++                return None
++        elif not native and not _eligible(row):
+             return None
+         title = re.sub(r"[\r\n\t]", " ", row["title"] or "Photon chat")[:100]
+@@ -574,6 +587,8 @@
+         log.warning("Photon bridge final delivery unavailable", exc_info=False)
+
+
++_command_menu = CommandMenu(_owner, _home, _same_chat)
++
+ def register(ctx) -> None:
+     ctx.register_hook("pre_gateway_dispatch", _inbound)
+     ctx.register_hook("pre_llm_call", _begin)

@@ -1,13 +1,14 @@
 services:
   hermes:
     environment:
+      HERMES_PHOTON_FOLLOW: "1"
       HERMES_DASHBOARD: "1"
       HERMES_DASHBOARD_HOST: "0.0.0.0"
       HERMES_DASHBOARD_PORT: "9119"
       HERMES_DASHBOARD_PUBLIC_URL: "https://hermes.blinkwired.com"
       HERMES_DASHBOARD_OIDC_ISSUER: "https://auth.blinkwired.com/application/o/hermes/"
       HERMES_DASHBOARD_OIDC_CLIENT_ID: "hermes-dashboard"
-    image: localhost/hermes-agent:v0.23.6-tools-1-continuous-memory
+    image: localhost/hermes-agent:v1.0.0-tools-1-photon-shortcut
     pull_policy: never
     container_name: hermes
     restart: always

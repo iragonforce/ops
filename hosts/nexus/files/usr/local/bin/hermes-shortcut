@@ -1,0 +1,276 @@
+#!/usr/bin/python3
+# Open a default-profile Hermes TUI from a literal stdin message. See hermes-shortcut(1).
+
+import argparse
+from contextlib import contextmanager, suppress
+import fcntl
+import json
+import os
+from pathlib import Path
+import pwd
+import re
+import subprocess
+import sys
+import time
+import uuid
+
+
+TMUX = ("/usr/bin/tmux", "-L", "default")
+DOCKER = ("/usr/bin/docker", "--host", "unix:///var/run/docker.sock")
+WORKSPACE = "/opt/data/workspace"
+MAX_BYTES = 32_768
+ATTACH_SECONDS = 25
+CHECK_INTERVAL = 0.5
+COMMAND_SECONDS = 4
+NOTIFY_SECONDS = 12
+RUNTIME_DIR = Path("/run/user")
+STAGE_LABELS = {
+    "input": "input validation",
+    "stage_input": "input staging",
+    "allocate": "tmux window allocation",
+    "attach": "TUI attachment verification",
+    "photon": "startup admission and Photon routing verification",
+}
+
+# Docker exec with a TTY requires terminal stdin. Stage the input with a separate
+# non-TTY exec, then read and unlink it before starting Hermes on the pane's TTY.
+# The private TMPDIR scopes the native TUI attachment file to this invocation.
+CONTAINER_CODE = """
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+action, token = sys.argv[1:3]
+os.umask(0o077)
+directory = Path('/opt/data/cache') / ('shortcut-' + token)
+prompt = directory / 'prompt'
+
+if action == 'stage':
+    directory.mkdir(mode=0o700)
+    try:
+        prompt.write_bytes(sys.stdin.buffer.read())
+    except BaseException:
+        shutil.rmtree(directory)
+        raise
+elif action == 'tui':
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        sys.exit(2)
+    try:
+        with prompt.open('rb') as stream:
+            prompt.unlink()
+            message = stream.read().decode('utf-8')
+        env = dict(os.environ, TMPDIR=str(directory), HERMES_TUI_QUERY=message)
+        env.pop('HERMES_TUI_IMAGE', None)
+        sys.exit(subprocess.call(['hermes', '--tui'], env=env))
+    finally:
+        shutil.rmtree(directory, ignore_errors=True)
+elif action == 'receipt':
+    deadline = time.monotonic() + float(sys.argv[3])
+    while directory.is_dir() and time.monotonic() < deadline:
+        markers = list(directory.glob('hermes-tui-active-session-*.json'))
+        if len(markers) > 1:
+            sys.exit(2)
+        if markers:
+            try:
+                session_id = json.loads(markers[0].read_text())['session_id']
+                if isinstance(session_id, str) and re.fullmatch(r'[A-Za-z0-9_-]{1,128}', session_id):
+                    print(session_id)
+                    sys.exit(0)
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
+        time.sleep(0.1)
+    sys.exit(1)
+elif action == 'discard':
+    prompt.unlink(missing_ok=True)
+    if directory.is_dir():
+        directory.rmdir()
+"""
+
+
+class LaunchFailure(Exception):
+    """A fixed failure message safe to return to the caller."""
+
+
+def run(command, *, data=None, timeout=COMMAND_SECONDS):
+    return subprocess.run(
+        command,
+        input=data,
+        capture_output=True,
+        check=True,
+        timeout=timeout,
+        env={key: value for key, value in os.environ.items()
+             if key not in {"TMUX", "TMUX_TMPDIR", "DOCKER_CONTEXT"}},
+    ).stdout.decode("utf-8").strip()
+
+
+def container(action, token, *args, tty=False, pipe=False):
+    stdin_mode = ("-it",) if tty else ("-i",) if pipe else ()
+    return [
+        *DOCKER, "exec", *stdin_mode, "--user", "hermes", "--workdir", WORKSPACE,
+        "--env", "HERMES_HOME=/opt/data", "--env", f"HERMES_CWD={WORKSPACE}",
+        "hermes", "python3", "-c", CONTAINER_CODE, action, token, *args,
+    ]
+
+
+def photon(verb, *args, pipe=False):
+    return [
+        *DOCKER, "exec", *(("-i",) if pipe else ()), "--user", "hermes",
+        "--workdir", "/opt/hermes", "--env", "PYTHONPATH=/opt/hermes", "--env", "HERMES_HOME=/opt/data",
+        "hermes", "python3", "-m", "gateway.photon_shortcut_status", verb, *args,
+    ]
+
+
+def wait_for_photon(result, deadline):
+    while (remaining := deadline - time.monotonic()) > 0:
+        with suppress(OSError, ValueError, subprocess.SubprocessError):
+            status = json.loads(run(photon("check", result["session_id"]),
+                                    timeout=min(COMMAND_SECONDS, remaining)))
+            if (isinstance(status, dict) and type(status.get("attached")) is bool
+                    and type(status.get("admitted")) is bool):
+                result.update(photon_attached=status["attached"], admitted=status["admitted"])
+                if status["attached"] and status["admitted"]:
+                    return
+        time.sleep(min(CHECK_INTERVAL, max(0, deadline - time.monotonic())))
+    raise LaunchFailure("could not verify startup admission and Photon routing before timeout")
+
+
+def notify(result):
+    if result["ok"]:
+        message = (
+            "Hermes accepted your shortcut message and linked this Photon chat to the conversation. "
+            f"Open the nexus tmux window {result['window_index']} ({result['window_id']}), "
+            f"pane {result['pane_id']}.\n"
+        )
+    else:
+        message = f"Hermes Shortcut could not complete {STAGE_LABELS[result['stage']]}.\n"
+    result["notification_status"] = "failed"
+    with suppress(OSError, UnicodeError, subprocess.SubprocessError):
+        run(photon("notify", pipe=True), data=message.encode("ascii"), timeout=NOTIFY_SECONDS)
+        result["notification_status"] = "sent"
+
+
+@contextmanager
+def window_lock(uid):
+    fd = os.open(
+        RUNTIME_DIR / str(uid) / "hermes-shortcut.lock",
+        os.O_CREAT | os.O_NOFOLLOW | os.O_RDWR | os.O_CLOEXEC,
+        0o600,
+    )
+    try:
+        deadline = time.monotonic() + COMMAND_SECONDS
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise LaunchFailure("tmux window allocation lock timed out") from None
+                time.sleep(0.05)
+        yield
+    finally:
+        os.close(fd)
+
+
+def allocate(uid, token, window_name):
+    with window_lock(uid):
+        session = run([*TMUX, "display-message", "-p", "-t", "=nexus:", "#{session_id}"])
+        if not re.fullmatch(r"\$[0-9]+", session):
+            raise LaunchFailure("tmux session nexus is unavailable")
+        occupied = set(run([*TMUX, "list-windows", "-t", session, "-F", "#{window_index}"]).splitlines())
+        index = 3
+        while str(index) in occupied:
+            index += 1
+        output = run([
+            *TMUX, "new-window", "-dP", "-t", f"{session}:{index}", "-n", window_name,
+            "-F", "#{window_index} #{window_id} #{pane_id}",
+            *container("tui", token, tty=True),
+        ])
+        match = re.fullmatch(r"([0-9]+) (@[0-9]+) (%[0-9]+)", output)
+        if not match:
+            raise LaunchFailure("tmux did not return the launched pane identity")
+        return int(match[1]), match[2], match[3]
+
+
+def launch(source):
+    token = uuid.uuid4().hex
+    window_name = f"hermes-shortcut-{token}"
+    result = dict(ok=False, stage="input", error=None, tmux_session="nexus",
+                  launch_id=token, window_index=None, window_id=None, window_name=None,
+                  pane_id=None, session_id=None,
+                  attachment_status="not_started", photon_attached=None, admitted=None,
+                  notification_status="not_attempted")
+    staged = False
+    owner_verified = False
+    try:
+        uid = pwd.getpwnam("iragonforce").pw_uid
+        if os.getuid() != uid or os.geteuid() != uid:
+            raise LaunchFailure("run as iragonforce")
+        owner_verified = True
+        data = source.read(MAX_BYTES + 1)
+        if len(data) > MAX_BYTES:
+            raise LaunchFailure("message exceeds 32768 bytes")
+        try:
+            message = data.decode("utf-8")
+        except UnicodeDecodeError:
+            raise LaunchFailure("message must be UTF-8") from None
+        if not message.strip() or re.search(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", message):
+            raise LaunchFailure("message is blank or contains unsupported control characters")
+
+        result["stage"] = "stage_input"
+        staged = True
+        run(container("stage", token, pipe=True), data=data)
+
+        result.update(stage="allocate", attachment_status="unconfirmed")
+        index, window, pane = allocate(uid, token, window_name)
+        result.update(window_index=index, window_id=window, window_name=window_name, pane_id=pane)
+
+        result["stage"] = "attach"
+        deadline = time.monotonic() + ATTACH_SECONDS
+        session_id = run(container("receipt", token, str(ATTACH_SECONDS)), timeout=ATTACH_SECONDS)
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", session_id):
+            raise LaunchFailure("invalid TUI attachment receipt")
+        identity = run([*TMUX, "display-message", "-p", "-t", pane,
+                        "#{session_name} #{window_id} #{pane_id} #{pane_dead}"])
+        if identity != f"nexus {window} {pane} 0":
+            raise LaunchFailure("the shortcut pane is no longer live in nexus")
+        result.update(stage="photon", attachment_status="attached", session_id=session_id)
+        wait_for_photon(result, deadline)
+        result.update(ok=True, stage="ready")
+    except LaunchFailure as exc:
+        result["error"] = str(exc)
+    except (OSError, KeyError, UnicodeError, subprocess.SubprocessError):
+        result["error"] = {
+            "input": "could not read input or resolve the owner",
+            "stage_input": "could not stage input in the Hermes container",
+            "allocate": "could not allocate a window in the existing nexus tmux session",
+            "attach": "could not verify TUI attachment before exit or timeout",
+            "photon": "could not verify startup admission and Photon routing",
+        }[result["stage"]]
+    finally:
+        if staged and not result["ok"]:
+            # Remove only unread input. A TUI that may already have submitted the
+            # message is left alone, so a timeout never silently repeats a turn.
+            with suppress(OSError, UnicodeError, subprocess.SubprocessError):
+                run(container("discard", token))
+    if owner_verified:
+        notify(result)
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Read a UTF-8 message on stdin and open a Hermes TUI in the existing nexus tmux session."
+    )
+    parser.parse_args()
+    result = launch(sys.stdin.buffer)
+    print(json.dumps(result))
+    return 0 if result["ok"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

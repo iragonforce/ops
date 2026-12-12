@@ -1,0 +1,133 @@
+diff --git a/gateway/run_inbound.py b/gateway/run_inbound.py
+--- a/gateway/run_inbound.py
++++ b/gateway/run_inbound.py
+@@ -1220,4 +1220,6 @@
+ 
++    _PHOTON_COMMAND_MENU_COMPAT = 1
++
+     async def _hm_pre_turn_intercepts(
+         self, event: MessageEvent, source: SessionSource, _quick_key: str, is_internal: bool
+     ) -> tuple[bool, Optional[str]]:
+@@ -1228,6 +1230,13 @@
+         them; commands pierce it too. Internal events skip both, so completions are never lost."""
+         if is_internal:
+             return False, None
++        action = getattr(event, "_photon_command_menu_action", None)
++        if getattr(source.platform, "value", None) == "photon" and callable(action):
++            handled, reply = await action(self, event, _quick_key)
++            if handled:
++                return True, reply
++        if getattr(event, "_photon_command_poll", False) is True:
++            return True, None  # An unhandled command poll cannot become a chat prompt.
+         _reply = await self._hm_pending_reply_intercepts(event, source, _quick_key)
+         if _reply is not None:
+             return True, _reply
+diff --git a/plugins/platforms/photon/adapter.py b/plugins/platforms/photon/adapter.py
+--- a/plugins/platforms/photon/adapter.py
++++ b/plugins/platforms/photon/adapter.py
+@@ -1037,6 +1037,24 @@
+             if not choice:
+                 logger.debug("[photon] ignoring poll vote with empty title")
+                 return
+-            await self.handle_message(_event(choice))
++            poll_title = content.get("pollTitle")
++            command_poll = (
++                isinstance(poll_title, str) and poll_title.startswith("Start a new Hermes session? [")
++                or not poll_title and choice in ("Confirm new session", "Cancel new session")
++            )
++            inbound = _event(choice)
++            if not command_poll:
++                await self.handle_message(inbound)
++                return
++            inbound._photon_command_poll = True
++            if not self._drop_unresolved(inbound):
++                await self._dispatch_inline_reply(inbound)
++            return
++        if ctype == "text" and re.fullmatch(r"[12] new-[0-9a-f]{32}", (content.get("text") or "").strip()):
++            # Confirmation replies must reach the runner without merging into a busy text burst.
++            inbound = _event(content["text"])
++            inbound._photon_command_poll = True
++            if not self._drop_unresolved(inbound):
++                await self._dispatch_inline_reply(inbound)
+             return
+         # Mention gate BEFORE normalising: _normalize_content persists inline attachment
+@@ -1603,7 +1620,15 @@
+             data = await self._sidecar_call(path, body)
+         except PhotonSidecarError as e:
+             if structured:
++                raw = {"error_class": e.error_class, "retryable": e.retryable}
++                if path == "/send-poll":
++                    # These responses come from the HTTP endpoint before space.send().
++                    raw["poll_rejected_before_send"] = (
++                        (e.status_code == 404 and e.error == "not found")
++                        or (e.status_code == 400 and e.error in (
++                            "spaceId and title are required", "options must contain at least two choices"))
++                    )
+                 return SendResult(success=False, error=str(e), retryable=e.retryable,
+-                                  raw_response={"error_class": e.error_class, "retryable": e.retryable})
++                                  raw_response=raw)
+             return SendResult(success=False, error=str(e))
+         except Exception as e:
+@@ -1644,6 +1669,6 @@
+         if len(opts) < 2:
+             return SendResult(success=False, error="poll needs at least two options")
+         body = {"spaceId": space_id, "title": title.strip()[: self.MAX_MESSAGE_LENGTH], "options": opts}
+-        return await self._post_send("/send-poll", body, sent_text=body["title"])
++        return await self._post_send("/send-poll", body, structured=True, sent_text=body["title"])
+ 
+     async def _sidecar_send_attachment(self, space_id: str, path: str, *, name: Optional[str] = None,
+diff --git a/gateway/session.py b/gateway/session.py
+--- a/gateway/session.py
++++ b/gateway/session.py
+@@ -1306,7 +1306,10 @@
+-    def reset_session(self, session_key: str, display_name: Optional[str] = None) -> Optional[SessionEntry]:
++    def reset_session(self, session_key: str, display_name: Optional[str] = None, *,
++                      expected_entry=...) -> Optional[SessionEntry]:
+         """Force reset a session, creating a new session ID."""
+         with self._lock:
+             old_entry = self._entry_locked(session_key)
++            if expected_entry is not ... and old_entry is not expected_entry:
++                return None
+             if old_entry is None:
+                 return None
+             now = _now()
+diff --git a/gateway/slash_commands_session.py b/gateway/slash_commands_session.py
+--- a/gateway/slash_commands_session.py
++++ b/gateway/slash_commands_session.py
+@@ -297,7 +297,14 @@
+-    async def _handle_reset_command(self, event: MessageEvent) -> str | EphemeralReply:
++    async def _handle_reset_command(self, event: MessageEvent, *, expected_entry=...) -> str | EphemeralReply:
+         """Handle /new or /reset command."""
+-        event.accept_interrupt()  # past admission and slash access: the adapter may cancel the turn
+         source = event.source
+         session_key = self._session_key_for_source(source)
++        stale_poll = "The session route changed. Send /new to open another poll."
++        if expected_entry is not ...:
++            if self.session_store.lookup_by_session_key(session_key) is not expected_entry:
++                return stale_poll
++            self._hm_drop_held_input(event)
++        event.accept_interrupt()  # past admission and slash access: the adapter may cancel the turn
+         await self._hm_stop_owner_turn(session_key)  # idle and confirmed resets too (N53)
++        if expected_entry is not ... and self.session_store.lookup_by_session_key(session_key) is not expected_entry:
++            return stale_poll
+         self._invalidate_session_run_generation(session_key, reason="session_reset")
+@@ -329,4 +336,10 @@
+         async with route_owner_lock(self, _old_sid):
+-            new_entry = await self.async_session_store.reset_session(session_key)
++            if expected_entry is ...:
++                new_entry = await self.async_session_store.reset_session(session_key)
++            else:
++                new_entry = await self.async_session_store.reset_session(session_key, expected_entry=expected_entry)
++                if new_entry is None and (expected_entry is not None
++                                          or self.session_store.lookup_by_session_key(session_key) is not None):
++                    return stale_poll
+             await move_route_wakes(self, session_key, _old_sid)  # main #114456: a parked wake survives /new
+             paused_count = await paused_followers(self, _old_sid)
+@@ -341,6 +354,6 @@
+         if new_entry:
+             default_header = t("gateway.reset.header_default")
+         else:  # no existing session: create one
+-            new_entry = await self.async_session_store.get_or_create_session(source, force_new=True)
++            new_entry = await self.async_session_store.get_or_create_session(source, force_new=expected_entry is ...)
+             default_header = t("gateway.reset.header_new")
+         header = await asyncio.to_thread(self._telegram_topic_new_header, source) or default_header

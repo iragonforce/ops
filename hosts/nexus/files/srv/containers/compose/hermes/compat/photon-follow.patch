@@ -1,0 +1,46 @@
+diff --git a/gateway/session_controls.py b/gateway/session_controls.py
+--- a/gateway/session_controls.py
++++ b/gateway/session_controls.py
+@@ -573,6 +573,7 @@
+         from gateway.session_policy import BYPASS_FIELDS
+         from gateway.session_runtime_workers import tracked_write
+         store = authority_persistence(self.authority)
++        fresh = False
+         # Bot Mode's forever-chat mint: born hidden from the sidebar. `follow_profile_config` stays in
+         # the frozen request: the policy re-reads the profile's current route every turn.
+         hidden = params.pop('hidden', False)
+@@ -607,6 +608,7 @@
+                 await tracked_write(self.authority, partial(
+                     commit_local_session, store, epoch=self.authority.epoch, receipt=receipt))
+                 ref = restore_local_session(self.authority, receipt['session_id'])
++                fresh = True
+             # `--accept-hooks`: record this launch's consent; ``resume`` below registers the hooks.
+             if params.get('accept_hooks') is True:
+                 from gateway.session_policy import accept_launch_hooks, restore_policy
+@@ -617,7 +619,11 @@
+                 await tracked_write(self.authority, partial(title_new_session, self.authority, ref, title))
+             if hidden:
+                 await tracked_write(self.authority, partial(store.sessions.set_hidden, ref.session_id, True))
+-        return await self.resume(ref, {})
++        result = await self.resume(ref, {})
++        if fresh and not hidden:
++            from gateway.photon_follow import offer_created
++            await offer_created(self, ref, params)
++        return result
+
+     async def ping(self, ref, params):
+         if not self.actor.capabilities:
+diff --git a/gateway/session_ingress.py b/gateway/session_ingress.py
+--- a/gateway/session_ingress.py
++++ b/gateway/session_ingress.py
+@@ -374,6 +374,10 @@
+                     event.text = '\n'.join(part['text'] for part in prepared['content'] if part.get('type') == 'text')
+                 event.allow_gateway_control = False
+                 event.internal = True  # trust comes from the private binding and preclaim, never client JSON
++            if viewer_turn.get() is live and live.source.platform == Platform("photon"):
++                event.allow_gateway_control = False
++                from gateway.photon_follow import mirror_viewer_prompt
++                await mirror_viewer_prompt(authority, live, event, row)
+             response = await authority.runner._handle_message(event)
+             result = captured.get('terminal_result', captured.get('result'))
+             if result is None:
