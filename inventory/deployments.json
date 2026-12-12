@@ -8458,8 +8458,8 @@
       "mode": 420,
       "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
-      "deployed_sha256": "cf11717b98472b316dc2102a4fe34ca234b16d7fc7f030d105d4602903edb4de",
-      "verified_at": "2026-12-07"
+      "deployed_sha256": "c5632d6a1eb8179a0f966f058775f3a077663bc2bcae8c3c9aedaaeba0af93e8",
+      "verified_at": "2026-12-12"
     },
     {
       "host": "nexus",
@@ -8814,7 +8814,9 @@
       "target": "/usr/local/bin/hermes-shortcut",
       "source": "hosts/nexus/files/usr/local/bin/hermes-shortcut",
       "mode": 493,
-      "deployed": false,
+      "deployed": true,
+      "deployed_sha256": "d8cd7c84defa0655278ee79a04d6ff680537e75e3c313ac296d6dacd7a4f4835",
+      "verified_at": "2026-12-12",
       "policy": "install only when absent or when the existing digest matches the recorded deployment",
       "purpose": "Start an owner Hermes conversation from an SSH text input."
     },
@@ -8823,7 +8825,9 @@
       "target": "/usr/local/share/man/man1/hermes-shortcut.1",
       "source": "man/nexus/hermes-shortcut.1",
       "mode": 420,
-      "deployed": false,
+      "deployed": true,
+      "deployed_sha256": "62f22e16597166d14e59e631d64cb48d3f56d91ac66e73dcb6d5515c77d728d4",
+      "verified_at": "2026-12-12",
       "policy": "install only when absent or when the existing digest matches the recorded deployment"
     },
     {

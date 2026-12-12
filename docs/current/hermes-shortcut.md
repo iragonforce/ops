@@ -1,6 +1,6 @@
 # Hermes Shortcut on Nexus
 
-These instructions apply after the coordinator image and the launcher have been activated.
+The launcher and coordinator image are deployed on Nexus.
 
 Use **Ask for Input** with the Text type, then pass the result as the input to
 **Run Script over SSH**. For an SSH action that connects as root, use:
