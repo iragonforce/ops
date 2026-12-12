@@ -26,8 +26,9 @@ user, from
 .BR /opt/data/workspace .
 The launcher passes the message through a private container staging file and
 removes it before starting the TUI.
-The native TUI startup prompt trims surrounding whitespace and submits the
-message literally. Hermes records the resulting conversation normally.
+Shortcut mode creates a fresh canonical session and waits for it before
+submitting the message literally. Surrounding ECMAScript whitespace is removed.
+Hermes records the resulting conversation normally.
 .SH OUTPUT
 Standard output contains one JSON result.
 On exit status 0,
@@ -50,11 +51,10 @@ and
 and
 .B session_id
 identify the launch and attached conversation.
-A private, per-launch native TUI marker provides the stored Hermes session ID.
-Attachment reports the TUI session at verification time.
+A private, write-once TUI marker provides the newly created stored Hermes session ID.
 The launcher then polls the container's
 .B gateway.photon_shortcut_status
-helper for that exact session.
+helper for that exact session and the SHA-256 digest of the submitted text.
 Both
 .B admitted
 and
@@ -69,7 +69,16 @@ or
 .BR not_attempted .
 A delivery failure preserves a successful launch result.
 .PP
-On exit status 1,
+On exit status 1 the
+.B outcome
+is
+.BR failed ,
+and no startup turn could have been submitted through the launcher.
+On exit status 3 the
+.B outcome
+is
+.BR pending ,
+and a startup turn may have been submitted.
 .B ok
 is false and
 .B stage
@@ -87,8 +96,8 @@ The attachment status is
 .BR unconfirmed ,
 or
 .BR attached .
-A failure after allocation may have started a turn. Check the returned pane
-and session identifiers, when available, before retrying.
+For a pending launch, check the returned pane and session identifiers, when
+available, before retrying.
 For an invocation by the owner, the launcher attempts a fixed Photon notice
 with the failed stage, including for invalid input.
 Each notification gets one attempt with a 12-second launcher timeout.
@@ -97,8 +106,7 @@ Linux, Python 3, tmux with direct multi-argument window execution,
 the owner's private
 .BR /run/user/UID
 directory, Docker access to the local socket, and an existing Hermes container
-with the native TUI startup-query and active-session file support.
-The Photon status helper must be installed in the container.
+with the Shortcut TUI compatibility patch and Photon status helper installed.
 .SH SOURCE
 hosts/nexus/files/usr/local/bin/hermes-shortcut in the Ops repository.
 .SH SEE ALSO

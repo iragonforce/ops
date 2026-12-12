@@ -46,6 +46,8 @@ RUN --mount=type=bind,target=/mnt/hermes-build,readonly \
         git apply /mnt/hermes-build/compat/photon-follow.patch; \
         git apply --check /mnt/hermes-build/compat/photon-command-menu.patch; \
         git apply /mnt/hermes-build/compat/photon-command-menu.patch; \
+        git apply --check /mnt/hermes-build/compat/photon-shortcut-tui.patch; \
+        git apply /mnt/hermes-build/compat/photon-shortcut-tui.patch; \
         install -m 0644 /mnt/hermes-build/compat/photon_follow.py \
           /mnt/hermes-build/compat/photon_shortcut_status.py gateway/ ;; \
       *) echo 'Unsupported Hermes compatibility version' >&2; exit 1 ;; \

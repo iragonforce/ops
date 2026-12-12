@@ -11,9 +11,9 @@ runuser -u iragonforce -- /usr/local/bin/hermes-shortcut
 
 The command reads the message from standard input. It returns a JSON receipt containing the
 tmux window and pane, Hermes session ID, message admission and Photon routing status, and
-notification status. A nonzero exit means startup was not verified. The receipt is still useful
-in that case. If a window and pane were returned, inspect that pane before retrying. Hermes may
-already have accepted the message.
+notification status. Exit 3 means the window may have started and the result is pending.
+If a window and pane were returned, inspect that pane before retrying. Hermes may already
+have accepted the message.
 
 The launcher needs Python 3, tmux, access to the existing Docker service, and the
 `nexus` tmux session. It starts Hermes in the first unused window from index 3 and
@@ -22,6 +22,8 @@ the same conversation from Nexus, or reply to Hermes in the configured Photon iM
 
 An attended conversation started on the default gateway by the owner from CLI, TUI or the
 Desktop app can move the Photon DM to that conversation. The move waits for active turns to settle.
+A manual route change supersedes a pending automatic move. While the move is pending, local
+turns can start in the pane and only turns on the linked route are mirrored to iMessage.
 Use `/session` to switch back through the existing session picker. `/new` opens a short confirmation menu.
 `/new <name>` uses Hermes's native named-session command. `/compact` and `/compact --preview`
 use the native compression command. `/help` lists the owner DM shortcuts.

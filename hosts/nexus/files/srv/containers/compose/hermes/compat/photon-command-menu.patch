@@ -2,21 +2,28 @@ diff --git a/gateway/run_inbound.py b/gateway/run_inbound.py
 --- a/gateway/run_inbound.py
 +++ b/gateway/run_inbound.py
 @@ -1220,4 +1220,6 @@
- 
+
 +    _PHOTON_COMMAND_MENU_COMPAT = 1
 +
      async def _hm_pre_turn_intercepts(
          self, event: MessageEvent, source: SessionSource, _quick_key: str, is_internal: bool
      ) -> tuple[bool, Optional[str]]:
-@@ -1228,6 +1230,13 @@
+@@ -1228,6 +1230,20 @@
          them; commands pierce it too. Internal events skip both, so completions are never lost."""
          if is_internal:
              return False, None
-+        action = getattr(event, "_photon_command_menu_action", None)
-+        if getattr(source.platform, "value", None) == "photon" and callable(action):
-+            handled, reply = await action(self, event, _quick_key)
-+            if handled:
-+                return True, reply
++        if getattr(source.platform, "value", None) == "photon":
++            action = getattr(event, "_photon_command_menu_action", None)
++            if callable(action):
++                handled, reply = await action(self, event, _quick_key)
++                if handled:
++                    return True, reply
++            if event.get_command() == "new" and not event.get_command_args().strip():
++                from plugins.platforms.photon.adapter import is_owner_command_menu_dm
++                if self._under_authorization_profile(
++                    source, lambda: is_owner_command_menu_dm(self.config, event)
++                ):
++                    return True, "Photon session confirmation is unavailable."
 +        if getattr(event, "_photon_command_poll", False) is True:
 +            return True, None  # An unhandled command poll cannot become a chat prompt.
          _reply = await self._hm_pending_reply_intercepts(event, source, _quick_key)
@@ -25,7 +32,32 @@ diff --git a/gateway/run_inbound.py b/gateway/run_inbound.py
 diff --git a/plugins/platforms/photon/adapter.py b/plugins/platforms/photon/adapter.py
 --- a/plugins/platforms/photon/adapter.py
 +++ b/plugins/platforms/photon/adapter.py
-@@ -1037,6 +1037,24 @@
+@@ -674,5 +674,24 @@
+ # -- Adapter -------------------------------------------------------------------
+
++def is_owner_command_menu_dm(config, event: MessageEvent) -> bool:
++    """Recognize the protected owner DM even if the bridge hook did not load."""
++    source = event.source
++    if (source.chat_type != "dm" or source.thread_id or source.is_bot or not source.chat_id
++            or source.profile not in (None, "default")):
++        return False
++    home = config.get_home_channel(source.platform)
++    platform_config = config.platforms.get(source.platform)
++    if not home or not home.chat_id or not platform_config or not platform_config.enabled:
++        return False
++    owners = [item for item in re.split(r"[,;\s]+", _get_scoped_secret("PHOTON_ALLOWED_USERS") or "") if item]
++    if len(owners) != 1 or str(_get_scoped_secret("PHOTON_ALLOW_ALL_USERS", "false")).lower() != "false":
++        return False
++    owner = owners[0]
++    return (str(source.user_id) == owner and str(event.user_id or source.user_id) == owner
++            and PhotonAdapter._normalize_chat_key(str(source.chat_id))
++            == PhotonAdapter._normalize_chat_key(str(home.chat_id)))
++
++
+ class PhotonAdapter(BasePlatformAdapter):
+     """Bidirectional bridge to Photon Spectrum via the Node spectrum-ts sidecar."""
+
+@@ -1037,6 +1056,24 @@
              if not choice:
                  logger.debug("[photon] ignoring poll vote with empty title")
                  return
@@ -51,7 +83,7 @@ diff --git a/plugins/platforms/photon/adapter.py b/plugins/platforms/photon/adap
 +                await self._dispatch_inline_reply(inbound)
              return
          # Mention gate BEFORE normalising: _normalize_content persists inline attachment
-@@ -1603,7 +1620,15 @@
+@@ -1603,7 +1639,15 @@
              data = await self._sidecar_call(path, body)
          except PhotonSidecarError as e:
              if structured:
@@ -68,13 +100,13 @@ diff --git a/plugins/platforms/photon/adapter.py b/plugins/platforms/photon/adap
 +                                  raw_response=raw)
              return SendResult(success=False, error=str(e))
          except Exception as e:
-@@ -1644,6 +1669,6 @@
+@@ -1644,6 +1688,6 @@
          if len(opts) < 2:
              return SendResult(success=False, error="poll needs at least two options")
          body = {"spaceId": space_id, "title": title.strip()[: self.MAX_MESSAGE_LENGTH], "options": opts}
 -        return await self._post_send("/send-poll", body, sent_text=body["title"])
 +        return await self._post_send("/send-poll", body, structured=True, sent_text=body["title"])
- 
+
      async def _sidecar_send_attachment(self, space_id: str, path: str, *, name: Optional[str] = None,
 diff --git a/gateway/session.py b/gateway/session.py
 --- a/gateway/session.py

@@ -10,9 +10,11 @@ typo suggestions and `/new` confirmation.
 
 - The coordinator uses the pinned Hermes v1.0.0 base. The attended create path uses the
   native session authority and existing owner DM identity. Route switches compare the
-  previous session ID, wait for active input to settle, and coalesce pending requests.
+  original route entry, wait for active input to settle, and coalesce pending requests.
+  The native route watcher publishes successful switches to active viewers.
 - The launcher requires both an admitted local message and a verified Photon route. It uses
-  an isolated tmux launch marker carrying the exact session ID. Its tests exercise literal
+  an isolated tmux launch marker carrying the exact fresh session ID. The first local
+  admission must match the startup message digest. Its tests exercise literal
   multiline input, concurrent allocation around occupied windows and partial failures.
 - The command menu extends the existing Photon bridge. Native command authorization
   applies to the menu and the selected action. Poll replies are checked against owner,
@@ -33,3 +35,9 @@ page can be removed independently after verifying their deployed digests.
 
 Confirm bidirectional tmux and Photon messages in one session, Desktop routing,
 and a phone poll vote after the cutover. Isolated checks cannot establish those outcomes.
+
+The staged image is `localhost/hermes-agent:v1.0.0-tools-1-photon-shortcut`
+(`sha256:483f28c7e31986c070aa2ee786f1b075ceb1b1771c8869015760f2da0276aca2`).
+Six launcher tests, two follow tests, the offline Photon menu checks, candidate module imports,
+TUI bundle syntax, and the first-admission receipt fixture passed. The production coordinator
+still runs the previous image pending restart coordination.

@@ -6,6 +6,7 @@ import contextlib
 import importlib.util
 import logging
 import re
+import sqlite3
 import sys
 from pathlib import Path
 from threading import Lock
@@ -86,9 +87,16 @@ class Gateway:
         self.quick_command = None
         self.outcome = SimpleNamespace(success=True, message_id="poll", raw_response=None)
         self.session_store = SimpleNamespace(lookup_by_session_key=lambda _: self.entry)
+        self.config = SimpleNamespace(
+            get_home_channel=lambda _: SimpleNamespace(chat_id="home"),
+            platforms=SimpleNamespace(get=lambda _: SimpleNamespace(enabled=True)),
+        )
 
     def _is_user_authorized_for_source(self, source):
         return source.user_id == "owner"
+
+    def _under_authorization_profile(self, source, check):
+        return check()
 
     def _resume_caller_is_admin(self, source):
         return source.user_id == "owner"
@@ -243,6 +251,94 @@ async def check_menu(bridge, root):
     print("confirmed reset and automatic follow serialize in both orders")
 
 
+def install_owner_predicate(root):
+    adapter_path = root / "plugins/platforms/photon/adapter.py"
+    predicate = next(node for node in ast.parse(adapter_path.read_text()).body
+                     if isinstance(node, ast.FunctionDef) and node.name == "is_owner_command_menu_dm")
+    adapter = ModuleType("plugins.platforms.photon.adapter")
+    adapter.__dict__.update(MessageEvent=Any, re=re,
+                            PhotonAdapter=SimpleNamespace(_normalize_chat_key=str.lower),
+                            _get_scoped_secret=lambda name, default=None: {
+                                "PHOTON_ALLOWED_USERS": "owner"
+                            }.get(name, default))
+    exec(compile(ast.Module(body=[predicate], type_ignores=[]), str(adapter_path), "exec"), adapter.__dict__)
+    sys.modules[adapter.__name__] = adapter
+
+
+async def check_review_fixes(bridge):
+    gateway = Gateway()
+    for text, user, chat, kind, platform, expected in [
+        ("/new", "owner", "HOME", "dm", "photon", (True, "Photon session confirmation is unavailable.")),
+        ("/new Named", "owner", "home", "dm", "photon", (False, None)),
+        ("/new", "owner", "other", "dm", "photon", (False, None)),
+        ("/new", "guest", "home", "dm", "photon", (False, None)),
+        ("/new", "owner", "home", "group", "photon", (False, None)),
+        ("/new", "owner", "home", "dm", "telegram", (False, None)),
+    ]:
+        message = event(text, user=user, chat=chat, kind=kind)
+        message.source.platform.value = platform
+        # Omit the bridge hook completely.
+        assert await gateway._hm_pre_turn_intercepts(message, message.source, "key", False) == expected
+    assert gateway.reset_count == 0
+    print("missing bridge blocks only bare owner Photon /new")
+
+    owner = ModuleType("gateway.owner_identity")
+    owner.host_owner_subject = lambda: "host-owner"
+    owner.same_owner = lambda stored, subject: stored == subject
+    sys.modules[owner.__name__] = owner
+    with contextlib.closing(sqlite3.connect(":memory:")) as db:
+        db.row_factory = sqlite3.Row
+        db.execute("""CREATE TABLE sessions (
+            id, title, source, created_source, profile_name, user_id, archived, hidden,
+            model_config, parent_session_id, end_reason, model, last_activity_at, started_at
+        )""")
+        for key, created, source, principal, profile, hidden, archived, meta in [
+            ("a", "cli", "local", "host-owner", "default", 0, 0, "{}"),
+            ("b", "tui", "local", "host-owner", "default", 0, 0, "{}"),
+            ("c", "desktop", "gui", "host-owner", "default", 0, 0, "{}"),
+            ("d", "desktop", "local", "another-owner", "default", 0, 0, "{}"),
+            ("e", "desktop", "local", "host-owner", "other", 0, 0, "{}"),
+            ("f", "desktop", "local", "host-owner", "default", 1, 0, "{}"),
+            ("0", "desktop", "local", "host-owner", "default", 0, 1, "{}"),
+            ("1", "desktop", "local", "host-owner", "default", 0, 0, '{"_worker_from": "other"}'),
+            ("2", "desktop", "local", None, "default", 0, 0, "{}"),
+        ]:
+            db.execute("INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (
+                "local-" + key * 64, key, source, created, profile, principal, archived, hidden,
+                meta, None, None, "model", 1, 1,
+            ))
+        legacy = "20261212_090000_abcdef"
+        db.execute("INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (
+            legacy, "Legacy", "cli", "cli", "default", None, 0, 0, "{}", None, None, "model", 1, 1,
+        ))
+        desktop = "local-" + "c" * 64
+        assert {row["id"] for row in bridge._sessions(db)} == {
+            "local-" + "a" * 64, "local-" + "b" * 64, desktop, legacy
+        }
+        bridge._owner = lambda: "owner"
+        bridge._home = lambda: (object(), "home")
+        bridge._same_chat = lambda chat, home: chat == home
+        bridge._route_session = lambda *args: None
+        bridge._db = lambda: SimpleNamespace(execute=db.execute, close=lambda: None)
+        bridge._last_message = lambda conn, sid: "Preview for " + sid
+        delivered = []
+
+        async def reply(gateway, event, message):
+            delivered.append(message)
+            return True
+
+        bridge._reply = reply
+        gateway._resume_caller_is_admin = lambda _: False
+        assert (await bridge._inbound(event=event("/session c"), gateway=gateway))["action"] == "skip"
+        assert not delivered
+        gateway._resume_caller_is_admin = lambda _: True
+        assert await bridge._inbound(event=event("/session c"), gateway=gateway) == {
+            "action": "rewrite", "text": f"/resume {desktop} --all",
+        }
+        assert len(delivered) == 1 and desktop in delivered[0]
+    print("owner local history picker preserves cross-origin authorization and native resume")
+
+
 def check_footer(bridge):
     row = {"id": "local-" + "a" * 64, "created_source": "desktop", "source": "local",
            "profile_name": "default", "archived": False, "hidden": False,
@@ -338,7 +434,9 @@ if __name__ == "__main__":
     assert native["reset"].name == "new"
     load_route_lock(stage / "hermes/gateway/session_authority.py")
     bridge = load_bridge(stage / "bridge")
+    install_owner_predicate(stage / "hermes")
     asyncio.run(check_adapter(stage / "hermes"))
     asyncio.run(check_menu(bridge, stage / "hermes"))
+    asyncio.run(check_review_fixes(bridge))
     check_footer(bridge)
     check_storage(stage / "hermes")

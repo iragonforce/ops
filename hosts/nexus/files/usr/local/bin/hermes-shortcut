@@ -4,6 +4,7 @@
 import argparse
 from contextlib import contextmanager, suppress
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -24,6 +25,8 @@ CHECK_INTERVAL = 0.5
 COMMAND_SECONDS = 4
 NOTIFY_SECONDS = 12
 RUNTIME_DIR = Path("/run/user")
+# ECMAScript WhiteSpace and LineTerminator, as used by STARTUP_QUERY.trim().
+JS_TRIM = "\u0009\u000a\u000b\u000c\u000d\u0020\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
 STAGE_LABELS = {
     "input": "input validation",
     "stage_input": "input staging",
@@ -34,7 +37,7 @@ STAGE_LABELS = {
 
 # Docker exec with a TTY requires terminal stdin. Stage the input with a separate
 # non-TTY exec, then read and unlink it before starting Hermes on the pane's TTY.
-# The private TMPDIR scopes the native TUI attachment file to this invocation.
+# The TUI writes an exclusive receipt only for the fresh Shortcut session.
 CONTAINER_CODE = """
 import json
 import os
@@ -49,8 +52,19 @@ action, token = sys.argv[1:3]
 os.umask(0o077)
 directory = Path('/opt/data/cache') / ('shortcut-' + token)
 prompt = directory / 'prompt'
+receipt = directory / 'startup.json'
+
+def require_shortcut_tui():
+    root = Path('/opt/hermes/hermes_cli')
+    if (
+        b'if shortcut_receipt:' not in (root / 'main_tui_launch.py').read_bytes()
+        or b'const shortcutReceipt = process.env.HERMES_SHORTCUT_RECEIPT;' not in
+        (root / 'tui_dist/entry.js').read_bytes()
+    ):
+        sys.exit(2)
 
 if action == 'stage':
+    require_shortcut_tui()
     directory.mkdir(mode=0o700)
     try:
         prompt.write_bytes(sys.stdin.buffer.read())
@@ -61,10 +75,11 @@ elif action == 'tui':
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         sys.exit(2)
     try:
+        require_shortcut_tui()
         with prompt.open('rb') as stream:
             prompt.unlink()
             message = stream.read().decode('utf-8')
-        env = dict(os.environ, TMPDIR=str(directory), HERMES_TUI_QUERY=message)
+        env = dict(os.environ, HERMES_TUI_QUERY=message, HERMES_SHORTCUT_RECEIPT=str(receipt))
         env.pop('HERMES_TUI_IMAGE', None)
         sys.exit(subprocess.call(['hermes', '--tui'], env=env))
     finally:
@@ -72,12 +87,9 @@ elif action == 'tui':
 elif action == 'receipt':
     deadline = time.monotonic() + float(sys.argv[3])
     while directory.is_dir() and time.monotonic() < deadline:
-        markers = list(directory.glob('hermes-tui-active-session-*.json'))
-        if len(markers) > 1:
-            sys.exit(2)
-        if markers:
+        if receipt.is_file():
             try:
-                session_id = json.loads(markers[0].read_text())['session_id']
+                session_id = json.loads(receipt.read_text())['session_id']
                 if isinstance(session_id, str) and re.fullmatch(r'[A-Za-z0-9_-]{1,128}', session_id):
                     print(session_id)
                     sys.exit(0)
@@ -94,6 +106,10 @@ elif action == 'discard':
 
 class LaunchFailure(Exception):
     """A fixed failure message safe to return to the caller."""
+
+
+class LaunchPending(LaunchFailure):
+    """The window command may have started a turn before returning."""
 
 
 def run(command, *, data=None, timeout=COMMAND_SECONDS):
@@ -117,18 +133,19 @@ def container(action, token, *args, tty=False, pipe=False):
     ]
 
 
-def photon(verb, *args, pipe=False):
+def photon(verb, *args, pipe=False, started_at=None):
     return [
         *DOCKER, "exec", *(("-i",) if pipe else ()), "--user", "hermes",
         "--workdir", "/opt/hermes", "--env", "PYTHONPATH=/opt/hermes", "--env", "HERMES_HOME=/opt/data",
+        *(("--env", f"HERMES_SHORTCUT_STARTED_AT={started_at}") if started_at is not None else ()),
         "hermes", "python3", "-m", "gateway.photon_shortcut_status", verb, *args,
     ]
 
 
-def wait_for_photon(result, deadline):
+def wait_for_photon(result, digest, started_at, deadline):
     while (remaining := deadline - time.monotonic()) > 0:
         with suppress(OSError, ValueError, subprocess.SubprocessError):
-            status = json.loads(run(photon("check", result["session_id"]),
+            status = json.loads(run(photon("check", result["session_id"], digest, started_at=started_at),
                                     timeout=min(COMMAND_SECONDS, remaining)))
             if (isinstance(status, dict) and type(status.get("attached")) is bool
                     and type(status.get("admitted")) is bool):
@@ -145,6 +162,11 @@ def notify(result):
             "Hermes accepted your shortcut message and linked this Photon chat to the conversation. "
             f"Open the nexus tmux window {result['window_index']} ({result['window_id']}), "
             f"pane {result['pane_id']}.\n"
+        )
+    elif result["outcome"] == "pending":
+        message = (
+            f"Hermes Shortcut is unconfirmed after {STAGE_LABELS[result['stage']]}. "
+            "Check the Nexus tmux window or Photon conversation before sending the message again.\n"
         )
     else:
         message = f"Hermes Shortcut could not complete {STAGE_LABELS[result['stage']]}.\n"
@@ -185,22 +207,25 @@ def allocate(uid, token, window_name):
         index = 3
         while str(index) in occupied:
             index += 1
-        output = run([
-            *TMUX, "new-window", "-dP", "-t", f"{session}:{index}", "-n", window_name,
-            "-F", "#{window_index} #{window_id} #{pane_id}",
-            *container("tui", token, tty=True),
-        ])
+        try:
+            output = run([
+                *TMUX, "new-window", "-dP", "-t", f"{session}:{index}", "-n", window_name,
+                "-F", "#{window_index} #{window_id} #{pane_id}",
+                *container("tui", token, tty=True),
+            ])
+        except (OSError, UnicodeError, subprocess.SubprocessError):
+            raise LaunchPending("could not confirm whether tmux created the shortcut window") from None
         match = re.fullmatch(r"([0-9]+) (@[0-9]+) (%[0-9]+)", output)
         if not match:
-            raise LaunchFailure("tmux did not return the launched pane identity")
+            raise LaunchPending("tmux did not return the launched pane identity")
         return int(match[1]), match[2], match[3]
 
 
 def launch(source):
     token = uuid.uuid4().hex
     window_name = f"hermes-shortcut-{token}"
-    result = dict(ok=False, stage="input", error=None, tmux_session="nexus",
-                  launch_id=token, window_index=None, window_id=None, window_name=None,
+    result = dict(ok=False, outcome="failed", stage="input", error=None, tmux_session="nexus",
+                  launch_id=token, window_index=None, window_id=None, window_name=window_name,
                   pane_id=None, session_id=None,
                   attachment_status="not_started", photon_attached=None, admitted=None,
                   notification_status="not_attempted")
@@ -215,19 +240,23 @@ def launch(source):
         if len(data) > MAX_BYTES:
             raise LaunchFailure("message exceeds 32768 bytes")
         try:
-            message = data.decode("utf-8")
+            message = data.decode("utf-8").strip(JS_TRIM)
         except UnicodeDecodeError:
             raise LaunchFailure("message must be UTF-8") from None
-        if not message.strip() or re.search(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", message):
+        if not message or re.search(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", message):
             raise LaunchFailure("message is blank or contains unsupported control characters")
 
         result["stage"] = "stage_input"
+        startup_text = message.encode("utf-8")
+        digest = hashlib.sha256(startup_text).hexdigest()
+        started_at = time.time()
         staged = True
-        run(container("stage", token, pipe=True), data=data)
+        run(container("stage", token, pipe=True), data=startup_text)
 
-        result.update(stage="allocate", attachment_status="unconfirmed")
+        result["stage"] = "allocate"
         index, window, pane = allocate(uid, token, window_name)
-        result.update(window_index=index, window_id=window, window_name=window_name, pane_id=pane)
+        result.update(outcome="pending", attachment_status="unconfirmed",
+                      window_index=index, window_id=window, pane_id=pane)
 
         result["stage"] = "attach"
         deadline = time.monotonic() + ATTACH_SECONDS
@@ -239,8 +268,10 @@ def launch(source):
         if identity != f"nexus {window} {pane} 0":
             raise LaunchFailure("the shortcut pane is no longer live in nexus")
         result.update(stage="photon", attachment_status="attached", session_id=session_id)
-        wait_for_photon(result, deadline)
-        result.update(ok=True, stage="ready")
+        wait_for_photon(result, digest, started_at, deadline)
+        result.update(ok=True, outcome="ready", stage="ready")
+    except LaunchPending as exc:
+        result.update(outcome="pending", attachment_status="unconfirmed", error=str(exc))
     except LaunchFailure as exc:
         result["error"] = str(exc)
     except (OSError, KeyError, UnicodeError, subprocess.SubprocessError):
@@ -269,7 +300,7 @@ def main():
     parser.parse_args()
     result = launch(sys.stdin.buffer)
     print(json.dumps(result))
-    return 0 if result["ok"] else 1
+    return {"ready": 0, "failed": 1, "pending": 3}[result["outcome"]]
 
 
 if __name__ == "__main__":

@@ -6,10 +6,25 @@ diff --git a/__init__.py b/__init__.py
  from pathlib import Path
  from typing import Any
 +
-+from .command_menu import CommandMenu, LOCAL_ID, linked_local_row, protected_action
++from .command_menu import CommandMenu, LOCAL_ID, linked_local_row, picker_local_row, protected_action
 
  log = logging.getLogger(__name__)
-@@ -213,6 +215,14 @@
+@@ -91,10 +93,11 @@
+     # compression continuations collapse to one live tip, branch/reset remain separate.
+-    rows = conn.execute("""SELECT id, title, source, created_source, profile_name,
++    rows = conn.execute("""SELECT id, title, source, created_source, profile_name, user_id, archived, hidden,
+            model_config, parent_session_id, end_reason, model,
+            COALESCE(last_activity_at, started_at) AS activity
+-           FROM sessions WHERE (created_source IN ('cli','tui') OR id=?) AND archived=0 AND hidden=0
++           FROM sessions WHERE (created_source IN ('cli','tui','desktop') OR id=?)
++           AND archived=0 AND hidden=0 AND profile_name='default'
+            ORDER BY COALESCE(last_activity_at, started_at) DESC LIMIT 500""", (active_id or "",)).fetchall()
+-    by_id = {r["id"]: r for r in rows if _eligible(r)}
++    by_id = {r["id"]: r for r in rows if _eligible(r) or picker_local_row(r)}
+     # A Photon-native conversation belongs on the menu only when it is the
+     # owner's active route; never enumerate other senders' Photon sessions.
+     active = next((r for r in rows if r["id"] == active_id and r["source"] == "photon"
+@@ -213,6 +216,14 @@
 
  async def _inbound(event=None, gateway=None, **_):
      """Owner-only command intercept; rewrites selection to native guarded slash commands."""
@@ -24,7 +39,7 @@ diff --git a/__init__.py b/__init__.py
      text = str(getattr(event, "text", "") or "").strip()
      command, _, args = text.partition(" ")
      if command.lower() not in ("/session", "/model", "/next", "/back"):
-@@ -364,7 +374,7 @@
+@@ -364,7 +375,7 @@
                  turn["announced"] = True
          if announce:
              _notify_start(session_id)
@@ -33,7 +48,7 @@ diff --git a/__init__.py b/__init__.py
          try:
              owner = _owner()
              home = _home() if owner else None
-@@ -458,11 +468,14 @@
+@@ -458,11 +469,14 @@
          with closing(conn):
              if _route_session(conn, owner, home[1]) != session_id:
                  return None
@@ -50,7 +65,7 @@ diff --git a/__init__.py b/__init__.py
 +        elif not native and not _eligible(row):
              return None
          title = re.sub(r"[\r\n\t]", " ", row["title"] or "Photon chat")[:100]
-@@ -574,6 +587,8 @@
+@@ -574,6 +588,8 @@
          log.warning("Photon bridge final delivery unavailable", exc_info=False)
 
 

@@ -52,34 +52,63 @@ def enabled(authority):
 
 async def offer_created(connection, ref, params):
     """The create RPC calls this only after a fresh, visible session is attached."""
-    from gateway.owner_identity import host_owner_subject, same_owner
-
     authority = connection.authority
     if (
         params.get("source", "cli") not in {"cli", "tui", "gui"}
-        or not (connection.native_owner or "session:operator" in connection.actor.capabilities)
-        or not same_owner(host_owner_subject(), connection.actor.subject)
+        or not trusted_viewer(connection)
         or "session:control" not in connection.actor.capabilities
         or params.get("safe_mode") or params.get("ignore_user_config")
         or not enabled(authority)
     ):
         return
+    generation = getattr(authority, "_photon_follow_generation", 0) + 1
+    authority._photon_follow_generation = generation
+    try:
+        entry = await asyncio.to_thread(owner_route, authority.runner)
+    except Exception:
+        logger.warning("Automatic Photon route discovery failed", exc_info=True)
+        return
+    if entry is None or generation != authority._photon_follow_generation:
+        return
     pending = getattr(authority, "_photon_follow", None)
     if pending is None:
-        async def attempt(session_id, is_latest):
+        async def attempt(target, is_latest):
             try:
-                return await switch(authority, session_id, is_latest)
+                return await switch(authority, *target, is_latest)
             except Exception:
                 logger.warning("Automatic Photon conversation switch failed", exc_info=True)
                 return True
 
         pending = authority._photon_follow = PendingSwitch(attempt)
-    # Give an idle DM its new route before the TUI seed is submitted. An active
-    # conversation keeps its turn, and the deferred switch holds only this ID.
-    try:
-        await asyncio.wait_for(asyncio.shield(pending.offer(ref.session_id)), 3)
-    except TimeoutError:
-        pass
+    pending.offer((ref.session_id, entry))
+
+
+def trusted_viewer(connection):
+    from gateway.owner_identity import host_owner_subject, same_owner
+
+    return (
+        (connection.native_owner or "session:operator" in connection.actor.capabilities)
+        and same_owner(host_owner_subject(), connection.actor.subject)
+    )
+
+
+def remember_viewer(authority, admission_id):
+    """This process verified the client. Recovered admissions never re-send a prompt."""
+    recent = authority.__dict__.setdefault("_photon_viewer_admissions", {})
+    recent[admission_id] = True
+    if len(recent) > 256:
+        recent.pop(next(iter(recent)))
+
+
+async def initial_attempt(authority, session_id):
+    """Let an idle DM bind before the first prompt without delaying TUI creation."""
+    switcher = getattr(authority, "_photon_follow", None)
+    pending = switcher.pending if switcher is not None else None
+    if pending is not None and pending[0][0] == session_id:
+        try:
+            await asyncio.wait_for(asyncio.shield(pending[1]), 1)
+        except TimeoutError:
+            pass
 
 
 def owner_route(runner):
@@ -107,12 +136,11 @@ def owner_route(runner):
     return candidates[0] if len(candidates) == 1 else None
 
 
-async def switch(authority, session_id, is_latest):
+async def switch(authority, session_id, entry, is_latest):
     from gateway.config import Platform
     from gateway.session_authority import keyed_turn
     from gateway.session_automation import route_owner_lock
     from gateway.session_persistence import authority_persistence
-    from gateway.session_route_recovery import follow_hand_off
     from persistence.core.errors import HandoffUnsettled
 
     runner = authority.runner
@@ -121,10 +149,6 @@ async def switch(authority, session_id, is_latest):
         not enabled(authority) or authority.gate_refusal() is not None
         or live is None or live.source is None or live.source.platform != Platform.LOCAL
     ):
-        return True
-    entry = await asyncio.to_thread(owner_route, runner)
-    if entry is None:
-        logger.info("Automatic Photon switch skipped: owner DM route unavailable")
         return True
     key = entry.session_key
     if authority.logical_owner(entry.session_id) == session_id:
@@ -136,6 +160,7 @@ async def switch(authority, session_id, is_latest):
                 not is_latest() or authority.sessions.get(session_id) is not live
                 or live.source is None or live.source.platform != Platform.LOCAL
                 or authority.gate_refusal() is not None
+                or runner.session_store.lookup_by_session_key(key) is not entry
             ):
                 return True
             if runner._is_session_running(key):
@@ -149,18 +174,20 @@ async def switch(authority, session_id, is_latest):
             if not is_latest():
                 return True
             owner, head = await store.aio.bindings.handoff_head(session_id)
-            if owner != session_id or not is_latest():
+            if owner != session_id or authority.logical_owner(head) != owner or not is_latest():
                 return True
             switched = await runner.async_session_store.switch_session(
-                key, head, expected_session_id=entry.session_id, preserve_prompt_pin=False,
+                key, head, expected_entry=entry, preserve_prompt_pin=False,
+                preserve_model_override=False,
             )
             if switched is None:
                 # A command such as /new won the route while this waited. Honor it.
                 return True
-            follow_hand_off(authority, entry.origin, key, authority.logical_owner(head), owner)
-            runner._clear_conversation_scope(key, reason="resume")
-            await runner.async_session_store.set_model_override(key, None)
-            runner._evict_cached_agent(key)
+            # The native store watcher has checked and published this route.
+            # Recheck before clearing caches in case a manual command moved it.
+            if runner.session_store.lookup_by_session_key(key) is switched:
+                runner._clear_conversation_scope(key, reason="resume")
+                runner._evict_cached_agent(key)
     return True
 
 
@@ -169,11 +196,13 @@ async def mirror_viewer_prompt(authority, live, event, row):
     from gateway.config import Platform
     from gateway.owner_identity import host_owner_subject, same_owner
     from gateway.session_operator import is_viewer_input
+    from agent.redact import redact_for_egress
 
     payload = row["payload"]
+    trusted = getattr(authority, "_photon_viewer_admissions", {}).pop(row["admission_id"], False)
     if (
         live.source.platform != Platform("photon") or live.detached or event.internal
-        or not is_viewer_input(row) or any(
+        or not trusted or not is_viewer_input(row) or any(
             payload.get(key) for key in ("finite", "unattended", "hermes_launched", "kanban_card_v1")
         )
         or not same_owner(host_owner_subject(), row["principal_id"])
@@ -190,7 +219,7 @@ async def mirror_viewer_prompt(authority, live, event, row):
         adapter = runner._adapter_for_source(event.source)
         if adapter is not None:
             result = await asyncio.wait_for(
-                adapter.send(event.source.chat_id, f"You (Hermes app):\n{event.text}"), 5
+                adapter.send(event.source.chat_id, f"You (Hermes app):\n{redact_for_egress(event.text, urls=True)}"), 5
             )
             if not result.success:
                 logger.warning("Photon viewer prompt delivery failed")

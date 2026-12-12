@@ -30,6 +30,78 @@ diff --git a/gateway/session_controls.py b/gateway/session_controls.py
 
      async def ping(self, ref, params):
          if not self.actor.capabilities:
+@@ -905,8 +911,13 @@
+         self.authority.authorize(self.actor, ref, 'session:submit')
+         from gateway.session_inbox import continue_if_inbox
++        from gateway.photon_follow import enabled, initial_attempt, trusted_viewer
+         await continue_if_inbox(self, ref)  # a finished inbox run becomes this client's chat, once
+         # The interactive WS is the one surface a restart's after-turn wait admits (#139041). The
+         # person's new input resumes the queue their Stop held (``session_queue_hold``).
++        photon_viewer = enabled(self.authority) and trusted_viewer(self)
++        if photon_viewer:
++            await initial_attempt(self.authority, ref.session_id)
+         receipt = await self.authority.submit(self.actor, submission, queue_while_restarting=self._operator is True,
+-                                              resumes_hold=True)
++                                              resumes_hold=True,
++                                              photon_viewer=photon_viewer)
+         if explicit_attachments:
+diff --git a/gateway/session_authority.py b/gateway/session_authority.py
+--- a/gateway/session_authority.py
++++ b/gateway/session_authority.py
+@@ -927,4 +927,4 @@
+     async def submit(self, actor: SessionActor, request: Submission, *, queue_while_restarting=False,
+                      _kanban_card=None, replaces=None, supersedes=None, api_target=None, hosted=None,
+-                     resumes_hold=False):
++                     resumes_hold=False, photon_viewer=False):
+         """``queue_while_restarting``: the caller is an interactive client attached to a restart's
+@@ -953,7 +953,8 @@
+                 return await self._submit(actor, request, queue_only=queue_while_restarting is True,
+                                           _kanban_card=_kanban_card, replaces=replaces, supersedes=supersedes,
+-                                          api_target=api_target, hosted=hosted, resumes_hold=resumes_hold)
++                                          api_target=api_target, hosted=hosted, resumes_hold=resumes_hold,
++                                          photon_viewer=photon_viewer)
+
+     async def _submit(self, actor, request, *, queue_only=False, _kanban_card=None, replaces=None, supersedes=None,
+-                      api_target=None, hosted=None, resumes_hold=False):
++                      api_target=None, hosted=None, resumes_hold=False, photon_viewer=False):
+         self._require_admission_open(queue_only=queue_only)
+@@ -1005,5 +1006,8 @@
+         def admitted(result):
+             row, created = result
++            if created and photon_viewer:
++                from gateway.photon_follow import remember_viewer
++                remember_viewer(self, row['admission_id'])
+             if resumes_hold and created:
+                 # In the commit's own loop step: an idempotent duplicate (a retry, or a submit racing
+                 # under the same id) names the row the Stop held, and never resumes the queue.
+diff --git a/gateway/session.py b/gateway/session.py
+--- a/gateway/session.py
++++ b/gateway/session.py
+@@ -1462,7 +1462,7 @@
+     def switch_session(
+         self, session_key: str, target_session_id: str, *, expected_session_id: Optional[str] = None,
+-        preserve_prompt_pin: bool = True,
++        preserve_prompt_pin: bool = True, expected_entry=..., preserve_model_override: bool = True,
+     ) -> Optional[SessionEntry]:
+         """Point a session key at an existing session ID (``/resume``): ends the current row and
+         reopens the target so resume matches the CLI.
+
+@@ -1475,5 +1475,6 @@
+         with self._lock:
+             old_entry = self._entry_locked(session_key)
+             refused = old_entry is None or (
++                expected_entry is not ... and old_entry is not expected_entry) or (
+                 expected_session_id is not None and old_entry.session_id != expected_session_id)
+             if refused and old_entry is not None:
+@@ -1490,6 +1491,7 @@
+                 new_entry = self._replace_route_locked(
+                     session_key, old_entry, target_session_id, _now(),
+-                    display_name=old_entry.display_name, model_override=old_entry.model_override,
++                    display_name=old_entry.display_name,
++                    model_override=old_entry.model_override if preserve_model_override else None,
+                     yolo=old_entry.yolo,
+                     prompt_pin=(
+                         dict(old_entry.prompt_pin)
 diff --git a/gateway/session_ingress.py b/gateway/session_ingress.py
 --- a/gateway/session_ingress.py
 +++ b/gateway/session_ingress.py

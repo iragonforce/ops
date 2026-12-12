@@ -1,0 +1,54 @@
+diff --git a/hermes_cli/main_tui_launch.py b/hermes_cli/main_tui_launch.py
+--- a/hermes_cli/main_tui_launch.py
++++ b/hermes_cli/main_tui_launch.py
+@@ -145,6 +145,14 @@ def _make_tui_argv(tui_dir: Path, tui_dev: bool, notices: Optional[list] = None) -> tuple[list[str], Path]:
+     *notices* collects warnings the caller must show again once the TUI exits: the TUI clears the
+     screen and scrollback on start, so a line printed before it is gone by the time anyone looks."""
+ 
++    shortcut_receipt = os.environ.get("HERMES_SHORTCUT_RECEIPT")
++    if shortcut_receipt:
++        bundled = _find_bundled_tui()
++        if bundled is None:
++            print("Hermes Shortcut requires the packaged TUI.", file=sys.stderr)
++            sys.exit(1)
++        return [_tui_node_bin("node"), "--expose-gc", str(bundled)], bundled.parent
++
+     # Footgun: --dev against a prebuilt bundle that has no source/node_modules.
+     ext_dir = os.environ.get("HERMES_TUI_DIR")
+     if tui_dev and ext_dir:
+diff --git a/hermes_cli/tui_dist/entry.js b/hermes_cli/tui_dist/entry.js
+--- a/hermes_cli/tui_dist/entry.js
++++ b/hermes_cli/tui_dist/entry.js
+@@ -77049,6 +77049,32 @@
+       patchUiState({ status: t("gatewayMsg.status.recoveringSession") });
+       return;
+     }
++    const shortcutReceipt = process.env.HERMES_SHORTCUT_RECEIPT;
++    if (shortcutReceipt) {
++      // Wait for the fresh create itself. Shortcut never auto-resumes or uses the four-second seed timer.
++      if (startupPromptSubmitted) {
++        return;
++      }
++      startupPromptSubmitted = true;
++      if (!gw2.isCanonical || !STARTUP_QUERY) {
++        sys(t("gatewayMsg.startup.querySkipped"));
++        return;
++      }
++      patchUiState({ status: t("gatewayMsg.status.forgingSession") });
++      void newSession().then((sessionId) => {
++        const { sid, storedSid } = getUiState();
++        if (!sessionId || sessionId !== sid || !storedSid) {
++          sys(t("gatewayMsg.startup.querySkipped"));
++          return;
++        }
++        // Only this create can write the receipt. Later session switches cannot replace it.
++        writeFileSync(shortcutReceipt, JSON.stringify({ session_id: storedSid }), { mode: 384, flag: "wx" });
++        submitLiteralRef.current(STARTUP_QUERY);
++      }).catch(() => {
++        sys(t("gatewayMsg.startup.querySkipped"));
++      });
++      return;
++    }
+     if (STARTUP_RESUME_ID2) {
+       patchUiState({ status: t("session.status.resuming") });
+       resumeById(STARTUP_RESUME_ID2);

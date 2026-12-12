@@ -10,7 +10,8 @@ Bare `/new` in the authorized owner home DM opens a two-minute, one-use
 Confirm/Cancel poll. Known sidecar rejection before sending offers numbered
 replies tied to that request. A timeout, unknown error, or success response
 without a message ID does not offer a text confirmation. A subsequent request
-replaces the previous one. The selected option, sender, exact route entry, and
+replaces the previous one. The gateway refuses bare owner-home `/new` when
+the bridge cannot handle the confirmation. The selected option, sender, exact route entry, and
 stop epoch must match at confirmation. The same route lock used by auto-follow
 serializes the confirmed reset, including stop and cleanup, with a route switch.
 An auto-follow during poll delivery can leave a visible stale poll. Its vote is
@@ -22,6 +23,11 @@ through its native paths and approval settings. Bare owner `/help` describes
 the Photon shortcuts. Nearby typos get a suggestion only when the command
 does not resolve as a built-in, retired, quick, plugin, skill, or bundle
 command. Native dispatch remains available on other routes.
+
+The owner-only `/session` picker also lists eligible canonical CLI, TUI, and
+Desktop history whose recorded principal matches the host owner. The bridge
+still requires explicit cross-origin slash-admin access and passes selections
+to native `/resume --all`.
 
 The existing Photon response transform recognizes linked local sessions with
 full `local-` IDs containing exactly 64 lowercase hex digits, owner route

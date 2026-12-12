@@ -47,7 +47,7 @@ def linked_local_row(row):
     """Call only after matching the owner DM's current session route."""
     if (not row or not LOCAL_ID.fullmatch(row["id"])
             or row["created_source"] not in ("cli", "tui", "desktop")
-            or row["source"] not in ("local", "cli", "tui", "desktop", "photon")
+            or row["source"] not in ("local", "cli", "tui", "gui", "desktop", "photon")
             or row["profile_name"] != "default" or row["archived"] or row["hidden"]):
         return False
     import json
@@ -57,6 +57,14 @@ def linked_local_row(row):
         return False
     return isinstance(meta, dict) and not any(
         key in meta for key in ("_delegate_from", "_worker_from", "_background_from"))
+
+
+def picker_local_row(row):
+    """Require the recorded host owner before exposing local history in the picker."""
+    if not linked_local_row(row) or not row["user_id"]:
+        return False
+    from gateway.owner_identity import host_owner_subject, same_owner
+    return same_owner(row["user_id"], host_owner_subject())
 
 
 def _poll_vote(event):
@@ -79,11 +87,10 @@ def _text_vote(event):
 
 
 def protected_action(event):
-    """Fail closed if the bridge cannot authorize a reset request or its reply."""
+    """Drop command replies if the bridge fails before it can validate them."""
     return (event is not None
             and getattr(getattr(event.source, "platform", None), "value", None) == "photon"
-            and (_poll_vote(event) is not None or _text_vote(event) is not None
-                 or (event.get_command() == "new" and not event.get_command_args().strip())))
+            and (_poll_vote(event) is not None or _text_vote(event) is not None))
 
 
 def _one_edit(typed, target):
