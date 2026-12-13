@@ -10,7 +10,7 @@ The reviewed Quickshell source baseline and opt-in promotion script are in:
 
 - Repository: `iragonforce/tensor`
 - Branch: `baseline/quickshell-production-20261213`
-- Commit: `984a7743f613723941e3a20a3bc0c795f0a83f39`
+- Commit: `f1364594b6df6b76af624aa2ade8f03ceb68f1f7`
 - Record: `docs/desktop/quickshell-production-baseline-2026-12-13.md`
 - Promotion: `user/.config/quickshell/tensor/scripts/promote-quickshell.sh` (explicit `--apply`, source and old-live hash guards).
 
@@ -36,3 +36,7 @@ Run the opt-in promotion on Tensor against the exact public baseline commit; cap
 ### Live preimage reconciliation
 
 The first on-host cutover stopped in `session-start.sh` preflight (live blob `fff952c8837a8bc08e7f306ab3d5425846338c6b`). That live startup contained GPU startup admission, Keycue overlay, app workspace placement, and Hermes/ChatGPT startup changes missing from the earlier published snapshot. The exact live file is now archived in public Tensor Git branch `archive/tensor-pre-quickshell-session-20261213` at commit `2edf479f21ad00142ea6662cc85737dbc1a1cdb3`. Production is rebuilt from that live preimage with only Waybar launch swapped for the Quickshell user unit; do not revert to the older session-start. The migration remains pending verification.
+
+### Singleton collision follow-up
+
+The first targeted cutover installed source and passed 15 tests, but the Quickshell user unit exited with `An instance of this configuration is already running.`; a prior `qs kill` crashed during ICC screencopy teardown. The linked Tensor baseline now contains an exact-config, owner-checked one-time handoff helper to stop the prior preview, enable the systemd bar and only then stop Waybar/GTK. Host verification and Ops merge remain pending.
