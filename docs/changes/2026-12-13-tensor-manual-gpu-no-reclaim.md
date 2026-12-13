@@ -95,3 +95,31 @@ but do not drop or clear existing queue/lease state. Drain active jobs first.
 
 The guarded deployment manifest records the four live source SHA-256
 digests, verified after the source-to-live byte comparisons.
+
+## Compositor-preserving reconciliation (2026-12-13)
+
+After foreground inference had initially passed, the live GPU adapter was
+observed at SHA-256 `5254efcbe1c9d2d577a2a5d0b988093836d9d484cf4a4ccbbcfdb51554da2145`,
+missing `prepare_manual()`. A targeted live repair restored that method,
+yielding SHA-256
+`de819ef36d9198b3d6a526b76a6c05c9885762966e6f6b4d0065d48a8e13c486`.
+A subsequent direct `tts` invocation successfully produced a WAV on CUDA
+BF16, confirming the repaired foreground path.
+
+The **sole remaining diff** from the earlier review branch was the removal
+of the Qwen-specific `display_only=True` second reclamation and associated
+DPMS reblank call. The live version intentionally retains Hyprland/Xwayland
+during IDLE, because the existing Ctrl+L wake action requires a running
+compositor. The regular standby client reclaim remains enabled; the
+separate display-only eviction must not be brought back accidentally.
+The active Ops feature branch was reconciled to the exact live adapter,
+and the inventory's `deployed_sha256` now matches that live SHA-256.
+
+The regression test previously expecting a display-only reclaim and
+reblank was replaced with a test that requires only the normal reclaim
+and explicitly rejects a display dispatch. This **revised test is still
+pending execution on Tensor**. Until then, do not imply the previously
+reported 212 passed cases validate the latest display-preservation change.
+
+The process that previously changed or deployed the adapter remains unknown.
+Neither the SHA-256 comparison nor the Git diff identifies that writer.
