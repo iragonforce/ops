@@ -98,7 +98,7 @@ class WakeHookTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'temporary DPMS failure'):
             func()
         record = self.run_dir / 'tensor-visual-standby-recovery.json'
-        self.assertEqual(self.marker.read_text(), 'recovering\\n')
+        self.assertEqual(self.marker.read_text(), 'recovering\n')
         self.assertEqual(json.loads(record.read_text())['epoch_ns'], self.epoch)
         self.assertEqual(record.stat().st_mode & 0o777, 0o600)
         self.assertEqual(func(), self.epoch)
@@ -107,7 +107,7 @@ class WakeHookTests(unittest.TestCase):
         self.assertEqual(attempts['display'], 2)
 
     def test_recovering_record_from_other_boot_is_refused(self):
-        self.marker.write_text('recovering\\n')
+        self.marker.write_text('recovering\n')
         record = self.run_dir / 'tensor-visual-standby-recovery.json'
         _private_json(record, {'version': 1, 'uid': os.geteuid(),
                                'boot_id': 'other-boot', 'epoch_ns': self.epoch})
@@ -122,7 +122,7 @@ class WakeHookTests(unittest.TestCase):
         })
         with self.assertRaisesRegex(RuntimeError, 'Invalid standby recovery epoch'):
             func()
-        self.assertEqual(self.marker.read_text(), 'recovering\\n')
+        self.assertEqual(self.marker.read_text(), 'recovering\n')
 
     def test_resume_requests_work_after_lock_released(self):
         app = Mock()
