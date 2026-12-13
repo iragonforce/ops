@@ -214,16 +214,9 @@ class TensorSchedulerBackend:
                 if self._service(WALLPAPER_UNIT) not in ('inactive', 'failed'):
                     self._ctl('stop', WALLPAPER_UNIT)
             count = self.purge.reclaim(self.RUN_DIR, epoch)
-            # The GGUF size is a reclaim hint only. GPU residency depends on
-            # the layers and buffers selected by llama.cpp at startup.
-            if (resource == self.LLAMA_RESOURCE
-                    and self.probe.gpu_memory(self.run)['free_mib'] * 1024**2 < self.LLAMA_MODEL.stat().st_size):
-                displays = self.purge.reclaim(self.RUN_DIR, epoch, display_only=True)
-                if displays:
-                    count += displays
-                    # The existing seat supervisor restarts Hyprland. Reapply
-                    # standby DPMS to the new compositor, if still IDLE.
-                    self.reblank_display(epoch)
+            # Keep Hyprland/Xwayland on the live seat: Ctrl+L depends on the
+            # compositor. Desktop GPU apps are reclaimed above; zero display
+            # VRAM requires a separate out-of-compositor wake mechanism.
             if count:
                 print(f'IDLE VRAM reclamation signaled {count} desktop GPU clients', file=sys.stderr, flush=True)
             if self.probe.compute_pids(self.run):
