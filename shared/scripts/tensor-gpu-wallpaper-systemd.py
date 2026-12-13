@@ -55,6 +55,11 @@ def wallpaper_gpu_safe(report: dict) -> bool:
     if not isinstance(e, dict):
         return False
     mem = e.get('gpu_memory')
+    # The 10.2 GiB threshold is for *compute admission*, not wallpaper
+    # activation. On a normal user's desktop, ordinary graphics clients
+    # can legitimately consume several GiB. The lease arbiter separately
+    # refuses startup during any managed GPU reservation; unknown compute
+    # users and insufficient real framebuffer headroom still fail closed.
     return (e.get('wallpaper_service') in ('activating', 'inactive')
             and e.get('hermes_llama_service') == 'inactive'
             and e.get('wallpaper_child_pids') == []
@@ -62,8 +67,9 @@ def wallpaper_gpu_safe(report: dict) -> bool:
             and type(e.get('ollama_loaded_models')) is int
             and e['ollama_loaded_models'] == 0
             and isinstance(mem, dict)
+            and type(mem.get('total_mib')) is int
             and type(mem.get('free_mib')) is int
-            and mem['free_mib'] >= REQUIRED_FREE_MIB)
+            and 256 <= mem['free_mib'] <= mem['total_mib'])
 
 
 def send_ready(notify_socket: str) -> None:
