@@ -4,6 +4,9 @@ from __future__ import annotations
 import ast
 import fcntl
 import json
+import os
+import pathlib
+import stat
 from pathlib import Path
 import shlex
 import subprocess
@@ -16,16 +19,24 @@ SRC = Path(__file__).resolve().parents[2] / 'hosts/tensor/files/.local/share/ten
 TREE = ast.parse(SRC.read_text())
 
 
+def _private_json(path, data):
+    path.write_text(json.dumps(data) + '\n')
+    path.chmod(0o600)
+
+
 def isolate(name: str, bindings: dict):
     node = next(node for node in TREE.body if isinstance(node, ast.FunctionDef) and node.name == name)
     module = ast.Module(body=[node], type_ignores=[])
     code = compile(ast.fix_missing_locations(module), str(SRC), 'exec')
     namespace = dict(bindings)
-    # These tests compile one function at a time, excluding module-level
-    # helpers. Supply the already-mocked OpenLinkHub operation to that scope.
-    # The actual optional service check has separate no-eviction tests.
+    # The source function is isolated, so provide its non-GPU dependencies.
     namespace.setdefault('hub_profile_if_active',
                          lambda profile: namespace['rgb'].hub_profile(profile))
+    namespace.setdefault('os', os)
+    namespace.setdefault('json', json)
+    namespace.setdefault('pathlib', pathlib)
+    namespace.setdefault('stat', stat)
+    namespace.setdefault('save_json', _private_json)
     exec(code, namespace)
     return namespace[name]
 
@@ -52,6 +63,7 @@ class WakeHookTests(unittest.TestCase):
         })
         self.assertEqual(func(), self.epoch)
         self.assertFalse(self.marker.exists())
+        self.assertFalse((self.run_dir / 'tensor-visual-standby-recovery.json').exists())
         self.assertIn('displays', operations)
 
     def test_failed_display_recovery_retains_marker_and_no_completed_epoch(self):
@@ -66,6 +78,51 @@ class WakeHookTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             func()
         self.assertEqual(self.marker.read_text(), 'recovering\n')
+
+    def test_failed_wake_preserves_epoch_for_successful_retry(self):
+        attempts = {'display': 0}
+        def display():
+            attempts['display'] += 1
+            if attempts['display'] == 1:
+                raise RuntimeError('temporary DPMS failure')
+        func = isolate('restore_standby', {
+            'MARKER': self.marker, 'RUN': self.run_dir,
+            'gpu_power': lambda action: None,
+            'cpu_power': lambda action: None,
+            'resume_wallpapers': lambda: None,
+            'wake_displays': display,
+            'rgb': types.SimpleNamespace(saved_profile=lambda x: None,
+                                         hub_profile=lambda x: None),
+            'sys': __import__('sys'),
+        })
+        with self.assertRaisesRegex(RuntimeError, 'temporary DPMS failure'):
+            func()
+        record = self.run_dir / 'tensor-visual-standby-recovery.json'
+        self.assertEqual(self.marker.read_text(), 'recovering\\n')
+        self.assertEqual(json.loads(record.read_text())['epoch_ns'], self.epoch)
+        self.assertEqual(record.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(func(), self.epoch)
+        self.assertFalse(self.marker.exists())
+        self.assertFalse(record.exists())
+        self.assertEqual(attempts['display'], 2)
+
+    def test_recovering_record_from_other_boot_is_refused(self):
+        self.marker.write_text('recovering\\n')
+        record = self.run_dir / 'tensor-visual-standby-recovery.json'
+        _private_json(record, {'version': 1, 'uid': os.geteuid(),
+                               'boot_id': 'other-boot', 'epoch_ns': self.epoch})
+        func = isolate('restore_standby', {
+            'MARKER': self.marker, 'RUN': self.run_dir,
+            'gpu_power': lambda action: self.fail('GPU touched'),
+            'cpu_power': lambda action: self.fail('CPU touched'),
+            'resume_wallpapers': lambda: None, 'wake_displays': lambda: None,
+            'rgb': types.SimpleNamespace(saved_profile=lambda x: None,
+                                         hub_profile=lambda x: None),
+            'sys': __import__('sys'),
+        })
+        with self.assertRaisesRegex(RuntimeError, 'Invalid standby recovery epoch'):
+            func()
+        self.assertEqual(self.marker.read_text(), 'recovering\\n')
 
     def test_resume_requests_work_after_lock_released(self):
         app = Mock()
