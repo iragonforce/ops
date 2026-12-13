@@ -3,15 +3,26 @@
 if __name__ == "__main__":
     import sys as _ops_sys
     if _ops_sys.argv[1:] == ["--help"]:
-        print('Inspect media activity for the existing idle policy.\nUsage: tensor-idle-media  [ARGUMENT ...]\n\nSource: hosts/tensor/files/.local/bin/idle-media in ~/ops\nSee man tensor-idle-media for the existing call sites and argument handling.')
+        print('Inspect media activity for the existing idle policy.\nUsage: idle-media [status|--help]\n\nSource: hosts/tensor/files/.local/bin/idle-media in ~/ops\nSee man idle-media for the existing call sites and argument handling.')
         raise SystemExit(0)
-# Inspect media activity for the existing idle policy. See tensor-idle-media(1) for source and integration details.
+# Inspect media activity for the existing idle policy. See idle-media(1) for source and integration details.
 import json
 import os
 import pathlib
 import shutil
 import subprocess
 import sys
+
+# Retain the existing caffeinate marker path for backward compatibility with
+# the interactive caffeinate toggle. It now suppresses BOTH automatic stages.
+# A suspicious symlink or unreadable marker errs toward inhibiting idle.
+def caffeinate_active():
+    flag = pathlib.Path.home() / '.local/state/tensor-caffeinate/lock-only'
+    try:
+        return flag.is_file() or flag.is_symlink()
+    except OSError:
+        return True
+
 
 def run(args):
     try:
@@ -183,6 +194,8 @@ else:
 
 
 if len(sys.argv) > 1 and sys.argv[1] == "status":
+    if caffeinate_active():
+        print("CAFFEINATE ACTIVE: automatic lock and standby inhibited")
     if active:
         print("MEDIA ACTIVE")
         for item in active:
@@ -199,4 +212,4 @@ if len(sys.argv) > 1 and sys.argv[1] == "status":
 
 
 # 0 = allow idle; nonzero = defer.
-raise SystemExit(1 if active or unknown else 0)
+raise SystemExit(1 if caffeinate_active() or active or unknown else 0)

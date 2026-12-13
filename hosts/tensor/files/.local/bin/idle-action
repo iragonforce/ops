@@ -1,24 +1,44 @@
 #!/usr/bin/env bash
-# Dispatch the configured idle action while respecting the desktop media state. See tensor-idle-action(1) for source and integration details.
-if [ "${1-}" = '--help' ] && [ "$#" -eq 1 ]; then
-  cat <<'OPS_USAGE_TEXT'
-Dispatch the configured idle action while respecting the desktop media state.
-Usage: tensor-idle-action 
-
-Source: hosts/tensor/files/.local/bin/idle-action in ~/ops
-See man tensor-idle-action for the existing call sites and argument handling.
-OPS_USAGE_TEXT
+# Host-local Hypridle timeout dispatcher. Does not change scheduler state itself.
+if [[ "${1-}" == --help ]]; then
+  cat <<'USAGE'
+Usage: idle-action {lock|standby}
+  lock      5-minute inactivity: lock screen, leave GPU scheduler in USER.
+  standby  10-minute inactivity: enter the same visual standby as manual hibernate.
+USAGE
   exit 0
 fi
 set -euo pipefail
 
-if [[ -f "$HOME/.local/state/tensor-caffeinate/lock-only" ]]; then
-  exec "$HOME/.config/hypr/scripts/lock-manual.sh"
-elif pidof hyprlock >/dev/null 2>&1; then
-  # Workaround: Hyprlock can crash across DPMS power cycles.
-  # Preserve the active session lock without powering off outputs.
-  echo "Visual standby skipped: Hyprlock is active"
+action="${1:-}"
+case "$action" in
+  lock|standby) ;;
+  *) echo 'Usage: idle-action {lock|standby}' >&2; exit 2 ;;
+esac
+
+# Hypridle condition_cmd should have checked this already. Recheck because
+# playback or caffeinate can become active between the condition and action.
+"$HOME/.local/bin/idle-media" >/dev/null || exit 0
+
+# A recovery/standby marker means the idle listener must not race wake.
+marker="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/tensor-visual-standby.json"
+if [[ -e "$marker" || -L "$marker" ]]; then
   exit 0
-else
-  exec "$HOME/.local/bin/hibernate" enter
 fi
+
+case "$action" in
+  lock)
+    # Existing lock session is sufficient. Never enter standby at five minutes.
+    pidof hyprlock >/dev/null 2>&1 && exit 0
+    exec "$HOME/.config/hypr/scripts/lock-manual.sh"
+    ;;
+  standby)
+    # Fail closed if the earlier lock never materialized. Do not blank an
+    # unlocked desktop or bypass authentication merely because 600s elapsed.
+    if ! pidof hyprlock >/dev/null 2>&1; then
+      echo 'Visual standby deferred: Hyprlock is not running' >&2
+      exit 0
+    fi
+    exec "$HOME/.local/bin/hibernate" enter
+    ;;
+esac

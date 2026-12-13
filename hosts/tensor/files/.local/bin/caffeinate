@@ -17,9 +17,9 @@ flag="$state/lock-only"
 
 status() {
   if [[ -f "$flag" ]]; then
-    echo "caffeinate: ON (idle locks screen)"
+    echo "caffeinate: ON (automatic lock and standby inhibited)"
   else
-    echo "caffeinate: OFF (idle enters visual standby)"
+    echo "caffeinate: OFF (normal idle timers enabled)"
   fi
 }
 
