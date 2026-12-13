@@ -18,6 +18,25 @@ rgb=module('tensor-rgb');desktop=module('desktop')
 RUN=pathlib.Path('/run/user/1000');MARKER=RUN/'tensor-visual-standby.json'
 SNAPSHOT=rgb.STATE/'visual-standby-snapshot.json'
 PROFILE='TensorVisualResume'
+
+def hub_profile_if_active(name):
+    """Do not make standby depend on an intentionally disabled OpenLinkHub.
+
+    An inactive service is not an instruction to start or reconfigure it.
+    OpenRGB and OpenLinkHub may be replaced by independent native drivers.
+    """
+    try:
+        result = subprocess.run(
+            ['/usr/bin/systemctl', 'is-active', '--quiet', 'openlinkhub.service'],
+            capture_output=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        print('OpenLinkHub state unavailable; skipping optional profile', file=sys.stderr)
+        return False
+    if result.returncode != 0:
+        print('OpenLinkHub is inactive; skipping optional profile', file=sys.stderr)
+        return False
+    rgb.hub_profile(name)
+    return True
 def identity(d):
     metadata=d.metadata
     return (d.name,int(d.type),metadata.serial,metadata.location,metadata.description)
@@ -248,7 +267,7 @@ def restore_standby():
         ('Wallpaper Engine', resume_wallpapers),
         ('Displays', wake_displays),
         ('OpenRGB', lambda: rgb.saved_profile('Default')),
-        ('OpenLinkHub', lambda: rgb.hub_profile('default')),
+        ('OpenLinkHub', lambda: hub_profile_if_active('default')),
     ]
     errors = []
 
@@ -321,7 +340,7 @@ def main(action):
                 try:
                     desktop.dispatch('hl.dsp.dpms({action="off"})')
                     rgb.saved_profile('Off')
-                    rgb.hub_profile('Off')
+                    hub_profile_if_active('Off')
                     cpu_power('enter')
                     gpu_power('enter')
                     MARKER.write_text('standby\n')

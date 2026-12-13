@@ -21,6 +21,11 @@ def isolate(name: str, bindings: dict):
     module = ast.Module(body=[node], type_ignores=[])
     code = compile(ast.fix_missing_locations(module), str(SRC), 'exec')
     namespace = dict(bindings)
+    # These tests compile one function at a time, excluding module-level
+    # helpers. Supply the already-mocked OpenLinkHub operation to that scope.
+    # The actual optional service check has separate no-eviction tests.
+    namespace.setdefault('hub_profile_if_active',
+                         lambda profile: namespace['rgb'].hub_profile(profile))
     exec(code, namespace)
     return namespace[name]
 

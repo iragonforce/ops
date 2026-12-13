@@ -169,24 +169,23 @@ class ReclamationTest(unittest.TestCase):
         self.assertTrue(backend.recover_workload("ollama:embedding"))
         backend._drain_ollama.assert_not_called()
 
-    def test_display_reclamation_reblanks_under_same_idle_epoch(self):
+    def test_insufficient_vram_defers_without_reclaiming_display(self):
+        # The old test expected automatic SIGTERM/SIGKILL and Hyprland restart.
+        # Stage 7 must instead refuse the GPU job and preserve the desktop.
         probe = Mock()
         probe.service_state.return_value = "inactive"
         probe.gpu_memory.return_value = {"free_mib": 0}
-        probe.compute_pids.return_value = []
         purge = Mock()
         purge.StandbyEnded = RuntimeError
         purge.standby_guard.side_effect = lambda _run_dir, epoch=None: self.gpu.idle_guard(epoch)
-        purge.reclaim.side_effect = [0, 2]
         self.gpu.idle = True
-        backend = adapter.TensorSchedulerBackend(lease.LeaseError, run=Mock(), probe=probe,
-                                                 purge=purge, guard=Mock())
-        model = self.path.parent / "fake-model.gguf"
-        model.write_bytes(b"model")
-        backend.LLAMA_MODEL = model
-        desktop = Mock()
-        backend._load = Mock(return_value=desktop)
-        backend.prepare(backend.LLAMA_RESOURCE, 1)
-        desktop.dispatch.assert_called_once_with('hl.dsp.dpms({action="off"})')
-        self.assertEqual(purge.standby_guard.call_count, 2)
-        purge.reclaim.assert_called_with(backend.RUN_DIR, 1, display_only=True)
+        run = Mock()
+        backend = adapter.TensorSchedulerBackend(lease.LeaseError, run=run,
+                                                 probe=probe, purge=purge, guard=Mock())
+        backend._load = Mock()
+        with self.assertRaisesRegex(lease.LeaseError, 'preserve desktop VRAM'):
+            backend.prepare(backend.LLAMA_RESOURCE, 1)
+        purge.reclaim.assert_not_called()
+        backend._load.assert_not_called()
+        run.assert_not_called()
+        self.assertEqual(purge.standby_guard.call_count, 1)
