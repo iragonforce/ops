@@ -26,6 +26,8 @@ adapter = load("test_scheduler_backend", "tensor-gpu-systemd-adapter.py")
 class GPU:
     idle = False
     reclaimed = 0
+    manual_checks = 0
+    manual_blocked = False
     owner = "live"
     cleanup_ok = True
     fail_prepare = False
@@ -36,6 +38,11 @@ class GPU:
         if not self.idle:
             raise lease.LeaseError("Tensor is in USER")
         yield 1
+
+    def prepare_manual(self, resource):
+        self.manual_checks += 1
+        if self.manual_blocked:
+            raise lease.LeaseError("Manual GPU unavailable")
 
     def prepare(self, resource, epoch):
         self.reclaimed += 1
@@ -62,6 +69,51 @@ class ReclamationTest(unittest.TestCase):
 
     def acquire(self):
         return self.manager.acquire_job("worker", "qwen", self.identity)
+
+    def test_manual_user_admission_never_reclaims_desktop(self):
+        self.assertEqual(self.manager.scheduler_state(), "USER")
+        with self.manager.job("manual-tts", "voxcpm2", self.identity, manual=True):
+            self.assertEqual(self.manager.scheduler_state(), "ACTIVE")
+            self.assertEqual(self.gpu.reclaimed, 0)
+            self.assertEqual(self.gpu.manual_checks, 1)
+        self.assertEqual(self.manager.scheduler_state(), "USER")
+        self.assertEqual(self.manager.status()["leases"], 0)
+
+    def test_manual_idle_admission_never_reclaims_desktop(self):
+        self.gpu.idle = True
+        with self.manager.job("manual-mineru", "mineru-standard", self.identity, manual=True):
+            self.assertEqual(self.gpu.reclaimed, 0)
+        self.assertEqual(self.manager.scheduler_state(), "IDLE")
+
+    def test_manual_does_not_preempt_active_workload(self):
+        self.gpu.idle = True
+        token = self.acquire()
+        with self.assertRaises(lease.LeaseError):
+            self.manager.acquire_manual_job("manual", "voxcpm2", self.identity)
+        self.assertEqual(self.manager.status()["leases"], 1)
+        self.assertEqual(self.gpu.manual_checks, 0)
+        self.manager.release_job(token)
+
+    def test_manual_readiness_denial_is_non_destructive(self):
+        self.gpu.manual_blocked = True
+        with self.assertRaises(lease.LeaseError):
+            self.manager.acquire_manual_job("manual", "voxcpm2", self.identity)
+        self.assertEqual(self.manager.status()["leases"], 0)
+        self.assertEqual(self.gpu.reclaimed, 0)
+
+    def test_systemd_manual_probe_never_calls_reclaimer(self):
+        probe = Mock()
+        probe.service_state.return_value = "inactive"
+        probe.gpu_memory.return_value = {"free_mib": 2048}
+        runner = Mock()
+        purge = Mock()
+        backend = adapter.TensorSchedulerBackend(
+            lease.LeaseError, run=runner, probe=probe, purge=purge, guard=Mock()
+        )
+        backend.prepare_manual("voxcpm2")
+        purge.reclaim.assert_not_called()
+        runner.assert_not_called()
+        probe.gpu_memory.assert_called_once()
 
     def test_user_to_idle_reclaims_then_exclusive_active_and_user_after_finish(self):
         self.assertEqual(self.manager.scheduler_state(), "USER")
