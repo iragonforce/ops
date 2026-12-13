@@ -1,22 +1,20 @@
-# Handoff — Distributed Hermes Stage 0
+# Distributed Hermes — current handoff
 
-- **Status:** Planning/audit deliverable complete; runtime audit coverage partial. No production validation is substituted for the read-only checks. Do not treat any later stage as authorized.
-- **Scope:** Nexus as authoritative control plane; Codex planning; constrained local workers; project-scoped knowledge first; one stage per chat; no installs, config/runtime changes, writes to Qdrant, pushes, restarts, heavy model loads or deployments in Stage 0.
-- **Git:** `iragonforce/ops`, local branch `docs/hermes-distributed-stage0` in `/opt/data/workspace/worktrees/ops/hermes-distributed-stage0`, based on independently verified remote `consolidate` commit `baac6a5357022b7a047379c0a1f7872cc3ad4fba`. The exact Stage 0 SHA is in the delivered next-chat prompt; `git log -1 --format=%H -- docs/hermes-distributed/HANDOFF.md` on the task branch also identifies this committed record. A file cannot embed the hash of its own commit. Nothing was pushed; TUI sessions need access to this repository/worktree, not the last conversation.
-- **Deployment:** No node changed. Only readbacks, existing-tool retrieval and a local documentation commit. No local-intelligence findings accepted: the receipt remained pending on its one permitted recovery; independent host/Git evidence replaced it. No ingestion or indexing initiated.
+**Current stage:** Stage 1 implementation is next. Stage 0 audit/docs were published at `adbf49b3f4cf906b89a9c4ce2c8efc38937cca49`. No new Stage 1 functionality has been implemented or deployed by this Git documentation update.
 
-## What is verified
+**AUTHORITATIVE INSTRUCTION: [EXECUTION.md](EXECUTION.md).** It contains the user's complete current architecture, autonomy, staging and testing preferences. **Read it first.** It supersedes the Stage 0-era instructions requiring extra fresh-chat checks, independent stage-start permissions, repeated audits and large pre-implementation test cohorts. The baseline audit and historical observations remain in [BASELINE.md](BASELINE.md), [ARCHITECTURE.md](ARCHITECTURE.md), [DECISIONS.md](DECISIONS.md) and [BENCHMARKS.md](BENCHMARKS.md).
 
-- Nexus management route, Tensor Desktop terminal, and Tensor-to-Qubit strict-key SSH reached the intended hosts. Local Hermes exists on all three. Nexus gateway and existing analyst-worker handoff are active; Tensor has CUDA discovery, an inactive managed llama.cpp unit and separate active Ollama; Qubit has active Hermes but no observed serving worker. See [Baseline](BASELINE.md).
-- Nexus `qdrant_memory` is green/dense and its live MCP adapter matches the Git SHA-256. The single broad current-mode MCP result was sourced but insufficient. CPU fallback settings and models match documented roles; historical fallback validation was not repeated.
-- Prometheus returned five configured jobs. Tensor and Qubit node exporter scrapes were down although their hosts were reachable. Existing Grafana/Prometheus should be reused, not duplicated.
+## What Stage 0 established (do not re-audit routinely)
 
-## Gaps and next safe action
+- Nexus Hermes gateway and frontier access available, Qdrant adapter online, 4,096-dimensional cosine collection. First broad retrieval returned a sourced but insufficient fragment; **quality was not established**.
+- Tensor Hermes v1.0.3 defaults to Ollama Qwen3.5 27B; CUDA available, managed llama.cpp inactive at audit. Existing guarded Tensor worker path should be reused.
+- Qubit Hermes v1.0.0 installed; inference server not observed running. Optional worker only.
+- Nexus Grafana/Prometheus present; Tensor and Qubit exporter scrapes were down at audit.
+- Nexus runtime image/config diverges from tracked Compose; check owning revision only when changing that service.
+- Stage 0 made no production changes.
 
-Nexus Hermes runtime is newer than the tracked Compose definition; reconcile ownership before touching it. No fresh per-interface delivery, authorization matrix, actual Vulkan/Metal model offload, exact production CUDA residency/throughput, cold failover/load, live exporter repair, backup restore or active decision route was validated. Stage 1 does not depend on load testing or repairing other interfaces; record those gates for their owning stages. See [architecture](ARCHITECTURE.md), [roadmap](ROADMAP.md), [benchmarks](BENCHMARKS.md), [decisions](DECISIONS.md) and [rollback](ROLLBACK.md).
+## Immediate next action
 
-Fresh chat, before Stage 1:
+**Implement Stage 1 Qdrant-first general assistant behavior.** Use readbacks only where needed to edit the specific feature; do not turn this into another Stage 0 or stop after a verification-only prompt. Work in an isolated branch. Finish Stage 1, perform one real end-to-end question, commit locally and update this handoff with actual results. Proceed through Stages 2–6 as directed by [EXECUTION.md](EXECUTION.md) without repeated start-stage authorization. Ask for explicit approval only before pushes, merges, production service/config changes, destructive operations, or other specified boundaries.
 
-1. Verify the intended worktree branch and full pinned handoff SHA. Read this file and the architecture, baseline, roadmap, benchmarks and rollback. If the ref is missing, do not approximate it with a remote or different checkout.
-2. Repeat the narrow read-only checks that matter for Stage 1: Nexus host and running Hermes identity/config plus live `qdrant_memory` readiness/shape, existing adapter source hash and Qdrant availability in that fresh session. If resource and authorization constraints allow an ordinary bounded search without a heavy or additional persistent load, run one Qdrant-first known-positive lookup (the CraftControl timer `Persistent=true` from the dated fallback record); validate its path, revision and returned passage, and distinguish current Git from live state. Another incomplete snippet or unreachable route is not a pass. If the query would violate the load boundary, say so and stop pending approval for an appropriately bounded test.
-3. Compare observations with baseline and report drift. If critical functionality is missing, stop and request permission for the specific repair or rollback. Do not silently edit production. Only after the owner explicitly authorizes **Stage 1 development** in that chat, implement the scoped fixed retrieval/provenance/access/fallback pilot. Still request separate approval for any push, deployment or runtime change. Stop at the end of Stage 1 and prepare its fresh-session gate.
+**No production change has been authorized by this documentation commit.** If Stage 1 cannot become live without deployment approval, prepare the complete scoped change and request that approval once; do not claim the deployed feature works until activated and checked.
