@@ -10496,6 +10496,18 @@
     },
     {
       "host": "tensor",
+      "target": "/home/iragonforce/.local/bin/mineru-foreground",
+      "source": "hosts/tensor/files/.local/bin/mineru-foreground",
+      "baseline_sha256": null,
+      "mode": 493,
+      "deployed": false,
+      "policy": "create only if missing; never overwrite unexpected live changes",
+      "purpose": "Explicit user MinerU GPU admission without visual-standby VRAM reclamation.",
+      "group": "tensor-gpu-scheduler",
+      "allow_create": true
+    },
+    {
+      "host": "tensor",
       "target": "/home/iragonforce/.local/share/voxcpm2/tts.py",
       "source": "hosts/tensor/files/.local/share/voxcpm2/tts.py",
       "baseline_sha256": "c1ed62a8d95168d8c96297d5fe149ecf8e7a1fedca0c1698e075ea3fe21ab832",
