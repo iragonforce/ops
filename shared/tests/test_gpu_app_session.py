@@ -112,6 +112,37 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(entries[0]['windows'][1]['at'], [-1292, 4])
         self.assertEqual(entries[0]['windows'][1]['monitor_id'], 1)
 
+    def test_btop_window_capture_preserves_portrait_workspace(self):
+        process = {'pid': 2919, 'start_ticks': 734, 'comm': 'ghostty',
+                   'exe': '/usr/bin/ghostty', 'ppid': 1}
+        window = {'class': 'com.btop.term', 'pid': 2919,
+                  'workspace': {'id': 10, 'name': '10'}, 'monitor': 1,
+                  'at': [-1292, 4], 'size': [1288, 2296], 'floating': False}
+        with patch.object(session, '_process', return_value=process), \
+             patch('pathlib.Path.iterdir', return_value=[]):
+            entries = session._observed_apps([window])
+        self.assertEqual([entry['launcher'] for entry in entries], ['btop-term'])
+        self.assertEqual(entries[0]['windows'][0]['at'], [-1292, 4])
+        self.assertEqual(entries[0]['windows'][0]['workspace_name'], '10')
+        self.assertEqual(entries[0]['windows'][0]['monitor_id'], 1)
+
+    def test_btop_relaunch_uses_fixed_ghostty_class_and_command(self):
+        self.record([self.entry('btop-term', 2919, 'com.btop.term', 'ghostty')])
+        self.assertEqual(self.execute(), 'done')
+        launches = [cmd for cmd in self.calls if '/usr/bin/ghostty' in cmd]
+        self.assertEqual(len(launches), 1)
+        self.assertEqual(launches[0][-4:],
+                         ['/usr/bin/ghostty', '--class=com.btop.term', '-e', 'btop'])
+        self.calls.clear()
+        self.assertEqual(self.execute(), 'done')
+        self.assertEqual(self.calls, [])
+
+    def test_btop_preserved_if_reclamation_never_happened(self):
+        self.record([self.entry('btop-term', 2919, 'com.btop.term', 'ghostty')])
+        self.journal.unlink()
+        self.assertEqual(self.execute(), 'done')
+        self.assertEqual(self.calls, [])
+
     def test_manifest_is_created_pre_standby_and_private(self):
         self.record([self.entry()])
         path = self.run_dir / 'gpu-app-checkpoints/pre-standby-session.json'
