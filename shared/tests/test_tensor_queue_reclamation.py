@@ -221,7 +221,7 @@ class ReclamationTest(unittest.TestCase):
         self.assertTrue(backend.recover_workload("ollama:embedding"))
         backend._drain_ollama.assert_not_called()
 
-    def test_display_reclamation_reblanks_under_same_idle_epoch(self):
+    def test_idle_reclamation_preserves_display_compositor(self):
         probe = Mock()
         probe.service_state.return_value = "inactive"
         probe.gpu_memory.return_value = {"free_mib": 0}
@@ -229,7 +229,7 @@ class ReclamationTest(unittest.TestCase):
         purge = Mock()
         purge.StandbyEnded = RuntimeError
         purge.standby_guard.side_effect = lambda _run_dir, epoch=None: self.gpu.idle_guard(epoch)
-        purge.reclaim.side_effect = [0, 2]
+        purge.reclaim.return_value = 2
         self.gpu.idle = True
         backend = adapter.TensorSchedulerBackend(lease.LeaseError, run=Mock(), probe=probe,
                                                  purge=purge, guard=Mock())
@@ -239,6 +239,6 @@ class ReclamationTest(unittest.TestCase):
         desktop = Mock()
         backend._load = Mock(return_value=desktop)
         backend.prepare(backend.LLAMA_RESOURCE, 1)
-        desktop.dispatch.assert_called_once_with('hl.dsp.dpms({action="off"})')
-        self.assertEqual(purge.standby_guard.call_count, 2)
-        purge.reclaim.assert_called_with(backend.RUN_DIR, 1, display_only=True)
+        purge.reclaim.assert_called_once_with(backend.RUN_DIR, 1)
+        self.assertEqual(purge.standby_guard.call_count, 1)
+        desktop.dispatch.assert_not_called()
