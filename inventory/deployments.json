@@ -14449,7 +14449,7 @@
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Reclaim idle GPU allocations and drain managed model services.",
       "group": "tensor-gpu-scheduler",
-      "deployed_sha256": "b9150fe887d94a57efbbd637e3eddc3421101289f912501b8372125ca86d049e",
+      "deployed_sha256": "de819ef36d9198b3d6a526b76a6c05c9885762966e6f6b4d0065d48a8e13c486",
       "verified_at": "2026-12-13"
     },
     {
