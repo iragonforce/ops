@@ -195,35 +195,32 @@ class TensorSchedulerBackend:
         return self.probe.service_state(unit, self.run)
 
     def prepare(self, resource, epoch):
-        """Admit *without* evicting desktop GPU clients or stopping services.
-
-        Never trade a live user desktop for model VRAM. An insufficient-memory
-        model must defer, offload, or fail without killing any GUI process.
-        The model runtime remains responsible for sizing/offload decisions.
-        """
+        """Reclaim every admission; leave sizing and offload to the model runtime."""
         try:
             with self.idle_guard(epoch):
-                llama = self._service(self.LLAMA_UNIT)
-                if llama not in ('inactive', 'failed'):
+                if self._service(self.LLAMA_UNIT) not in ('inactive', 'failed'):
                     raise self.lease_error('Unowned llama service is still running')
-                wallpaper = self._service(WALLPAPER_UNIT)
-                if wallpaper not in ('active', 'inactive', 'failed'):
-                    raise self.lease_error('Wallpaper supervisor is transitioning')
-                gpu = self.probe.gpu_memory(self.run)
-                free = gpu.get('free_mib') if isinstance(gpu, dict) else None
-                # This is a *floor*, not a claim that arbitrary models fit.
-                # A larger resource can still fail gracefully and be retried
-                # with explicit CPU offload or on a different host.
-                if type(free) is not int or free < 4096:
-                    raise self.lease_error('GPU admission deferred: preserve desktop VRAM')
-                # Desktop clients (e.g. wallpaper renderers) can appear in
-                # nvidia-smi's compute listing. Do not evict them or mistake
-                # that listing for permission to stop their processes.
-                # The SchedulerLease lock still serializes managed workloads.
+                if self._service(WALLPAPER_UNIT) not in ('inactive', 'failed'):
+                    self._ctl('stop', WALLPAPER_UNIT)
+            count = self.purge.reclaim(self.RUN_DIR, epoch)
+            # The GGUF size is a reclaim hint only. GPU residency depends on
+            # the layers and buffers selected by llama.cpp at startup.
+            if (resource == self.LLAMA_RESOURCE
+                    and self.probe.gpu_memory(self.run)['free_mib'] * 1024**2 < self.LLAMA_MODEL.stat().st_size):
+                displays = self.purge.reclaim(self.RUN_DIR, epoch, display_only=True)
+                if displays:
+                    count += displays
+                    # The existing seat supervisor restarts Hyprland. Reapply
+                    # standby DPMS to the new compositor, if still IDLE.
+                    self.reblank_display(epoch)
+            if count:
+                print(f'IDLE VRAM reclamation signaled {count} desktop GPU clients', file=sys.stderr, flush=True)
+            if self.probe.compute_pids(self.run):
+                raise self.lease_error('An unowned compute workload is still resident')
         except self.purge.StandbyEnded as exc:
             raise self.lease_error('Tensor is outside visual standby') from exc
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
-            raise self.lease_error('GPU preparation evidence unavailable') from exc
+            raise self.lease_error('GPU preparation will be retried') from exc
 
     def reblank_display(self, epoch):
         with self.idle_guard(epoch):

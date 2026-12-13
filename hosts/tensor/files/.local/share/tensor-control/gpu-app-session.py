@@ -103,6 +103,14 @@ def _process(pid: int, proc_root: Path = Path('/proc')) -> dict | None:
         return None
 
 
+def _window_pair(value, *, positive=False):
+    if (not isinstance(value, (list, tuple)) or len(value) != 2
+            or not all(type(n) is int for n in value)
+            or (positive and not all(n > 0 for n in value))):
+        return None
+    return list(value)
+
+
 def _observed_apps(windows: list, *, proc_root: Path = Path('/proc')) -> list[dict]:
     if not isinstance(windows, list):
         raise RuntimeError('Cannot verify pre-standby desktop windows')
@@ -120,9 +128,24 @@ def _observed_apps(windows: list, *, proc_root: Path = Path('/proc')) -> list[di
         if (proc is None or proc['comm'] in EXCLUDED
                 or proc['comm'] not in WINDOW_COMM[launcher]):
             continue
-        observed.setdefault(launcher, {
+        entry = observed.setdefault(launcher, {
             'launcher': launcher, 'pid': proc['pid'], 'start_ticks': proc['start_ticks'],
             'comm': proc['comm'], 'exe': proc['exe'], 'class': klass,
+            'windows': [],
+        })
+        workspace = window.get('workspace')
+        if not isinstance(workspace, dict):
+            workspace = {}
+        name = workspace.get('name')
+        entry['windows'].append({
+            'class': klass[:256],
+            'workspace_id': workspace.get('id') if type(workspace.get('id')) is int else None,
+            'workspace_name': name[:128] if isinstance(name, str) else None,
+            'monitor_id': window.get('monitor') if type(window.get('monitor')) is int else None,
+            'at': _window_pair(window.get('at')),
+            'size': _window_pair(window.get('size'), positive=True),
+            'floating': bool(window.get('floating', False)),
+            'fullscreen': window.get('fullscreen') if type(window.get('fullscreen')) is int else 0,
         })
     # Tray apps may have no Hyprland window. Only record outer processes, not
     # helpers that inherit the same process name from an already-recorded parent.
@@ -167,8 +190,21 @@ def capture_pre_standby(*, run_dir: Path = RUN_DIR, desktop_context=None,
     marker = Path(run_dir) / 'tensor-visual-standby.json'
     if marker.exists() or marker.is_symlink():
         raise RuntimeError('Already entering standby')
-    _, windows = desktop_context(run_dir)
+    desktop_env, windows = desktop_context(run_dir)
     entries = observe(windows)
+    # Monitor IDs may be renumbered; preserve physical connector names too.
+    try:
+        cp = subprocess.run(['hyprctl', '-j', 'monitors'], env=desktop_env, check=True,
+                            capture_output=True, text=True, timeout=3)
+        monitors = json.loads(cp.stdout)
+        names = {m['id']: m['name'] for m in monitors if isinstance(m, dict)
+                 and type(m.get('id')) is int and isinstance(m.get('name'), str)}
+    except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+        names = {}
+    for entry in entries if isinstance(entries, list) else []:
+        for window in entry.get('windows', []) if isinstance(entry, dict) else []:
+            if isinstance(window, dict):
+                window['monitor_name'] = names.get(window.get('monitor_id'))
     if not isinstance(entries, list):
         raise RuntimeError('Invalid pre-standby application inventory')
     record = {'schema': SCHEMA, 'uid': os.geteuid(), 'boot_id': _boot(),
@@ -297,6 +333,7 @@ def restore_session_once(*, epoch: int, run_dir: Path = RUN_DIR,
                        for v in state['attempted'])
                 or len(set(state['attempted'])) != len(state['attempted'])):
             raise RuntimeError('Invalid session dispatch record')
+        launched_for_layout = False
         for entry in record['entries']:
             launcher = entry['launcher']
             if launcher in state['attempted']:
@@ -323,8 +360,22 @@ def restore_session_once(*, epoch: int, run_dir: Path = RUN_DIR,
             try:
                 command = restore._launch_command(launcher, launcher, epoch, env)
                 run(command, check=True, capture_output=True, text=True, timeout=8)
+                if entry.get('windows'):
+                    launched_for_layout = True
             except (OSError, subprocess.SubprocessError, restore.RestoreError) as exc:
                 print(f'Pre-standby GUI relaunch not verified: {launcher}: {type(exc).__name__}', file=sys.stderr)
+        if launched_for_layout:
+            # The launcher is asynchronous. Give mapped windows a bounded period
+            # to appear; this worker never re-launches or kills processes.
+            try:
+                run(['/usr/bin/systemd-run', '--user', '--no-block', '--collect',
+                     f'--unit=gpu-window-layout-{epoch}', '--', '/usr/bin/python3', '-B',
+                     str(Path(__file__).with_name('gpu-window-layout.py')),
+                     '--standby-epoch', str(epoch)],
+                    check=True, capture_output=True, text=True, timeout=8)
+            except (OSError, subprocess.SubprocessError) as exc:
+                print(f'GPU window layout worker could not start: {type(exc).__name__}',
+                      file=sys.stderr)
         return 'done'
 
 

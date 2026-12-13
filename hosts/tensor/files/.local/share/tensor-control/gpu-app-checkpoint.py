@@ -232,6 +232,13 @@ def build_snapshot(*, epoch: int, boot_id: str, gpu: list[dict],
         if group_id is not None:
             groups[group_id]['gpu_pids'].append(pid)
 
+    def valid_geometry_pair(value, *, positive=False):
+        if (not isinstance(value, (list, tuple)) or len(value) != 2
+                or not all(type(n) is int for n in value)
+                or (positive and not all(n > 0 for n in value))):
+            return None
+        return list(value)
+
     window_entries = []
     for window in windows:
         if not isinstance(window, dict) or type(window.get('pid')) is not int:
@@ -253,6 +260,8 @@ def build_snapshot(*, epoch: int, boot_id: str, gpu: list[dict],
             'workspace_name': workspace.get('name'),
             'monitor_id': monitor_id,
             'monitor_name': monitor_names.get(monitor_id),
+            'at': valid_geometry_pair(window.get('at')),
+            'size': valid_geometry_pair(window.get('size'), positive=True),
             'floating': bool(window.get('floating', False)),
             'fullscreen': window.get('fullscreen'),
             'xwayland': bool(window.get('xwayland', False)),

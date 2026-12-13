@@ -61,6 +61,26 @@ class SessionTests(unittest.TestCase):
             list_processes=lambda: processes or [],
         )
 
+    def test_capture_keeps_multiple_windows_and_negative_coordinates(self):
+        process = {'pid': 444, 'start_ticks': 55, 'comm': 'ghostty',
+                   'exe': '/usr/bin/ghostty', 'ppid': 1}
+        windows = [
+            {'class': 'com.mitchellh.ghostty', 'pid': 444,
+             'workspace': {'id': 1, 'name': '1'}, 'monitor': 0,
+             'at': [4, 61], 'size': [1714, 1375], 'floating': False},
+            {'class': 'com.mitchellh.ghostty', 'pid': 444,
+             'workspace': {'id': 10, 'name': '10'}, 'monitor': 1,
+             'at': [-1292, 4], 'size': [1288, 2296], 'floating': False},
+        ]
+        with patch.object(session, '_process', return_value=process), \
+             patch('pathlib.Path.iterdir', return_value=[]):
+            entries = session._observed_apps(windows)
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(len(entries[0]['windows']), 2)
+        self.assertEqual(entries[0]['windows'][0]['at'], [4, 61])
+        self.assertEqual(entries[0]['windows'][1]['at'], [-1292, 4])
+        self.assertEqual(entries[0]['windows'][1]['monitor_id'], 1)
+
     def test_manifest_is_created_pre_standby_and_private(self):
         self.record([self.entry()])
         path = self.run_dir / 'gpu-app-checkpoints/pre-standby-session.json'

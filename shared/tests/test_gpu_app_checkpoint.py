@@ -65,6 +65,15 @@ class SnapshotTests(unittest.TestCase):
                                          monitors=self.monitors,
                                          processes=self.procs, now_ns=5000)
 
+    def test_window_geometry_supports_negative_monitor_coordinates(self):
+        self.windows[0].update(at=[-1292, 4], size=[1288, 2296])
+        self.windows[1].update(at=[1722, 61], size=[1714, 1375])
+        result = self.build()
+        self.assertEqual(result['windows'][0]['at'], [-1292, 4])
+        self.assertEqual(result['windows'][0]['size'], [1288, 2296])
+        self.assertEqual(result['windows'][1]['at'], [1722, 61])
+        self.assertEqual(result['windows'][1]['size'], [1714, 1375])
+
     def test_helper_and_window_share_parent_application(self):
         result = self.build()
         chat_gpu = next(p for p in result['gpu_clients'] if p['pid'] == 3903)

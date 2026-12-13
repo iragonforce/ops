@@ -1,0 +1,101 @@
+"""Stage 9: pure layout matching and Lua dispatch assembly (no live compositor)."""
+import importlib.util
+from pathlib import Path
+import sys
+import unittest
+from contextlib import contextmanager
+from types import SimpleNamespace
+
+PATH = (Path(__file__).resolve().parents[2] /
+        'hosts/tensor/files/.local/share/tensor-control/gpu-window-layout.py')
+spec = importlib.util.spec_from_file_location('gpu_layout_tests', PATH)
+layout = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = layout
+spec.loader.exec_module(layout)
+
+
+class LayoutTests(unittest.TestCase):
+    def saved(self, **updates):
+        w = {'class': 'com.mitchellh.ghostty', 'workspace_name': '1',
+             'monitor_name': 'DP-5', 'at': [4, 61], 'size': [1714, 1375],
+             'floating': False, 'fullscreen': 0}
+        w.update(updates)
+        return w
+
+    def test_lua_workspace_placement_addresses_target_without_focus(self):
+        cmds = layout.commands(self.saved(), {'address': '0x1234'})
+        self.assertIn('monitor = "DP-5"', cmds[0])
+        self.assertIn('workspace = "1"', cmds[1])
+        self.assertIn('address:0x1234', cmds[1])
+        self.assertNotIn(' x = ', ' '.join(cmds))  # Tile positions are layout-managed.
+
+    def test_floating_negative_coordinates_and_size(self):
+        cmds = layout.commands(self.saved(monitor_name='DP-3', workspace_name='10',
+                        floating=True, at=[-1292, 4], size=[1288, 2296]),
+                        {'address': '0xa1b2'})
+        self.assertTrue(any('x = -1292, y = 4' in s for s in cmds))
+        self.assertTrue(any('x = 1288, y = 2296' in s for s in cmds))
+        self.assertTrue(any('action = "set"' in s for s in cmds))
+
+    def test_multiple_windows_and_ambiguity(self):
+        saved = [self.saved(), self.saved(workspace_name='10')]
+        clients = [{'class': 'com.mitchellh.ghostty', 'address': '0x1111'},
+                   {'class': 'com.mitchellh.ghostty', 'address': '0x2222'}]
+        self.assertEqual(len(layout.match_windows(saved, clients)), 2)
+        self.assertEqual(layout.match_windows(saved, clients[:1]), [])
+        self.assertEqual(layout.match_windows(saved, clients + clients[:1]), [])
+
+    def test_unattempted_and_untrusted_saved_values_refused(self):
+        entry = {'launcher': 'ghostty', 'windows': [self.saved()]}
+        self.assertEqual(layout.expected_layout([entry], set()), [])
+        self.assertEqual(len(layout.expected_layout([entry], {'ghostty'})), 1)
+        with self.assertRaises(ValueError):
+            layout.expected_layout([{'launcher': 'ghostty', 'windows':
+                                    [self.saved(workspace_name='1;rm -rf /')]}], {'ghostty'})
+
+    def test_apply_uses_only_hyprctl_eval_after_verified_wake(self):
+        events = []
+        saved = self.saved()
+        @contextmanager
+        def awake(_run_dir):
+            yield
+        manifest = {'standby_epoch_ns': 444, 'captured_at_ns': 999,
+                    'boot_id': 'test-boot', 'uid': 1000,
+                    'entries': [{'launcher': 'ghostty', 'windows': [saved]}]}
+        dispatch = {'standby_epoch_ns': 444, 'captured_at_ns': 999,
+                    'boot_id': 'test-boot', 'uid': 1000, 'attempted': ['ghostty']}
+        restore = SimpleNamespace(_awake_guard=awake, _lease_available=lambda: True,
+            _read_private_json=lambda _: dispatch,
+            _desktop_context=lambda _: ({'WAYLAND_DISPLAY': 'wayland-1'},
+                [{'class': saved['class'], 'address': '0x1234'}]))
+        session = SimpleNamespace(restore_module=lambda: restore,
+            _read_session=lambda *_: manifest,
+            _dispatch_file=lambda *_: '/tmp/dispatch')
+        def fake_run(command, **kwargs):
+            events.append(command)
+        result = layout.apply(444, run_dir=Path('/tmp'), session=session,
+                              run=fake_run, sleep=lambda _: None, rounds=1)
+        self.assertEqual(result, 'done')
+        self.assertTrue(events)
+        self.assertTrue(all(command[:2] == ['/usr/bin/hyprctl', 'eval'] for command in events))
+
+    def test_busy_lease_never_dispatches_layout(self):
+        @contextmanager
+        def awake(_run_dir):
+            yield
+        restore = SimpleNamespace(_awake_guard=awake, _lease_available=lambda: False)
+        session = SimpleNamespace(restore_module=lambda: restore)
+        self.assertEqual(layout.apply(444, run_dir=Path('/tmp'), session=session,
+                        run=lambda *a, **kw: self.fail('unexpected command'), rounds=1),
+                         'deferred')
+
+    def test_special_workspace_fullscreen_and_no_shell(self):
+        cmds = layout.commands(self.saved(workspace_name='special:dolphin-warm',
+                        floating=True, fullscreen=2), {'address': '0xf123'})
+        self.assertTrue(any('special:dolphin-warm' in cmd for cmd in cmds))
+        self.assertTrue(any('fullscreen' in cmd for cmd in cmds))
+        self.assertTrue(all(cmd.startswith('hl.dispatch(hl.dsp.window.') for cmd in cmds))
+
+
+if __name__ == '__main__':
+    unittest.main()
