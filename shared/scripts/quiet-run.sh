@@ -21,6 +21,18 @@ if "$@" >"$log" 2>&1; then
 else
     status=$?
     printf 'FAILED (exit %d): %s\n' "$status" "${1##*/}" >&2
-    tail -n 80 -- "$log" >&2
+    # unittest mixes diagnostics with arbitrary test stdout. Show only
+    # traceback sections and the final summary when present.
+    if grep -Eq '^(FAIL|ERROR): test_' "$log"; then
+        awk '
+          /^(FAIL|ERROR): test_/ {failure=1; found=1}
+          failure && /^=+$/ {failure=0; next}
+          failure {print}
+          /^FAILED \(/ {print}
+          END {if (!found) exit 1}
+        ' "$log" >&2
+    else
+        tail -n 30 -- "$log" >&2
+    fi
     exit "$status"
 fi
