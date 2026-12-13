@@ -93,5 +93,5 @@ but do not drop or clear existing queue/lease state. Drain active jobs first.
   desktop interruption. Destructive background FIFO admission continues to
   be covered by regression tests rather than a new live background purge test.
 
-The deployment manifest's new code digests should be recorded separately
-against the confirmed live targets before this work is merged.
+The guarded deployment manifest records the four live source SHA-256
+digests, verified after the source-to-live byte comparisons.
