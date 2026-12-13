@@ -24,6 +24,7 @@ SCHEMA = 1
 # class is not an authorization to replay its command line.
 WINDOW_CLASSES = {
     'com.mitchellh.ghostty': 'ghostty',
+    'com.btop.term': 'btop-term',
     'zen': 'zen-browser',
     'telegramdesktop': 'telegram',
     'openrgb': 'openrgb-client',
@@ -43,6 +44,7 @@ TRAY_COMM = {
 }
 WINDOW_COMM = {
     'ghostty': frozenset({'ghostty'}),
+    'btop-term': frozenset({'ghostty'}),
     'zen-browser': frozenset({'zen-bin'}),
     'telegram': frozenset({'Telegram'}),
     'openrgb-client': frozenset({'openrgb'}),
