@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Explicit foreground MinerU: keep the desktop and avoid GPU VRAM reclamation.
+set -Eeuo pipefail
+if (( $# != 1 )); then
+  echo "Usage: mineru-foreground FILE.pdf" >&2
+  exit 2
+fi
+exec /usr/bin/python3 -B "$HOME/.local/share/tensor-gpu/tensor_gpu_embedding.py" mineru-foreground "$1"
