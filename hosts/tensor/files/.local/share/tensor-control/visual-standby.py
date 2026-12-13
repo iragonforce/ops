@@ -7,7 +7,7 @@ if __name__ == "__main__":
     if _ops_sys.argv[1:] == ["--help"]:
         print('Control visual standby while retaining live processes, network and SSH.\nUsage: visual-standby.py  [ARGUMENT ...]\n\nSource: hosts/tensor/files/.local/share/tensor-control/visual-standby.py in ~/ops\nSee man visual-standby.py for the existing call sites and argument handling.')
         raise SystemExit(0)
-import fcntl,importlib.util,json,os,pathlib,shlex,subprocess,sys,time
+import fcntl,importlib.util,json,os,pathlib,shlex,subprocess,sys,time,stat
 from openrgb import OpenRGBClient
 from openrgb.utils import RGBColor,ModeData,ModeFlags,ModeColors,ModeDirections
 BASE=pathlib.Path(__file__).parent
@@ -254,10 +254,37 @@ def wake_displays():
 
 
 def restore_standby():
-    # Preserve the original standby epoch BEFORE writing the recovering marker.
-    # A resumed controller marker has a different mtime and cannot identify
-    # the pre-reclamation application inventory.
-    epoch = MARKER.stat().st_mtime_ns if MARKER.read_text().strip() == 'standby' else None
+    # A failed first wake must not lose the epoch that identifies the desktop
+    # snapshot and the GPU termination journal. Persist it BEFORE changing the
+    # marker to "recovering", and keep it until every recovery step succeeds.
+    epoch_file = RUN / 'tensor-visual-standby-recovery.json'
+    marker_state = MARKER.read_text().strip()
+    epoch = None
+    boot_id = pathlib.Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+    if marker_state == 'standby':
+        epoch = MARKER.stat().st_mtime_ns
+        save_json(epoch_file, {'version': 1, 'uid': os.geteuid(),
+                               'boot_id': boot_id, 'epoch_ns': epoch})
+    elif marker_state == 'recovering':
+        try:
+            fd = os.open(epoch_file, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        except FileNotFoundError:
+            # Legacy recovery markers predate durable epoch records.
+            pass
+        else:
+            with os.fdopen(fd, 'r') as saved_file:
+                meta = os.fstat(saved_file.fileno())
+                if (not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.geteuid()
+                        or stat.S_IMODE(meta.st_mode) != 0o600):
+                    raise RuntimeError('Untrusted standby recovery record')
+                saved = json.load(saved_file)
+            if (not isinstance(saved, dict) or saved.get('version') != 1
+                    or saved.get('uid') != os.geteuid()
+                    or saved.get('boot_id') != boot_id
+                    or type(saved.get('epoch_ns')) is not int
+                    or saved['epoch_ns'] <= 0):
+                raise RuntimeError('Invalid standby recovery epoch')
+            epoch = saved['epoch_ns']
     # Preserve recovery intent while turning off background admission.
     MARKER.write_text('recovering\n')
     # Independent recovery: one failed component cannot block another.
@@ -284,6 +311,7 @@ def restore_standby():
         raise RuntimeError('Incomplete standby recovery: ' + '; '.join(errors))
 
     MARKER.unlink(missing_ok=True)
+    epoch_file.unlink(missing_ok=True)
     (RUN / 'hypr-locked-dpms-off').unlink(missing_ok=True)
     print('Displays awake; CPU, wallpapers and RGB restored')
     return epoch
