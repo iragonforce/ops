@@ -169,6 +169,25 @@ class ReclamationTest(unittest.TestCase):
         self.assertTrue(backend.recover_workload("ollama:embedding"))
         backend._drain_ollama.assert_not_called()
 
+    def test_unowned_compute_refused_before_wallpaper_stop(self):
+        probe = Mock()
+        probe.service_state.side_effect = lambda name, run: (
+            'active' if name == adapter.WALLPAPER_UNIT else 'inactive')
+        probe.compute_pids.return_value = [1234]
+        purge = Mock()
+        purge.StandbyEnded = RuntimeError
+        purge.standby_guard.side_effect = (
+            lambda _run_dir, epoch=None: self.gpu.idle_guard(epoch))
+        self.gpu.idle = True
+        controller = Mock()
+        backend = adapter.TensorSchedulerBackend(
+            lease.LeaseError, run=controller, probe=probe,
+            purge=purge, guard=Mock())
+        with self.assertRaisesRegex(lease.LeaseError, 'unowned compute'):
+            backend.prepare(backend.LLAMA_RESOURCE, 1)
+        controller.assert_not_called()
+        purge.reclaim.assert_not_called()
+
     def test_gpu_reclamation_keeps_hyprland_wake_path(self):
         probe = Mock()
         probe.service_state.return_value = "inactive"
