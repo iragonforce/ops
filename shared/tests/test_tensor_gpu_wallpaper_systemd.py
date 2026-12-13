@@ -49,7 +49,7 @@ class FakeArbiter:
 def evidence(**overrides):
     e = dict(wallpaper_service='activating', hermes_llama_service='inactive',
              wallpaper_child_pids=[], cuda_compute_pids=[],
-             ollama_loaded_models=0, gpu_memory={'free_mib':11000})
+             ollama_loaded_models=0, gpu_memory={'total_mib':12227,'free_mib':11000})
     e.update(overrides)
     return {'mode': 'read-only', 'evidence': e,
             'admission_candidate': False, 'reasons': ['wallpaper_supervisor_not_inactive']}
@@ -71,8 +71,15 @@ class EntryTest(unittest.TestCase):
     def test_ollama_model_veto(self):
         self.assertFalse(mod.wallpaper_gpu_safe(evidence(ollama_loaded_models=1)))
 
-    def test_low_memory_veto(self):
-        self.assertFalse(mod.wallpaper_gpu_safe(evidence(gpu_memory={'free_mib':8000})))
+    def test_normal_desktop_vram_usage_is_not_compute_admission_veto(self):
+        self.assertTrue(mod.wallpaper_gpu_safe(
+            evidence(gpu_memory={'total_mib':12227,'free_mib':8000})))
+
+    def test_true_gpu_memory_exhaustion_veto(self):
+        self.assertFalse(mod.wallpaper_gpu_safe(
+            evidence(gpu_memory={'total_mib':12227,'free_mib':100})))
+        self.assertFalse(mod.wallpaper_gpu_safe(
+            evidence(gpu_memory={'total_mib':12227,'free_mib':13000})))
 
     def test_unknown_or_missing_evidence_veto(self):
         self.assertFalse(mod.wallpaper_gpu_safe({}))
