@@ -170,7 +170,8 @@ def resume_wallpapers():
                 pass
 
     PROCESS_STATE.unlink()
-    print('Wallpaper processes resumed')
+    # A GPU job may have stopped the systemd wallpaper unit entirely.
+    # gpu-app-session restores that unit only after its lease is released.
 
 
 CPU_HELPER = '/usr/local/sbin/tensor-standby-cpu'
@@ -313,7 +314,8 @@ def restore_standby():
     MARKER.unlink(missing_ok=True)
     epoch_file.unlink(missing_ok=True)
     (RUN / 'hypr-locked-dpms-off').unlink(missing_ok=True)
-    print('Displays awake; CPU, wallpapers and RGB restored')
+    # Wallpaper Engine may still be stopped by a GPU lease: avoid claiming
+    # success until the post-lease session worker verifies the actual renderer.
     return epoch
 
 def wake_gpu_queue():
@@ -387,7 +389,7 @@ def main(action):
                         )
                     raise
 
-                print('Visual standby active; CPU power profile applied')
+                # Successful standby entry is intentionally quiet.
 
             elif action == 'resume':
                 restored_epoch = restore_standby()
