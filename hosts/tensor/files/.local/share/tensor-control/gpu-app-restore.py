@@ -268,6 +268,7 @@ def plan_current(*, run_dir: Path = RUN_DIR, epoch: int) -> list[dict]:
 # Saved argv, window titles, and cgroup strings are never executable input.
 LAUNCH_COMMANDS = {
     'ghostty': ('/usr/bin/ghostty',),
+    'btop-term': ('/usr/bin/ghostty', '--class=com.btop.term', '-e', 'btop'),
     'zen-browser': ('/usr/bin/zen-browser',),
     'telegram': ('/usr/bin/Telegram',),
     'openrgb-client': ('/usr/bin/openrgb', '--gui', '--client', '127.0.0.1:6742'),
