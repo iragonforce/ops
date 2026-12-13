@@ -69,7 +69,12 @@ def expected_layout(entries, attempted):
 
 
 def match_windows(expected, clients):
-    """Exact per-class counts avoid re-positioning unrelated windows."""
+    """Match only unambiguous windows; Hyprland client enumeration is unordered.
+
+    For one window, exact class count suffices. Multiple windows of one class
+    require distinct, already-matched workspaces: positional zip() could swap
+    an application's windows, and their new addresses are not old identities.
+    """
     groups = {}
     for w in expected:
         groups.setdefault(w['class'].casefold(), []).append(w)
@@ -82,7 +87,25 @@ def match_windows(expected, clients):
                    and ADDRESS.fullmatch(w['address'])]
         if len(current) != len(originals):
             continue  # Partial startup or ambiguous extras; never guess.
-        result.extend(zip(originals, current))
+        if len(originals) == 1:
+            result.append((originals[0], current[0]))
+            continue
+        original_names = [w.get('workspace_name') for w in originals]
+        if (any(not isinstance(name, str) or not name for name in original_names)
+                or len(set(original_names)) != len(original_names)):
+            continue  # Same-class windows on one workspace cannot be identified.
+        by_workspace = {}
+        for client in current:
+            workspace = client.get('workspace')
+            name = workspace.get('name') if isinstance(workspace, dict) else None
+            if not isinstance(name, str) or not name or name in by_workspace:
+                by_workspace.clear()
+                break
+            by_workspace[name] = client
+        if set(by_workspace) != set(original_names):
+            continue  # Not yet on their original workspaces; avoid guessing.
+        result.extend((saved, by_workspace[saved['workspace_name']])
+                      for saved in originals)
     return result
 
 
