@@ -37,6 +37,23 @@ class QuietRunTests(unittest.TestCase):
         self.assertIn('FAILED (exit 23):', result.stderr)
         self.assertIn('diagnostic', result.stderr)
 
+    def test_unittest_failure_filters_unrelated_stdout(self):
+        program = (
+            'import sys; '
+            'print("NOISE FROM UNRELATED TEST"); '
+            'print("FAIL: test_example (test_demo.Tests.test_example)"); '
+            'print("Traceback (most recent call last):"); '
+            'print("AssertionError: expected True"); '
+            'print("======================================================================"); '
+            'print("FAILED (failures=1)"); '
+            'sys.exit(1)'
+        )
+        result = self.run_command(sys.executable, '-c', program)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('AssertionError: expected True', result.stderr)
+        self.assertIn('FAILED (failures=1)', result.stderr)
+        self.assertNotIn('NOISE FROM UNRELATED TEST', result.stderr)
+
     def test_success_not_exposed_as_failure(self):
         result = self.run_command('/usr/bin/true')
         self.assertEqual(result.returncode, 0)
