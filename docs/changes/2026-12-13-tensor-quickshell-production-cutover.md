@@ -10,7 +10,7 @@ The reviewed Quickshell source baseline and opt-in promotion script are in:
 
 - Repository: `iragonforce/tensor`
 - Branch: `baseline/quickshell-production-20261213`
-- Commit: `f37055402139a002c510925998a8551042be66d1`
+- Commit: `984a7743f613723941e3a20a3bc0c795f0a83f39`
 - Record: `docs/desktop/quickshell-production-baseline-2026-12-13.md`
 - Promotion: `user/.config/quickshell/tensor/scripts/promote-quickshell.sh` (explicit `--apply`, source and old-live hash guards).
 
@@ -32,3 +32,7 @@ The Ops baseline does **not** yet contain the new Quickshell QML asset tree, ser
 ## Remaining action
 
 Run the opt-in promotion on Tensor against the exact public baseline commit; capture status, perform graphical re-login verification, then complete Ops source/inventory consolidation and change the current-state record from candidate to live.
+
+### Live preimage reconciliation
+
+The first on-host cutover stopped in `session-start.sh` preflight (live blob `fff952c8837a8bc08e7f306ab3d5425846338c6b`). That live startup contained GPU startup admission, Keycue overlay, app workspace placement, and Hermes/ChatGPT startup changes missing from the earlier published snapshot. The exact live file is now archived in public Tensor Git branch `archive/tensor-pre-quickshell-session-20261213` at commit `2edf479f21ad00142ea6662cc85737dbc1a1cdb3`. Production is rebuilt from that live preimage with only Waybar launch swapped for the Quickshell user unit; do not revert to the older session-start. The migration remains pending verification.
