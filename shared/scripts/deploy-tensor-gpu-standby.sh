@@ -36,6 +36,10 @@ sources=(
   "hosts/tensor/files/.local/share/tensor-control/vram_purge.py"
   "shared/scripts/tensor-gpu-systemd-adapter.py"
   "shared/scripts/tensor-gpu-wallpaper-systemd.py"
+  "shared/scripts/tensor-gpu-wallpaper-arbiter.py"
+  "shared/scripts/tensor-gpu-probe.py"
+  "shared/scripts/tensor-gpu-restore-mailbox.py"
+  "shared/scripts/tensor-gpu-lifecycle-guard.py"
 )
 destinations=(
   "$control/visual-standby.py"
@@ -46,13 +50,24 @@ destinations=(
   "$control/vram_purge.py"
   "${adapters[0]}"
   "$HOME/.local/lib/tensor-gpu/tensor-gpu-wallpaper-systemd.py"
+  "$HOME/.local/lib/tensor-gpu/tensor-gpu-wallpaper-arbiter.py"
+  "$HOME/.local/lib/tensor-gpu/tensor-gpu-probe.py"
+  "$HOME/.local/lib/tensor-gpu/tensor-gpu-restore-mailbox.py"
+  "$HOME/.local/lib/tensor-gpu/tensor-gpu-lifecycle-guard.py"
 )
+wallpaper_dir="$HOME/.local/lib/tensor-gpu"
+# The guarded service executes directly from .local/lib/tensor-gpu.
+# Missing directories may be created by this installer, never by a test.
 for i in "${!sources[@]}"; do
   src="$repo/${sources[i]}"
   dst="${destinations[i]}"
-  [[ -f "$src" && -d $(dirname "$dst") ]] || {
-    printf 'Missing source or destination directory: %s\n' "$src" >&2; exit 1;
-  }
+  if [[ ! -f "$src" || -L "$src" ]]; then
+    printf 'Missing or untrusted source: %s\n' "$src" >&2; exit 1
+  fi
+  dir=$(dirname -- "$dst")
+  if [[ "$dir" != "$wallpaper_dir" && ( ! -d "$dir" || -L "$dir" ) ]]; then
+    printf 'Missing or unsafe destination directory: %s\n' "$dir" >&2; exit 1
+  fi
   [[ ! -L "$dst" && ( ! -e "$dst" || -f "$dst" ) ]] || {
     printf 'Refusing symlink or nonregular destination: %s\n' "$dst" >&2; exit 1;
   }
@@ -61,6 +76,17 @@ import pathlib, sys
 p = pathlib.Path(sys.argv[1])
 compile(p.read_bytes(), str(p), 'exec')
 PY
+done
+# Never follow an unexpected library-directory symlink, including a dangling one.
+for dir in "$HOME/.local" "$HOME/.local/lib" "$wallpaper_dir"; do
+  [[ ! -L "$dir" && ( ! -e "$dir" || -d "$dir" ) ]] || {
+    printf 'Unsafe wallpaper runtime directory: %s\n' "$dir" >&2; exit 1;
+  }
+  if [[ -d "$dir" ]]; then
+    [[ $(stat -c %u -- "$dir") == "$(id -u)" ]] || {
+      printf 'Wallpaper runtime directory not owned by user: %s\n' "$dir" >&2; exit 1;
+    }
+  fi
 done
 
 mkdir -p -m 700 "$HOME/.local/state/tensor-gpu-deploy-backups"
@@ -82,22 +108,34 @@ flock -x -w 10 9 || { printf 'Standby lock busy; no installation performed\n' >&
   printf 'Tensor is in standby/recovery; no installation performed\n' >&2; exit 1;
 }
 
+created_lib=false
+created_runtime=false
 rollback() {
   local rc=$?
   trap - EXIT
   if (( rc != 0 )); then
     for i in "${!destinations[@]}"; do
       if [[ -f "$backup/$i" ]]; then
-        cp -a -- "$backup/$i" "${destinations[i]}"
+        cp -a -- "$backup/$i" "${destinations[i]}" || true
       elif [[ -f "$backup/$i.absent" ]]; then
-        rm -f -- "${destinations[i]}"
+        rm -f -- "${destinations[i]}" || true
       fi
     done
+    if [[ "$created_runtime" == true ]]; then rmdir -- "$wallpaper_dir" 2>/dev/null || true; fi
+    if [[ "$created_lib" == true ]]; then rmdir -- "$HOME/.local/lib" 2>/dev/null || true; fi
     printf 'Deploy failed (exit %d); previous files restored from %s\n' "$rc" "$backup" >&2
   fi
   exit "$rc"
 }
 trap rollback EXIT
+if [[ ! -d "$HOME/.local/lib" ]]; then
+  mkdir -m 700 -- "$HOME/.local/lib"
+  created_lib=true
+fi
+if [[ ! -d "$wallpaper_dir" ]]; then
+  mkdir -m 700 -- "$wallpaper_dir"
+  created_runtime=true
+fi
 for i in "${!sources[@]}"; do
   dst="${destinations[i]}"
   temp=$(mktemp "${dst}.stage-XXXXXXXX")
