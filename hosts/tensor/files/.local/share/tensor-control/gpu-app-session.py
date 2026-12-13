@@ -327,25 +327,28 @@ def _reclaimed_launchers(record: dict, snapshot: dict, journal: dict) -> set[str
     eligible = set()
     for entry in record['entries']:
         pid, ticks = entry['pid'], entry['start_ticks']
-        groups = set()
-        # Direct GPU owner, e.g. Ghostty or OpenRGB GUI.
-        gpu = gpu_clients.get(pid)
-        if gpu and gpu.get('start_ticks') == ticks and gpu.get('group_id'):
-            groups.add(gpu['group_id'])
-        # Window owner and GPU helper can be different children of one app.
+        # A mapped window and its process root establish the app identity.
+        # Do not let a conflicting GPU client group override either one.
+        owner_groups = set()
         for window in snapshot['windows']:
             if (window.get('pid') == pid and window.get('start_ticks') == ticks
                     and isinstance(entry.get('class'), str)
                     and isinstance(window.get('class'), str)
                     and window['class'].casefold() == entry['class'].casefold()
                     and window.get('group_id')):
-                groups.add(window['group_id'])
-        # Windowless tray apps may be the supervised group root.
+                owner_groups.add(window['group_id'])
         for group in snapshot['applications']:
             if (group.get('root_pid') == pid and group.get('root_start_ticks') == ticks
                     and group.get('id')):
-                groups.add(group['id'])
-        if groups & killed_groups:
+                owner_groups.add(group['id'])
+        if len(owner_groups) > 1:
+            continue  # Conflicting snapshot identity: fail closed.
+        gpu = gpu_clients.get(pid)
+        direct_group = (gpu.get('group_id') if gpu
+                        and gpu.get('start_ticks') == ticks else None)
+        if direct_group and owner_groups and direct_group not in owner_groups:
+            continue  # The GPU client cannot impersonate the mapped app.
+        if (owner_groups | ({direct_group} if direct_group else set())) & killed_groups:
             eligible.add(entry['launcher'])
     return eligible
 
