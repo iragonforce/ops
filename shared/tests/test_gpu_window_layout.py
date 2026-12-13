@@ -37,13 +37,48 @@ class LayoutTests(unittest.TestCase):
         self.assertTrue(any('x = 1288, y = 2296' in s for s in cmds))
         self.assertTrue(any('action = "set"' in s for s in cmds))
 
-    def test_multiple_windows_and_ambiguity(self):
-        saved = [self.saved(), self.saved(workspace_name='10')]
-        clients = [{'class': 'com.mitchellh.ghostty', 'address': '0x1111'},
-                   {'class': 'com.mitchellh.ghostty', 'address': '0x2222'}]
-        self.assertEqual(len(layout.match_windows(saved, clients)), 2)
+    def test_multiple_windows_match_by_workspace_not_list_order(self):
+        saved = [self.saved(), self.saved(workspace_name='10', monitor_name='DP-3')]
+        clients = [
+            {'class': 'com.mitchellh.ghostty', 'address': '0x1111',
+             'workspace': {'name': '10'}},
+            {'class': 'com.mitchellh.ghostty', 'address': '0x2222',
+             'workspace': {'name': '1'}},
+        ]
+        matches = layout.match_windows(saved, clients)
+        self.assertEqual([client['address'] for _, client in matches],
+                         ['0x2222', '0x1111'])
         self.assertEqual(layout.match_windows(saved, clients[:1]), [])
         self.assertEqual(layout.match_windows(saved, clients + clients[:1]), [])
+
+    def test_multiwindow_placement_refuses_ambiguous_workspaces(self):
+        saved = [self.saved(), self.saved(workspace_name='10')]
+        no_workspace = [
+            {'class': 'com.mitchellh.ghostty', 'address': '0x1111'},
+            {'class': 'com.mitchellh.ghostty', 'address': '0x2222'},
+        ]
+        self.assertEqual(layout.match_windows(saved, no_workspace), [])
+        same_workspace = [
+            {'class': 'com.mitchellh.ghostty', 'address': '0x1111',
+             'workspace': {'name': '1'}},
+            {'class': 'com.mitchellh.ghostty', 'address': '0x2222',
+             'workspace': {'name': '1'}},
+        ]
+        self.assertEqual(layout.match_windows(saved, same_workspace), [])
+        duplicate_original = [self.saved(), self.saved(at=[100, 200])]
+        different_clients = [
+            {'class': 'com.mitchellh.ghostty', 'address': '0x1111',
+             'workspace': {'name': '1'}},
+            {'class': 'com.mitchellh.ghostty', 'address': '0x2222',
+             'workspace': {'name': '10'}},
+        ]
+        self.assertEqual(layout.match_windows(duplicate_original, different_clients), [])
+
+    def test_single_window_can_be_repositioned_from_wrong_workspace(self):
+        saved = [self.saved()]
+        clients = [{'class': 'com.mitchellh.ghostty', 'address': '0x1111',
+                    'workspace': {'name': '10'}}]
+        self.assertEqual(len(layout.match_windows(saved, clients)), 1)
 
     def test_unattempted_and_untrusted_saved_values_refused(self):
         entry = {'launcher': 'ghostty', 'windows': [self.saved()]}
