@@ -194,6 +194,17 @@ class TensorSchedulerBackend:
     def _service(self, unit):
         return self.probe.service_state(unit, self.run)
 
+    def prepare_manual(self, resource):
+        """Read-only foreground readiness; never stop services or reclaim VRAM."""
+        try:
+            if self._service(self.LLAMA_UNIT) not in ('inactive', 'failed'):
+                raise self.lease_error('Unowned llama service is still running')
+            free = self.probe.gpu_memory(self.run).get('free_mib')
+            if type(free) not in (int, float) or free <= 0:
+                raise self.lease_error('GPU memory is unavailable without reclamation')
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            raise self.lease_error('Cannot verify manual GPU readiness') from exc
+
     def prepare(self, resource, epoch):
         """Reclaim every admission; leave sizing and offload to the model runtime."""
         try:
