@@ -10,7 +10,7 @@ The reviewed Quickshell source baseline and opt-in promotion script are in:
 
 - Repository: `iragonforce/tensor`
 - Branch: `baseline/quickshell-production-20261213`
-- Commit: `79b68a6dd372d60ca9043348051874c0e11025bf`
+- Commit: `8f2f550686ef3e264c8c3b14208968ec7cd3cab7`
 - Record: `docs/desktop/quickshell-production-baseline-2026-12-13.md`
 - Promotion: `user/.config/quickshell/tensor/scripts/promote-quickshell.sh` (explicit `--apply`, source and old-live hash guards).
 
