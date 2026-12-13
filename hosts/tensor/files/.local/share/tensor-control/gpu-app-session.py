@@ -301,10 +301,71 @@ def _dispatch_file(run_dir: Path, epoch: int, restore) -> Path:
     return restore._directory(run_dir) / f'{_boot()}-{epoch}.session-dispatch.json'
 
 
+def _reclaimed_launchers(record: dict, snapshot: dict, journal: dict) -> set[str]:
+    """Permit relaunch only for a pre-standby app whose GPU group was killed.
+
+    The restore module first validates the journal against its exact boot,
+    epoch, GPU-client identity and delivered signal records. A vanished PID
+    without a confirmed reclamation exit is never sufficient to relaunch.
+    """
+    if any(snapshot.get(key) != record.get(key)
+           for key in ('boot_id', 'uid', 'standby_epoch_ns')):
+        raise RuntimeError('Reclamation checkpoint is not this standby session')
+
+    gpu_clients = {item['pid']: item for item in snapshot['gpu_clients']}
+    killed_groups = {
+        gpu_clients[int(pid)]['group_id']
+        for pid, evidence in journal['entries'].items()
+        if evidence.get('exit_observed_at_ns') is not None
+        and any(attempt.get('status') == 'sent'
+                for attempt in evidence.get('attempts', []))
+        and gpu_clients[int(pid)].get('group_id') is not None
+    }
+    if not killed_groups:
+        return set()
+
+    eligible = set()
+    for entry in record['entries']:
+        pid, ticks = entry['pid'], entry['start_ticks']
+        groups = set()
+        # Direct GPU owner, e.g. Ghostty or OpenRGB GUI.
+        gpu = gpu_clients.get(pid)
+        if gpu and gpu.get('start_ticks') == ticks and gpu.get('group_id'):
+            groups.add(gpu['group_id'])
+        # Window owner and GPU helper can be different children of one app.
+        for window in snapshot['windows']:
+            if (window.get('pid') == pid and window.get('start_ticks') == ticks
+                    and isinstance(entry.get('class'), str)
+                    and isinstance(window.get('class'), str)
+                    and window['class'].casefold() == entry['class'].casefold()
+                    and window.get('group_id')):
+                groups.add(window['group_id'])
+        # Windowless tray apps may be the supervised group root.
+        for group in snapshot['applications']:
+            if (group.get('root_pid') == pid and group.get('root_start_ticks') == ticks
+                    and group.get('id')):
+                groups.add(group['id'])
+        if groups & killed_groups:
+            eligible.add(entry['launcher'])
+    return eligible
+
+
+def _verified_reclamation(record: dict, *, epoch: int, run_dir: Path,
+                          restore, evidence_reader=None) -> set[str]:
+    """A standby with no GPU admission has no termination journal."""
+    base = restore._directory(run_dir)
+    journal_path = base / f"{record['boot_id']}-{epoch}.reclamation.json"
+    if not journal_path.exists() and not journal_path.is_symlink():
+        return set()
+    reader = evidence_reader or restore.read_evidence
+    snapshot, journal = reader(run_dir=run_dir, epoch=epoch)
+    return _reclaimed_launchers(record, snapshot, journal)
+
+
 def restore_session_once(*, epoch: int, run_dir: Path = RUN_DIR,
                          run=subprocess.run, lease_available=None,
                          desktop_context=None, process_status=None,
-                         list_processes=None) -> str:
+                         list_processes=None, evidence_reader=None) -> str:
     restore = restore_module()
     if lease_available is None:
         lease_available = restore._lease_available
@@ -320,6 +381,10 @@ def restore_session_once(*, epoch: int, run_dir: Path = RUN_DIR,
             return 'superseded'
         if not lease_available():
             return 'deferred'
+        reclaimed = _verified_reclamation(record, epoch=epoch, run_dir=run_dir,
+                                          restore=restore, evidence_reader=evidence_reader)
+        if not reclaimed:
+            return 'done'
         env, windows = desktop_context(run_dir)
         state_file = _dispatch_file(run_dir, epoch, restore)
         state = (restore._read_private_json(state_file)
@@ -336,7 +401,7 @@ def restore_session_once(*, epoch: int, run_dir: Path = RUN_DIR,
         launched_for_layout = False
         for entry in record['entries']:
             launcher = entry['launcher']
-            if launcher in state['attempted']:
+            if launcher not in reclaimed or launcher in state['attempted']:
                 continue
             if (launcher != 'openrgb-client'
                     and process_status(entry['pid'], entry['start_ticks']) != 'exited'):
