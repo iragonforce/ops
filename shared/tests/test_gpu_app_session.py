@@ -221,6 +221,23 @@ class SessionTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'not this standby session'):
             session._reclaimed_launchers(record, snap, journal)
 
+    def test_unrelated_killed_helper_group_does_not_restart_app(self):
+        self.record([self.entry()])
+        snap, journal = self.fake_evidence(run_dir=self.run_dir, epoch=self.epoch)
+        own = self.entries[0]
+        helper = own['pid'] + 9000
+        snap['gpu_clients'] = [{
+            'pid': helper, 'start_ticks': 999,
+            'group_id': 'process:another-app'}]
+        snap['applications'].append({
+            'id': 'process:another-app', 'root_pid': helper,
+            'root_start_ticks': 999})
+        journal['entries'] = {str(helper): {
+            'exit_observed_at_ns': 8, 'attempts': [{'status': 'sent'}]}}
+        record = {'uid': os.geteuid(), 'boot_id': self.boot,
+                  'standby_epoch_ns': self.epoch, 'entries': self.entries}
+        self.assertEqual(session._reclaimed_launchers(record, snap, journal), set())
+
     def test_openrgb_gui_capture_can_restore_without_restarting_server(self):
         self.record([self.entry('openrgb-client', 999, 'OpenRGB', 'openrgb')])
         self.assertEqual(self.execute(alive='live'), 'done')
