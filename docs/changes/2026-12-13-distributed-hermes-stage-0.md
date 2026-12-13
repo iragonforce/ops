@@ -1,0 +1,10 @@
+# Distributed Hermes Stage 0 read-only audit
+
+Date: 2026-12-13. Local planning branch only; no deployment or remote publication. Authoritative Git baseline: `iragonforce/ops:consolidate@baac6a5357022b7a047379c0a1f7872cc3ad4fba`, verified with `git ls-remote`. For exact evidence, models, versions and limitations see [Baseline](../hermes-distributed/BASELINE.md); for continuity see [Handoff](../hermes-distributed/HANDOFF.md).
+
+- Verified: On 2026-12-13, Nexus management health, Tensor Desktop terminal and Tensor-to-Qubit strict-key SSH identified all three intended hosts; installed Hermes version readbacks were Nexus v1.0.0, Tensor v1.0.3 and Qubit v1.0.0 (`docs/hermes-distributed/BASELINE.md`).
+- Verified: On 2026-12-13, Nexus Qdrant `/readyz` returned HTTP 200 on five consecutive loopback probes, and the selected `qdrant_memory` metadata reported green, 4,096-dimensional cosine and no sparse vectors; SHA-256 of the live MCP adapter matched `shared/scripts/qdrant-memory-hermes-mcp.py` at the pinned Git baseline (`docs/hermes-distributed/BASELINE.md`).
+- Verified: On 2026-12-13, read-only PromQL returned five distinct `up` jobs and identified only Tensor and Qubit node exporters as down at sample time (`docs/hermes-distributed/BASELINE.md`).
+- Verified: On 2026-12-13, the configured Nexus Hermes container image fingerprint did not match the image tag in Ops `hosts/nexus/files/srv/containers/compose/hermes/compose.yaml:10`; no attempt was made to align or apply those versions (`docs/hermes-distributed/BASELINE.md`).
+
+**Unfinished:** Current retrieval relevance, per-interface access, runtime model performance and control-plane recovery were not functionally requalified. The existing Git history documents the prior Tensor/Nexus Qdrant fallback acceptance; the Stage 0 broad query produced a cited but insufficient fragment. A fresh read-only Stage 0 recheck precedes explicit Stage 1 authorization. [Rollback](../hermes-distributed/ROLLBACK.md) is local docs-only; production rollback is not needed.
