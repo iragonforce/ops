@@ -42,6 +42,11 @@ class SessionTests(unittest.TestCase):
         self.epoch = marker.stat().st_mtime_ns
         session.bind_standby_epoch(self.epoch, run_dir=self.run_dir)
         marker.unlink()
+        self.entries = entries
+        self.journal = (self.run_dir / 'gpu-app-checkpoints'
+                        / f'{self.boot}-{self.epoch}.reclamation.json')
+        self.journal.write_text('{}')
+        self.journal.chmod(0o600)
         return self.epoch
 
     def entry(self, launcher='ghostty', pid=123, klass='com.mitchellh.ghostty', comm='ghostty'):
@@ -52,13 +57,39 @@ class SessionTests(unittest.TestCase):
         self.calls.append(argv)
         return subprocess.CompletedProcess(argv, 0, '', '')
 
-    def execute(self, *, windows=None, processes=None, alive='exited', lease=True):
+    def fake_evidence(self, *, run_dir, epoch):
+        # Invent a verified GPU signal in the same captured app group. The
+        # evidence reader's strict schema/security is tested separately.
+        snap = {'uid': os.geteuid(), 'boot_id': self.boot,
+                'standby_epoch_ns': epoch,
+                'gpu_clients': [], 'windows': [], 'applications': []}
+        journal = {'entries': {}}
+        for entry in self.entries:
+            gid = 'process:' + entry['launcher']
+            pid = entry['pid']
+            ticks = entry['start_ticks']
+            snap['gpu_clients'].append({
+                'pid': pid, 'start_ticks': ticks, 'group_id': gid})
+            snap['applications'].append({
+                'id': gid, 'root_pid': pid, 'root_start_ticks': ticks})
+            if entry.get('class'):
+                snap['windows'].append({
+                    'pid': pid, 'start_ticks': ticks,
+                    'class': entry['class'], 'group_id': gid})
+            journal['entries'][str(pid)] = {
+                'exit_observed_at_ns': 1,
+                'attempts': [{'status': 'sent'}]}
+        return snap, journal
+
+    def execute(self, *, windows=None, processes=None, alive='exited', lease=True,
+                evidence_reader=None):
         return session.restore_session_once(
             epoch=self.epoch, run_dir=self.run_dir, run=self.fake_run,
             lease_available=lambda: lease,
             desktop_context=lambda run_dir: (self.env, windows or []),
             process_status=lambda pid, ticks: alive,
             list_processes=lambda: processes or [],
+            evidence_reader=evidence_reader or self.fake_evidence,
         )
 
     def test_capture_keeps_multiple_windows_and_negative_coordinates(self):
@@ -142,6 +173,53 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(self.execute(windows=[{'class': 'com.mitchellh.ghostty'}]), 'done')
         self.assertEqual(self.execute(processes=[{'launcher': 'ghostty'}]), 'done')
         self.assertEqual(self.calls, [])
+
+    def test_no_gpu_reclamation_does_not_resurrect_exited_application(self):
+        self.record([self.entry()])
+        self.journal.unlink()
+        self.assertEqual(self.execute(), 'done')
+        self.assertEqual(self.calls, [])
+
+    def test_gpu_helper_exit_matches_original_window_group(self):
+        self.record([self.entry()])
+        snap, journal = self.fake_evidence(run_dir=self.run_dir, epoch=self.epoch)
+        root = self.entries[0]
+        helper = root['pid'] + 5000
+        snap['gpu_clients'] = [{
+            'pid': helper, 'start_ticks': 999,
+            'group_id': snap['applications'][0]['id']}]
+        journal['entries'] = {str(helper): {
+            'exit_observed_at_ns': 8, 'attempts': [{'status': 'sent'}]}}
+        self.assertEqual(session._reclaimed_launchers(
+            {'uid': os.geteuid(), 'boot_id': self.boot,
+             'standby_epoch_ns': self.epoch, 'entries': self.entries},
+            snap, journal), {'ghostty'})
+
+    def test_no_signal_or_no_confirmed_exit_denies_relaunch(self):
+        self.record([self.entry()])
+        snap, journal = self.fake_evidence(run_dir=self.run_dir, epoch=self.epoch)
+        journal['entries'][str(self.entries[0]['pid'])]['exit_observed_at_ns'] = None
+        self.assertEqual(session._reclaimed_launchers(
+            {'uid': os.geteuid(), 'boot_id': self.boot,
+             'standby_epoch_ns': self.epoch, 'entries': self.entries},
+            snap, journal), set())
+        journal['entries'][str(self.entries[0]['pid'])]['exit_observed_at_ns'] = 8
+        journal['entries'][str(self.entries[0]['pid'])]['attempts'] = [{'status': 'intent'}]
+        self.assertEqual(session._reclaimed_launchers(
+            {'uid': os.geteuid(), 'boot_id': self.boot,
+             'standby_epoch_ns': self.epoch, 'entries': self.entries},
+            snap, journal), set())
+
+    def test_unrelated_gpu_group_and_stale_epoch_cannot_relaunch(self):
+        self.record([self.entry()])
+        snap, journal = self.fake_evidence(run_dir=self.run_dir, epoch=self.epoch)
+        snap['gpu_clients'][0]['group_id'] = 'unrelated'
+        record = {'uid': os.geteuid(), 'boot_id': self.boot,
+                  'standby_epoch_ns': self.epoch, 'entries': self.entries}
+        self.assertEqual(session._reclaimed_launchers(record, snap, journal), set())
+        snap['standby_epoch_ns'] += 1
+        with self.assertRaisesRegex(RuntimeError, 'not this standby session'):
+            session._reclaimed_launchers(record, snap, journal)
 
     def test_openrgb_gui_capture_can_restore_without_restarting_server(self):
         self.record([self.entry('openrgb-client', 999, 'OpenRGB', 'openrgb')])
