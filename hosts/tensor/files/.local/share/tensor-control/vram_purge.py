@@ -20,6 +20,8 @@ NVIDIA = '/usr/bin/nvidia-smi'
 PROTECTED = {
     'systemd', 'dbus-daemon', 'dbus-broker', 'login', 'sshd', 'polkitd',
     'llama-server', 'ollama', 'openrgb', 'OpenLinkHub', 'hypridle', 'hyprlock',
+    # Ctrl+L input and window restore require a live compositor.
+    'Hyprland', 'Xwayland', 'Xorg',
 }
 DISPLAY = {'Hyprland', 'Xwayland', 'Xorg'}
 MANAGED_UNITS = {'hermes-llama.service', 'ollama.service', 'tensor-gpu-embedding-worker.service'}
