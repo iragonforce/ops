@@ -200,6 +200,11 @@ class TensorSchedulerBackend:
             with self.idle_guard(epoch):
                 if self._service(self.LLAMA_UNIT) not in ('inactive', 'failed'):
                     raise self.lease_error('Unowned llama service is still running')
+                # Refuse an unowned compute process BEFORE terminating any
+                # wallpaper service. Previously the late check could deny a
+                # GPU job after irreversibly killing the desktop wallpaper.
+                if self.probe.compute_pids(self.run):
+                    raise self.lease_error('An unowned compute workload is still resident')
                 if self._service(WALLPAPER_UNIT) not in ('inactive', 'failed'):
                     self._ctl('stop', WALLPAPER_UNIT)
             count = self.purge.reclaim(self.RUN_DIR, epoch)
