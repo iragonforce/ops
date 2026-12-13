@@ -19,6 +19,7 @@ import time
 RUN_DIR = Path(f'/run/user/{os.getuid()}')
 SESSION = 'pre-standby-session.json'
 SCHEMA = 1
+WALLPAPER_UNIT = 'wallpaper-engine-sync.service'
 
 # Match only known window classes to fixed launchers. A window with an unknown
 # class is not an authorization to replay its command line.
@@ -181,8 +182,50 @@ def current_app_processes(proc_root: Path = Path('/proc')) -> list[dict]:
             result.append({'launcher': RUNNING_COMM[proc['comm']], **proc})
     return result
 
+def wallpaper_active(*, run=subprocess.run) -> bool:
+    """Refuse standby if wallpaper supervision cannot be identified."""
+    result = run(['/usr/bin/systemctl', '--user', 'is-active', '--quiet', WALLPAPER_UNIT],
+                 capture_output=True, text=True, timeout=5)
+    if result.returncode == 0:
+        return True
+    if result.returncode == 3:  # inactive or failed
+        return False
+    raise RuntimeError('Wallpaper Engine service state unavailable')
+
+
+def renderer_running(*, proc_root: Path = Path('/proc')) -> bool:
+    """Use the verified executable, not a substring match on command lines."""
+    for item in proc_root.iterdir():
+        if not item.name.isdecimal():
+            continue
+        try:
+            if item.stat().st_uid != os.geteuid():
+                continue
+            if Path(os.readlink(item / 'exe')).name == 'linux-wallpaperengine':
+                return True
+        except (OSError, ValueError):
+            continue
+    return False
+
+
+def restore_wallpaper(*, run=subprocess.run, is_running=None, sleep=time.sleep) -> None:
+    """Only invoked after the GPU lease is normal and the seat is awake."""
+    is_running = is_running or renderer_running
+    active = wallpaper_active(run=run)
+    if active and is_running():
+        return
+    command = 'restart' if active else 'start'
+    run(['/usr/bin/systemctl', '--user', command, WALLPAPER_UNIT],
+        check=True, capture_output=True, text=True, timeout=25)
+    for _ in range(20):
+        if wallpaper_active(run=run) and is_running():
+            return
+        sleep(0.25)
+    raise RuntimeError('Wallpaper Engine service started without a renderer')
+
+
 def capture_pre_standby(*, run_dir: Path = RUN_DIR, desktop_context=None,
-                        observe=None) -> dict:
+                        observe=None, wallpaper_state=None) -> dict:
     """Call while the standby transition lock is held and *before* DPMS off."""
     restore = restore_module()
     if desktop_context is None:
@@ -192,6 +235,9 @@ def capture_pre_standby(*, run_dir: Path = RUN_DIR, desktop_context=None,
     marker = Path(run_dir) / 'tensor-visual-standby.json'
     if marker.exists() or marker.is_symlink():
         raise RuntimeError('Already entering standby')
+    was_active = (wallpaper_state or wallpaper_active)()
+    if type(was_active) is not bool:
+        raise RuntimeError('Unverified pre-standby Wallpaper Engine state')
     desktop_env, windows = desktop_context(run_dir)
     entries = observe(windows)
     # Monitor IDs may be renumbered; preserve physical connector names too.
@@ -211,7 +257,7 @@ def capture_pre_standby(*, run_dir: Path = RUN_DIR, desktop_context=None,
         raise RuntimeError('Invalid pre-standby application inventory')
     record = {'schema': SCHEMA, 'uid': os.geteuid(), 'boot_id': _boot(),
               'captured_at_ns': time.time_ns(), 'standby_epoch_ns': None,
-              'entries': entries}
+              'wallpaper_was_active': was_active, 'entries': entries}
     base = Path(run_dir) / restore.DIRECTORY
     base.mkdir(mode=0o700, exist_ok=True)
     restore._directory(run_dir)  # Reject symlink, public or foreign-owned directories.
@@ -225,7 +271,8 @@ def _read_session(run_dir: Path, restore) -> dict:
             or result.get('boot_id') != _boot()
             or type(result.get('captured_at_ns')) is not int
             or result['captured_at_ns'] <= 0 or not isinstance(result.get('entries'), list)
-            or len(result['entries']) > len(WINDOW_CLASSES) + len(TRAY_COMM)):
+            or len(result['entries']) > len(WINDOW_CLASSES) + len(TRAY_COMM)
+            or type(result.get('wallpaper_was_active', False)) is not bool):
         raise RuntimeError('Invalid or obsolete pre-standby session')
     seen = set()
     for e in result['entries']:
@@ -289,7 +336,7 @@ def request_session_restore(epoch: int, *, run_dir: Path = RUN_DIR,
     # Idempotent even if the wake controller already invalidated older workers
     # while holding the standby lock.
     supersede_legacy_restore(epoch, run_dir=run_dir)
-    if not record['entries']:
+    if not record['entries'] and not record.get('wallpaper_was_active', False):
         return False
     command = ['/usr/bin/systemd-run', '--user', '--no-block', '--collect',
                f'--unit=gpu-session-restore-{epoch}', '--property=Restart=on-failure',
@@ -370,7 +417,8 @@ def _verified_reclamation(record: dict, *, epoch: int, run_dir: Path,
 def restore_session_once(*, epoch: int, run_dir: Path = RUN_DIR,
                          run=subprocess.run, lease_available=None,
                          desktop_context=None, process_status=None,
-                         list_processes=None, evidence_reader=None) -> str:
+                         list_processes=None, evidence_reader=None,
+                         wallpaper_restore=None) -> str:
     restore = restore_module()
     if lease_available is None:
         lease_available = restore._lease_available
@@ -386,6 +434,8 @@ def restore_session_once(*, epoch: int, run_dir: Path = RUN_DIR,
             return 'superseded'
         if not lease_available():
             return 'deferred'
+        if record.get('wallpaper_was_active', False):
+            (wallpaper_restore or restore_wallpaper)(run=run)
         reclaimed = _verified_reclamation(record, epoch=epoch, run_dir=run_dir,
                                           restore=restore, evidence_reader=evidence_reader)
         if not reclaimed:
