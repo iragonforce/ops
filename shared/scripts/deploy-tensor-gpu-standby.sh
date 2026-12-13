@@ -35,6 +35,7 @@ sources=(
   "hosts/tensor/files/.local/share/tensor-control/gpu-window-layout.py"
   "hosts/tensor/files/.local/share/tensor-control/vram_purge.py"
   "shared/scripts/tensor-gpu-systemd-adapter.py"
+  "shared/scripts/tensor-gpu-wallpaper-systemd.py"
 )
 destinations=(
   "$control/visual-standby.py"
@@ -44,6 +45,7 @@ destinations=(
   "$control/gpu-window-layout.py"
   "$control/vram_purge.py"
   "${adapters[0]}"
+  "$HOME/.local/lib/tensor-gpu/tensor-gpu-wallpaper-systemd.py"
 )
 for i in "${!sources[@]}"; do
   src="$repo/${sources[i]}"
