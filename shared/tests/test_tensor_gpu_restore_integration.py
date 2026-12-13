@@ -46,7 +46,7 @@ def evidence():
     return {'mode':'read-only', 'evidence': {
         'wallpaper_service':'activating', 'hermes_llama_service':'inactive',
         'wallpaper_child_pids':[], 'cuda_compute_pids':[],
-        'ollama_loaded_models':0,'gpu_memory':{'free_mib':11000}}}
+        'ollama_loaded_models':0,'gpu_memory':{'total_mib':12227,'free_mib':11000}}}
 
 
 class FakeBackend:
@@ -61,7 +61,7 @@ class FakeBackend:
                         'wallpaper_child_pids':[210] if active else [],
                         'hermes_llama_service':'inactive',
                         'cuda_compute_pids':[],'ollama_loaded_models':0,
-                        'gpu_memory':{'free_mib':11000}}}
+                        'gpu_memory':{'total_mib':12227,'free_mib':11000}}}
     def run(self, args):
         self.calls.append(args)
         if self.fail: raise RuntimeError('synthetic systemctl refused startup')
