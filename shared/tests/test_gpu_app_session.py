@@ -33,10 +33,11 @@ class SessionTests(unittest.TestCase):
             'XDG_CURRENT_DESKTOP': 'Hyprland',
         }
 
-    def record(self, entries):
+    def record(self, entries, *, wallpaper_active=False):
         session.capture_pre_standby(
             run_dir=self.run_dir, desktop_context=lambda run_dir: (self.env, []),
-            observe=lambda windows: entries)
+            observe=lambda windows: entries,
+            wallpaper_state=lambda: wallpaper_active)
         marker = self.run_dir / 'tensor-visual-standby.json'
         marker.write_text('standby\n')
         self.epoch = marker.stat().st_mtime_ns
@@ -82,7 +83,7 @@ class SessionTests(unittest.TestCase):
         return snap, journal
 
     def execute(self, *, windows=None, processes=None, alive='exited', lease=True,
-                evidence_reader=None):
+                evidence_reader=None, wallpaper_restore=None):
         return session.restore_session_once(
             epoch=self.epoch, run_dir=self.run_dir, run=self.fake_run,
             lease_available=lambda: lease,
@@ -90,6 +91,7 @@ class SessionTests(unittest.TestCase):
             process_status=lambda pid, ticks: alive,
             list_processes=lambda: processes or [],
             evidence_reader=evidence_reader or self.fake_evidence,
+            wallpaper_restore=wallpaper_restore,
         )
 
     def test_capture_keeps_multiple_windows_and_negative_coordinates(self):
@@ -111,6 +113,71 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(entries[0]['windows'][0]['at'], [4, 61])
         self.assertEqual(entries[0]['windows'][1]['at'], [-1292, 4])
         self.assertEqual(entries[0]['windows'][1]['monitor_id'], 1)
+
+    def test_wallpaper_active_before_standby_is_recorded(self):
+        self.record([], wallpaper_active=True)
+        manifest = json.loads((self.run_dir / 'gpu-app-checkpoints'
+                               / 'pre-standby-session.json').read_text())
+        self.assertIs(manifest['wallpaper_was_active'], True)
+        self.assertTrue(session.request_session_restore(
+            self.epoch, run_dir=self.run_dir, run=self.fake_run))
+
+    def test_wallpaper_stopped_by_gpu_job_is_started_after_wake(self):
+        self.record([], wallpaper_active=True)
+        service = {'active': False, 'renderer': False, 'starts': 0}
+        def systemd_run(argv, **kwargs):
+            self.calls.append(argv)
+            if argv[:3] == ['/usr/bin/systemctl', '--user', 'is-active']:
+                return subprocess.CompletedProcess(argv, 0 if service['active'] else 3)
+            if argv[:3] == ['/usr/bin/systemctl', '--user', 'start']:
+                service['active'] = service['renderer'] = True
+                service['starts'] += 1
+            return subprocess.CompletedProcess(argv, 0)
+        self.fake_run = systemd_run
+        def wallpaper_restore(*, run):
+            session.restore_wallpaper(
+                run=run, is_running=lambda: service['renderer'], sleep=lambda _: None)
+        self.assertEqual(self.execute(wallpaper_restore=wallpaper_restore), 'done')
+        self.assertEqual(service['starts'], 1)
+        self.assertEqual(self.execute(wallpaper_restore=wallpaper_restore), 'done')
+        self.assertEqual(service['starts'], 1)
+
+    def test_wallpaper_inactive_before_standby_is_not_restarted(self):
+        self.record([], wallpaper_active=False)
+        self.assertFalse(session.request_session_restore(
+            self.epoch, run_dir=self.run_dir, run=self.fake_run))
+        self.assertEqual(self.execute(wallpaper_restore=lambda **_: self.fail(
+            'Wallpaper Engine must remain off')), 'done')
+        self.assertEqual(self.calls, [])
+
+    def test_wallpaper_restart_waits_for_gpu_job_to_finish(self):
+        self.record([], wallpaper_active=True)
+        self.assertEqual(self.execute(
+            lease=False, wallpaper_restore=lambda **_: self.fail(
+                'Wallpaper restart must wait for the lease')), 'deferred')
+        self.assertEqual(self.calls, [])
+
+    def test_wallpaper_active_service_without_renderer_is_restarted(self):
+        running = {'renderer': False, 'restarts': 0}
+        def systemd_run(argv, **kwargs):
+            if argv[:3] == ['/usr/bin/systemctl', '--user', 'is-active']:
+                return subprocess.CompletedProcess(argv, 0)
+            if argv[:3] == ['/usr/bin/systemctl', '--user', 'restart']:
+                running['renderer'] = True
+                running['restarts'] += 1
+            return subprocess.CompletedProcess(argv, 0)
+        session.restore_wallpaper(run=systemd_run,
+                                  is_running=lambda: running['renderer'],
+                                  sleep=lambda _: None)
+        self.assertEqual(running['restarts'], 1)
+
+    def test_unverifiable_wallpaper_state_blocks_standby(self):
+        with self.assertRaisesRegex(RuntimeError, 'Unverified'):
+            session.capture_pre_standby(
+                run_dir=self.run_dir, desktop_context=lambda _: (self.env, []),
+                observe=lambda _: [], wallpaper_state=lambda: None)
+        self.assertFalse((self.run_dir / 'gpu-app-checkpoints'
+                          / 'pre-standby-session.json').exists())
 
     def test_btop_window_capture_preserves_portrait_workspace(self):
         process = {'pid': 2919, 'start_ticks': 734, 'comm': 'ghostty',
