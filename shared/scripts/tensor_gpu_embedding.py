@@ -227,7 +227,7 @@ def tts_result(db, job_id):
 
 
 @contextmanager
-def tts_admission(manager, lease, *, owner):
+def tts_admission(manager, lease, *, owner, manual=False):
     """Call with worker.lock held. Retain the historical engine lock inside it."""
     lock = TTS / '.inference.lock'
     fd = os.open(lock, os.O_RDONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
@@ -239,7 +239,7 @@ def tts_admission(manager, lease, *, owner):
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise lease.LeaseError('VoxCPM2 already in use') from exc
-        with manager.job(owner, 'voxcpm2', _identity(lease)):
+        with manager.job(owner, 'voxcpm2', _identity(lease), manual=manual):
             yield fd
     finally:
         os.close(fd)
@@ -250,18 +250,21 @@ def tts_command(args):
 
 
 def foreground_tts(db, args):
-    if not _idle():
-        raise HandoffError('Tensor is in USER')
+    """User-invoked TTS may use available VRAM in USER without purging desktop apps."""
     lease, desktop = scheduler_modules()
     try:
         with Queue(db) as queue, queue_module.worker_lock(db.parent):
-            if queue.paused() or queue.fifo_head() is not None:
-                raise HandoffError('Use tts --queue while other work is pending')
+            if queue.paused():
+                raise HandoffError('GPU queue is paused for maintenance')
             with scheduler(db, lease, desktop) as manager:
-                with tts_admission(manager, lease, owner='tts-foreground') as lock:
+                # Keep FIFO ordering during standby; USER can run ahead of
+                # pending work that cannot be admitted until IDLE.
+                if manager.scheduler_state() == 'IDLE' and queue.fifo_head() is not None:
+                    raise HandoffError('Use tts --queue while idle work is pending')
+                with tts_admission(manager, lease, owner='tts-foreground', manual=True) as lock:
                     return subprocess.run(tts_command(args), pass_fds=(lock,)).returncode
     except lease.LeaseError as exc:
-        raise HandoffError('GPU is unavailable for VoxCPM2') from exc
+        raise HandoffError('GPU is busy or unavailable without VRAM reclamation') from exc
 
 
 def run_queued_tts(db, queue, lease, manager):
@@ -416,6 +419,50 @@ def _start_worker(db):
     if started.returncode and subprocess.run(['/usr/bin/systemctl', '--user', 'is-active',
                                                '--quiet', WORKER_UNIT + '.service'], timeout=5).returncode:
         raise HandoffError('Embedding worker could not be started; queued job retained')
+
+
+def foreground_mineru(db, source):
+    """Explicit user PDF conversion; no queue claim, standby purge or desktop stop."""
+    pdf = _module('tensor_gpu_mineru', 'tensor-mineru-adapter.py')
+    path = Path(source).expanduser()
+    if path.suffix.lower() != '.pdf' or path.is_symlink():
+        raise HandoffError('Only a regular PDF may be converted')
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, 'rb') as input_file:
+            info = os.fstat(input_file.fileno())
+            if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= pdf.MAX_PDF_BYTES:
+                raise HandoffError('PDF size or type is invalid')
+            body = input_file.read(pdf.MAX_PDF_BYTES + 1)
+        if len(body) != info.st_size or not body.startswith(b'%PDF-'):
+            raise HandoffError('PDF changed or has invalid content')
+    except (OSError, ValueError) as exc:
+        raise HandoffError('Cannot open PDF safely') from exc
+
+    lease, desktop = scheduler_modules()
+    try:
+        with Queue(db) as queue, queue_module.worker_lock(db.parent):
+            if queue.paused():
+                raise HandoffError('GPU queue is paused for maintenance')
+            with scheduler(db, lease, desktop) as manager:
+                if manager.scheduler_state() == 'IDLE' and queue.fifo_head() is not None:
+                    raise HandoffError('GPU FIFO has pending work; submit through the queue')
+                with manager.job('mineru-foreground', 'mineru-standard',
+                                 _identity(lease), manual=True):
+                    with tempfile.TemporaryDirectory(prefix='mineru-foreground-',
+                                                     dir=db.parent) as directory:
+                        staged = Path(directory) / 'input.pdf'
+                        pdf._atomic(staged, body)
+                        job_id = 'manual-' + uuid.uuid4().hex
+                        result_root = pdf.parse_native(staged, job_id, pdf.OUTPUT_ROOT)
+                        _, adapter = mineru_adapter(db, queue)
+                        ref, digests = adapter._artifacts(result_root)
+                print(json.dumps({'artifact_root': str(result_root),
+                                  'artifact_sha256': digests, 'result_ref': ref},
+                                 sort_keys=True))
+                return 0
+    except lease.LeaseError as exc:
+        raise HandoffError('GPU is busy or unavailable without VRAM reclamation') from exc
 
 
 def mineru_adapter(db, queue):
@@ -738,6 +785,8 @@ def main():
     get_narration.add_argument('job_id')
     foreground_narration = sub.add_parser('tts-foreground', help='Run foreground VoxCPM2 with GPU ownership')
     foreground_narration.add_argument('args', nargs=argparse.REMAINDER)
+    foreground_pdf = sub.add_parser('mineru-foreground', help='Manually convert PDF without VRAM purge')
+    foreground_pdf.add_argument('path', type=Path)
     submit_pdf = sub.add_parser('mineru-submit', help='Queue a GPU PDF conversion')
     submit_pdf.add_argument('path', type=Path)
     get_pdf = sub.add_parser('mineru-result', help='Inspect PDF state and verify native artifacts')
@@ -801,6 +850,8 @@ def main():
             print(json.dumps(tts_result(args.db, args.job_id)))
         elif args.action == 'tts-foreground':
             return foreground_tts(args.db, args.args[1:] if args.args[:1] == ['--'] else args.args)
+        elif args.action == 'mineru-foreground':
+            return foreground_mineru(args.db, args.path)
         elif args.action in ('mineru-submit', 'mineru-result'):
             with Queue(args.db) as queue:
                 pdf, adapter = mineru_adapter(args.db, queue)
