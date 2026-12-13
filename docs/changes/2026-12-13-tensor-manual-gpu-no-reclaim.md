@@ -65,3 +65,33 @@ service stop, no VRAM purge, and normal lease release.
 
 Rollback: restore the immediately previous reviewed code revision from Git,
 but do not drop or clear existing queue/lease state. Drain active jobs first.
+
+## Live Tensor acceptance (2026-12-13)
+
+- Source syntax checks passed. The isolated comprehensive Tensor suite passed
+  **212/212 tests**, including USER/IDLE manual admission, non-reclamation,
+  active-lease denial, and unchanged background FIFO behavior. The pre-existing
+  SQLite `ResourceWarning` lines did not fail tests.
+- Before rollout, Tensor reported `USER`, lease `normal`, zero active
+  lease holders and zero running FIFO jobs. The guarded installer preview
+  and apply both reported four files `unchanged`, zero pending and zero
+  conflicts: live targets were already byte-identical to reviewed Git.
+  All four post-install file comparisons succeeded. The changed-file Gitleaks
+  scan passed; three unrelated pre-existing findings remain in full-tree
+  baseline scanning and need separate review.
+- Manual `TTS_STEPS=10 tts ...` exited 0 and saved one WAV using CUDA BF16.
+  Wallpaper Engine remained active with unchanged PID 1826 and activation
+  timestamp. Scheduler returned to `USER` after inference. Post-run free
+  GPU memory was 7,283 MiB. WAV playback/content has not been reviewed.
+- Manual `mineru-foreground` processing of a generated one-page PDF exited 0,
+  published `markdown.md`, `middle_json.json`, and
+  `structured_content.json` with SHA-256 artifact digests under
+  `~/.local/share/mineru/output/gradio/input_dbafaadc4af2`. Wallpaper
+  Engine remained active with the same PID/activation timestamp; scheduler
+  returned to `USER`. Extracted text has not been independently reviewed.
+- Both foreground workflows passed actual live execution without observed
+  desktop interruption. Destructive background FIFO admission continues to
+  be covered by regression tests rather than a new live background purge test.
+
+The deployment manifest's new code digests should be recorded separately
+against the confirmed live targets before this work is merged.
