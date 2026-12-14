@@ -256,7 +256,7 @@ def enqueue_from_messages(messages, *, trigger, query=None):
 
 
 def discover_reports(repo, state, *, refresh=False):
-    """Queue changed dated reports only after they exist in the published ref."""
+    """Queue published dated reports and current documents with verified findings."""
     revision = published_revision(repo)
     if refresh:
         subprocess.run(['git', '-C', str(repo), 'fetch', '--no-tags', '--quiet', 'origin',
@@ -272,17 +272,31 @@ def discover_reports(repo, state, *, refresh=False):
         if previous == revision:
             return 0
         git(repo, 'merge-base', '--is-ancestor', previous, revision)
-        paths = git(repo, 'diff', '--name-only', '--diff-filter=AM', '-z', previous, revision,
-                    '--', 'docs/changes').decode().split('\0')
+        paths = git(repo, 'diff', '--no-renames', '--name-only', '--diff-filter=AM', '-z',
+                    previous, revision, '--', 'docs/changes', 'docs/current').decode().split('\0')
     else:
         # Follow publications after activation. Existing reports can be submitted by exact path.
         paths = []
-    reports = [name for name in paths if valid_source(name)
-               and re.fullmatch(r'docs/changes/\d{4}-\d{2}-\d{2}-.+\.md', name)]
-    for source in reports:
+    queued = 0
+    for source in paths:
+        if not valid_source(source):
+            continue
+        if source.startswith('docs/current/'):
+            try:
+                preview = {'revision': revision, 'source': source,
+                           'observed_at': datetime.now(timezone.utc).isoformat()}
+                records = deterministic_records(None, preview, repo=repo)
+            except ValueError:
+                # Non-regular, oversized or non-UTF-8 blobs are not eligible evidence.
+                continue
+            if not records:
+                continue
+        elif not re.fullmatch(r'docs/changes/\d{4}-\d{2}-\d{2}-.+\.md', source):
+            continue
         enqueue(repo, state, source, trigger='project_report', revision=revision)
+        queued += 1
     save_cursor(path, cursor, revision)
-    return len(reports)
+    return queued
 
 
 def save_cursor(path, cursor, revision):

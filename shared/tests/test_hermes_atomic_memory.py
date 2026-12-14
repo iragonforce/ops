@@ -87,6 +87,26 @@ class AtomicMemoryTests(unittest.TestCase):
         with self.assertRaises(subprocess.CalledProcessError):
             memory.deterministic_records(None, {'source': REPORT, 'revision': unpublished}, repo=self.repo)
 
+    def test_ops_discovery_queues_current_markdown_and_keeps_dated_reports(self):
+        self.assertEqual(memory.discover_reports(self.repo, self.state), 0)
+        plain = 'docs/current/no-verified-bullet.md'
+        example = 'docs/current/example-only.md'
+        oversized = 'docs/current/oversized.md'
+        report = 'docs/changes/2026-12-14-backup-cadence.md'
+        (self.repo / report).parent.mkdir(parents=True)
+        line = '- Verified: Nexus Hermes checks the published weekly backup cadence before reporting it.\n'
+        (self.repo / REPORT).write_text(f'# Backup cadence\n\n{line}')
+        (self.repo / plain).write_text('# Background\n\nNo reviewed claim.\n')
+        (self.repo / example).write_text(f'# Example\n\n```text\n{line}```\n')
+        (self.repo / oversized).write_text(f'# Oversized\n\n{line}' + 'x' * 24000)
+        (self.repo / report).write_text('# Historical backup rollout\n\nLegacy report without a marker.\n')
+        self.publish()
+        self.assertEqual(memory.discover_reports(self.repo, self.state), 2)
+        self.assertEqual(memory.discover_reports(self.repo, self.state), 0)
+        requests = list(memory.spool(self.state).glob('*.request'))
+        self.assertEqual({memory.read_task(self.state, p.stem)['source'] for p in requests},
+                         {REPORT, report})
+
     def test_references_only_and_idempotent_capture(self):
         messages = [
             {'role': 'tool', 'content': 'docs/current/irrelevant.md'},
