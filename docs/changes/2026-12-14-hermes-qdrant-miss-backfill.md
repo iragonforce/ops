@@ -9,49 +9,50 @@ historical. No new timer, service, origin, profile or Qdrant collection was adde
 
 ## Verified rollout
 
-Implementation: `08126c4fc7f5479106ebd6aac4b3b3b2e6fc7e03` on the public Ops
-`consolidate` branch. Nexus Hermes uses that code from its managed checkout.
+Implementation: `08126c4fc7f5479106ebd6aac4b3b3b2e6fc7e03` and retrieval
+follow-up `38052efc413498a11babe247d395aab8d44611f7` on public Ops
+`consolidate`. The Nexus host and default Hermes checkouts were fast-forwarded
+through the follow-up; unrelated host changes were preserved. Only the
+default gateway's idle Qdrant MCP subprocess was refreshed to pick up the
+new adapter code; the gateway and Qdrant database were not restarted.
 
 - Verified: `shared/tests/test_hermes_atomic_memory.py` passed all 10 tests, including published ancestry, deterministic Ops selection with Gemini deferred, current-document discovery, and filtering Markdown examples.
-- Verified: `python3 -B -m unittest discover -s shared/tests -p 'test_qdrant*.py' -q` ran 51 tests with three environment-dependent skips; the seven local-intelligence tests also passed.
+- Verified: `python3 -B -m unittest discover -s shared/tests -p 'test_qdrant*.py' -q` ran 52 tests with three environment-dependent skips; the seven local-intelligence tests also passed. The new shortlist regression failed before the fix and passed after it.
 - Verified: the guarded installer wrote the new Nexus `SOUL.md`; SHA-256 and ownership/mode matched the intended source and the follow-up dry run reported one unchanged target and zero conflicts. A fresh default CLI session used the new coverage/outage dispositions and ran a native lookup.
-- Verified: the existing deferred-Gemini `sync-atomic` entry point discovered the published `docs/current/hermes-memory-gap-recovery.md` canary, selected its verified bullet, and recorded pending embedding receipts. Exact point readback found that the canary was not yet in Qdrant; no completion was claimed.
+- Verified: the existing deferred-Gemini `sync-atomic` entry point discovered and selected the published `docs/current/hermes-memory-gap-recovery.md` canary. Once Tensor resumed admission, Qdrant held atomic point `d6be3ace-496e-5bd0-a11b-7aba33d6a67e` with a 4,096-dimensional vector and a digest matching the exact published line 21. The writer recorded that point in its completion receipt. After repeat reconciliation the exact atomic ID count remained one.
 - Verified: a fresh, repository-filtered KeyCue control returned a KeyCue passage, not the Ops canary; the corresponding native MCP results were checked rather than inferring isolation from the CLI's answer.
+- Verified: separate fresh default Nexus sessions returned the same atomic point first for the original query and its natural paraphrase. Both native MCP results cited `docs/current/hermes-memory-gap-recovery.md:21` at `38052efc413498a11babe247d395aab8d44611f7`.
+- Verified: after host `ops-readiness` and a successful `sync-ops` stage, a fresh scoped local-intelligence check cited the Git-backed Ops document at `docs/current/hermes-memory-gap-recovery.md:19–31`, including the verified fact. The citation identified the Ops document origin, not the atomic point.
 
-## Pending live acceptance
+## Live recovery and ranking
 
 The first production canary lookup returned an embedding error; a later
 fresh-session native lookup returned `no_matches` while the canary point was
 still pending. Tensor's worker repeatedly reported `An unowned compute workload
-is still resident` while visual standby was active. The host `sync-ops` step was
-already waiting on Tensor when this rollout began. Its checkout was left in
-place during the in-flight reconciliation. No Tensor desktop process, worker,
-admission policy or writer was interrupted.
+is still resident` while visual standby was active. With separate owner
+authorization, temporarily stopping the desktop clients holding GPU contexts
+allowed the existing worker and host reconciliation to proceed. A notification
+service runtime mask was removed and the service verified active after the
+checks. Tensor remained in visual standby; Wallpaper Engine declined to start
+under its existing standby condition, and SwayOSD remains on its native wake
+path. No persistent admission policy, timer, worker or collection was changed.
 
-After normal Tensor admission resumes, inspect the existing
-`qdrant-memory.service` and confirm the exact canary point and writer receipt.
-Fast-forward the host Ops checkout safely after the existing host reconciliation
-settles; preserve unrelated local changes. Run both fresh Nexus direct queries
-and the scoped Ops check from `docs/current/hermes-memory-gap-recovery.md`, and
-read back the exact point on a repeat reconciliation. Passing requires Git-backed
-coverage in the first three results; a queue receipt is not acceptance.
+After indexing, the original keyword query could still miss: a read-only
+Qdrant comparison with the same query vector placed the point 54th in the
+mixed pool, beyond the adapter's 50-candidate shortlist, but first among
+Ops atomic points. `shared/scripts/qdrant-memory-hermes-mcp.py` now reuses
+the vector for a bounded supplemental shortlist and can reserve one slot for
+the highest-ranked currently verified Ops atomic point on explicit multi-result
+Ops searches. It preserves published Git verification, the existing deadline,
+scoped document-only results, and other-repository behavior. It neither treats
+the score as confidence nor changes the indexed evidence.
+
+The optional closed-chat selector still reported its pre-existing `RuntimeError`
+after successful Git-backed stages. Those runs continued to preserve the chat
+cursor; this is separate from the verified current-memory backfill.
 
 Rollback: revert the scoped implementation and documentation in public Git,
 then use the same manifest-guarded installer to restore the previous `SOUL.md`.
-Retain all Qdrant points, cursors and pending requests. Verify the live file
-and a fresh session after rollback. No writer configuration needs reverting.
-
-```json context-handoff
-{
-  "milestone": "Ops backfill code published and Nexus coordinator deployment verified; retrieval pending",
-  "objective": "Make verified answers to Nexus Hermes Qdrant coverage misses recoverable in a later project session",
-  "requirements": ["Preserve Git as the authority; check coverage in the top three for the original question and a paraphrase", "Verify direct and scoped retrieval, no duplicate point, and cross-project isolation"],
-  "constraints": ["No private/session evidence in public Git and no new services or Qdrant collection", "Preserve desktop clients, existing GPU admission rules, host checkout changes and pending writer state"],
-  "approvals": ["Owner approved scoped implementation and deployment; interruption of GPU-resident desktop clients was not authorized"],
-  "verified": ["Implementation revision 08126c4fc7f5479106ebd6aac4b3b3b2e6fc7e03 was published and deployed", "A fresh default CLI made the native lookup and reported no matches while exact Qdrant readback found no canary", "The current Git canary was selected without the model; the KeyCue control did not return it"],
-  "evidence": [{"path":"docs/current/hermes-memory-gap-recovery.md","line":21,"text":"- Verified: Nexus Hermes discovers explicit verified bullets in changed public Ops current documents and selects them without Gemini; the deferred-provider and discovery regressions in `shared/tests/test_hermes_atomic_memory.py` verify this path."}],
-  "outstanding": ["Resolve or wait for the Tensor GPU admission blocker without disrupting unapproved desktop work", "Verify both direct paraphrases, the scoped Ops origin and repeat point identity; safely advance the host checkout after the current reconciliation"],
-  "next_action": "Once GPU admission resumes, read the exact existing canary point and check the running host reconciliation before retrying anything",
-  "operation_state": "pending"
-}
-```
+Retain all Qdrant points, cursors and pending requests. Refresh only the Qdrant
+MCP connection after the source revert. Verify the live file and a fresh session.
+No writer configuration needs reverting.
