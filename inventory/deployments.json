@@ -12,7 +12,9 @@
       "gid": 0,
       "group": "obsidian-vault-pull",
       "allow_create": true,
-      "deployed": false,
+      "deployed": true,
+      "deployed_sha256": "83ada3651d37af4d1866d52eaf4ff142f65c71b983c14518d4dd3900ef26e69e",
+      "verified_at": "2026-12-14",
       "policy": "create at the exact absent target; refuse unexpected live content"
     },
     {
@@ -25,7 +27,9 @@
       "gid": 0,
       "group": "obsidian-vault-pull",
       "allow_create": true,
-      "deployed": false,
+      "deployed": true,
+      "deployed_sha256": "c76531a56c0a3fdcc6c21165a39fbffa1df0c4ae06d4b2856cdf95fe418629c8",
+      "verified_at": "2026-12-14",
       "policy": "create at the exact absent target; refuse unexpected live content"
     },
     {
@@ -38,7 +42,9 @@
       "gid": 0,
       "group": "obsidian-vault-pull",
       "allow_create": true,
-      "deployed": false,
+      "deployed": true,
+      "deployed_sha256": "095679fe2f91df8b0397dadb9c72c899af3d9b10dd38e14f5c53522a660d9a7e",
+      "verified_at": "2026-12-14",
       "policy": "create at the exact absent target; refuse unexpected live content"
     },
     {
@@ -51,7 +57,9 @@
       "gid": 1000,
       "group": "obsidian-vault-pull",
       "allow_create": true,
-      "deployed": false,
+      "deployed": true,
+      "deployed_sha256": "83ada3651d37af4d1866d52eaf4ff142f65c71b983c14518d4dd3900ef26e69e",
+      "verified_at": "2026-12-14",
       "policy": "create at the exact absent target; refuse unexpected live content"
     },
     {
@@ -64,7 +72,9 @@
       "gid": 1000,
       "group": "obsidian-vault-pull",
       "allow_create": true,
-      "deployed": false,
+      "deployed": true,
+      "deployed_sha256": "c76531a56c0a3fdcc6c21165a39fbffa1df0c4ae06d4b2856cdf95fe418629c8",
+      "verified_at": "2026-12-14",
       "policy": "create at the exact absent target; refuse unexpected live content"
     },
     {

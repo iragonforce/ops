@@ -122,6 +122,12 @@ Verified on Nexus, 2026-11-11.
   independently acceptance-tested after recreation.
 
 See `docs/changes/2026-11-11-syncthing-hermes-storage.md`.
+
+The December 14, 2026 [Obsidian Git cutover](obsidian-git-sync.md)
+paused only the `secondBrain` folder on Nexus, Tensor and Qubit. The
+other five share configurations were unchanged; the retained vault
+folder is not a second sync transport.
+
 ## Tensor GPU admission and local tool calling
 
 Tensor runs its managed GPU workloads through one FIFO and one exclusive lease.
