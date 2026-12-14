@@ -4259,9 +4259,7 @@
       "intro_present": true,
       "help_implementation_candidate": true,
       "man_pages": [],
-      "consumer_candidates": [
-        "/Users/iragonforce/Library/LaunchAgents/obsidian-anki-flashcards.plist"
-      ],
+      "consumer_candidates": [],
       "documentation_references": [],
       "git": {
         "root": "/Users/iragonforce",
@@ -5450,34 +5448,6 @@
       "potential_duplicates": [],
       "ownership": {
         "reference_only": true
-      }
-    },
-    {
-      "host": "qubit",
-      "path": "/Users/iragonforce/Library/LaunchAgents/obsidian-anki-flashcards.plist",
-      "kind": "configuration",
-      "mtime": "2026-11-03T20:29:27.920960+00:00",
-      "size": 1384,
-      "mode": "0o644",
-      "sha256": "1731ac3439b1f9d745608d6d8b4a06a40fdb11fcb214976fb37be341fe4f4c4f",
-      "shebang": false,
-      "intro_present": false,
-      "help_implementation_candidate": false,
-      "man_pages": [],
-      "consumer_candidates": [],
-      "documentation_references": [],
-      "git": {
-        "root": "/Users/iragonforce",
-        "tracked": false,
-        "head": null
-      },
-      "security": "screened source; live secrets remain external",
-      "recommendation": "keep",
-      "purpose": "Configuration or supporting source; see Git-owned file for exact contents.",
-      "potential_duplicates": [],
-      "ownership": {
-        "repository": "iragonforce/ops",
-        "source": "hosts/qubit/files/Library/LaunchAgents/obsidian-anki-flashcards.plist"
       }
     },
     {

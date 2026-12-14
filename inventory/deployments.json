@@ -2461,15 +2461,6 @@
     },
     {
       "host": "qubit",
-      "target": "/Users/iragonforce/Library/LaunchAgents/obsidian-anki-flashcards.plist",
-      "source": "hosts/qubit/files/Library/LaunchAgents/obsidian-anki-flashcards.plist",
-      "baseline_sha256": "1731ac3439b1f9d745608d6d8b4a06a40fdb11fcb214976fb37be341fe4f4c4f",
-      "mode": 420,
-      "deployed": false,
-      "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest"
-    },
-    {
-      "host": "qubit",
       "target": "/Users/iragonforce/bin/mount-t7-photos.sh",
       "source": "hosts/qubit/files/bin/mount-t7-photos.sh",
       "baseline_sha256": "242c5c0807ffb02ea145769043fbfc856aca99c30ab1f13801b0077de858ec79",
