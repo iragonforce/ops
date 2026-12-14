@@ -1,0 +1,15 @@
+[Unit]
+Description=Fast-forward the local Obsidian vault from GitHub
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/secondBrain
+Environment=GIT_TERMINAL_PROMPT=0
+Environment="GIT_SSH_COMMAND=ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=8"
+UMask=0077
+TimeoutStartSec=90
+NoNewPrivileges=yes
+# Refuse root, an unexpected branch/upstream, an incomplete Git operation,
+# or a dirty checkout. Obsidian Git must not run its own automatic pull here.
+ExecCondition=/bin/sh -ec 'test "$$(/usr/bin/id -u)" -ne 0; test "$$(/usr/bin/git symbolic-ref -q --short HEAD)" = secondBrain; test "$$(/usr/bin/git config --get branch.secondBrain.remote)" = origin; test "$$(/usr/bin/git config --get branch.secondBrain.merge)" = refs/heads/secondBrain; for s in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD REBASE_HEAD rebase-apply rebase-merge sequencer; do path=$$(/usr/bin/git rev-parse --git-path "$$s"); test ! -e "$$path"; done; status=$$(/usr/bin/git --no-optional-locks status --porcelain=v1); test -z "$$status"'
+ExecStart=/usr/bin/git pull --ff-only --no-rebase origin secondBrain

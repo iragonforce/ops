@@ -1,0 +1,11 @@
+[Unit]
+Description=Check the Obsidian vault for Git updates every two minutes
+
+[Timer]
+OnBootSec=45s
+OnUnitInactiveSec=2min
+AccuracySec=5s
+Unit=obsidian-vault-pull.service
+
+[Install]
+WantedBy=timers.target
