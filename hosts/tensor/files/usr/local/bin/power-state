@@ -1,0 +1,75 @@
+#!/bin/bash
+# Read or change the desktop power modes and publish their system-wide values.
+set -euo pipefail
+
+home=/home/iragonforce
+owner=1000
+standby=/run/user/1000/tensor-visual-standby.json
+caffeinate=$home/.local/state/tensor-caffeinate/lock-only
+state=/run/power-state/env
+
+usage() {
+    cat <<'EOF'
+Usage: power-state
+       power-state get {HIBERNATE|CAFFEINATE}
+       power-state set {HIBERNATE|CAFFEINATE}={0|1}
+
+Read or change desktop power modes. See power-state(1).
+EOF
+}
+
+read_state() {
+    if (( EUID == owner || EUID == 0 )); then
+        HIBERNATE=0 CAFFEINATE=0
+        # Keep reporting 1 while entry or recovery still needs attention.
+        if [[ -f "$standby" ]]; then HIBERNATE=1; fi
+        if [[ -f "$caffeinate" ]]; then CAFFEINATE=1; fi
+    else
+        local -a values=()
+        if [[ -f "$state" ]] && mapfile -tn 2 values < "$state" \
+            && [[ ${values[0]-} =~ ^HIBERNATE=([01])$ ]]; then
+            HIBERNATE=${BASH_REMATCH[1]}
+            if [[ ${values[1]-} =~ ^CAFFEINATE=([01])$ ]]; then
+                CAFFEINATE=${BASH_REMATCH[1]}
+                return
+            fi
+        fi
+        printf 'Power state unavailable; check power-state.path and power-state.service\n' >&2
+        return 1
+    fi
+}
+
+print_state() {
+    printf 'HIBERNATE=%s\nCAFFEINATE=%s\n' "$HIBERNATE" "$CAFFEINATE"
+}
+
+require_owner() {
+    if (( EUID != owner )); then
+        printf 'Only the desktop user can change or publish power state\n' >&2
+        exit 1
+    fi
+}
+
+case "$#:${1-}:${2-}" in
+    0::) read_state; print_state ;;
+    1:--help:) usage ;;
+    2:get:HIBERNATE|2:get:CAFFEINATE) read_state; printf '%s\n' "${!2}" ;;
+    2:set:HIBERNATE=[01]|2:set:CAFFEINATE=[01])
+        require_owner
+        case "$2" in
+            HIBERNATE=1) exec "$home/.local/bin/hibernate" enter ;;
+            HIBERNATE=0) exec "$home/.local/bin/hibernate" resume ;;
+            CAFFEINATE=1) exec "$home/.local/bin/caffeinate" on ;;
+            CAFFEINATE=0) exec "$home/.local/bin/caffeinate" off ;;
+        esac ;;
+    1:--publish:)
+        require_owner
+        read_state
+        tmp=$(mktemp "${state}.XXXXXX")
+        trap 'rm -f -- "$tmp"' EXIT
+        print_state > "$tmp"
+        chmod 0644 "$tmp"
+        mv -T -- "$tmp" "$state"
+        ;;
+    *) usage >&2; exit 2 ;;
+esac

@@ -6,7 +6,8 @@ desktop.py \- Control the configured desktop/display state through the existing 
 [arguments]
 .SH DESCRIPTION
 Control the configured desktop/display state through the existing tensor-control implementation.
-Established names and consumer paths are preserved. No hardware or service action was executed for documentation verification.
+The wake-if-off action requests DPMS on only if a configured output reports
+DPMS off. Unlike on, it does not restart bars or reposition btop.
 .SH INTERFACE
 .SS /home/iragonforce/.local/share/tensor-control/desktop.py
 Source: hosts/tensor/files/.local/share/tensor-control/desktop.py

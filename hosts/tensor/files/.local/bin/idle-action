@@ -12,7 +12,8 @@ OPS_USAGE_TEXT
 fi
 set -euo pipefail
 
-if [[ -f "$HOME/.local/state/tensor-caffeinate/lock-only" ]]; then
+caffeinate=$(/usr/local/bin/power-state get CAFFEINATE)
+if [[ "$caffeinate" == 1 ]]; then
   exec "$HOME/.config/hypr/scripts/lock-manual.sh"
 elif pidof hyprlock >/dev/null 2>&1; then
   # Workaround: Hyprlock can crash across DPMS power cycles.

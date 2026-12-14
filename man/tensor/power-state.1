@@ -1,0 +1,42 @@
+.TH POWER-STATE 1 "2026-12-14" "Homelab ops"
+.SH NAME
+power-state \- inspect or change desktop power modes
+.SH SYNOPSIS
+.B power-state
+.br
+.B power-state get
+.IR HIBERNATE | CAFFEINATE
+.br
+.B power-state set
+.IR HIBERNATE=0 | HIBERNATE=1 | CAFFEINATE=0 | CAFFEINATE=1
+.SH DESCRIPTION
+Print two shell-compatible assignments, or print the single value requested
+with
+.BR get .
+.B HIBERNATE=1
+means the visual standby marker is present, including entry and incomplete
+recovery; use
+.B hibernate status
+for detail. This is not kernel hibernation and does not establish that any
+particular display is off.
+.B CAFFEINATE=1
+means automatic idle uses lock-only instead of visual standby; it does not
+block an explicit standby request. The modes can be set independently.
+.PP
+The desktop account can use
+.B set
+with one assignment to invoke the corresponding existing command. Setting
+an environment variable in a shell alone does not change the machine.
+.SH FILES
+.TP
+.I /run/power-state/env
+System-wide read-only view for other accounts; published atomically at boot
+and after marker changes. Do not edit this desktop-user-owned file or source
+it as root. Use the command to read validated values.
+.SH DEPENDENCIES
+Bash, coreutils, the systemd system manager for publication, and the existing
+hibernate and caffeinate commands for mode changes.
+.SH SEE ALSO
+.BR caffeinate (1),
+.BR hibernate (1),
+.BR systemd.path (5)

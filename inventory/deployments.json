@@ -5332,15 +5332,15 @@
       "host": "tensor",
       "target": "/home/iragonforce/.local/bin/tensor-idle-action",
       "source": "hosts/tensor/files/.local/bin/idle-action",
-      "baseline_sha256": "2860ab4b8ef93668dfbdcd5f6d08b567e1235817a655f65e1aa80f7d0e0604c8",
+      "baseline_sha256": "fee42f952ee386d22c85d667f279d08b7c1f18ed5f40a49d298a1cd26c5cef31",
       "mode": 493,
       "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Dispatch the configured idle action while respecting the desktop media state.",
       "group": "scripts",
       "help_added": true,
-      "deployed_sha256": "fee42f952ee386d22c85d667f279d08b7c1f18ed5f40a49d298a1cd26c5cef31",
-      "verified_at": "2026-11-06"
+      "deployed_sha256": "b1062813ea88fa6ba17e477d425b8a01c50e7d2f1efb647d36a4a8017d020dab",
+      "verified_at": "2026-12-14"
     },
     {
       "host": "tensor",
@@ -5360,15 +5360,15 @@
       "host": "tensor",
       "target": "/home/iragonforce/.local/bin/tensor-standby-key",
       "source": "hosts/tensor/files/.local/bin/standby-key",
-      "baseline_sha256": "8a6020dc9aeb0cc324faa4939d84247f2d1561a9a194ec79f50b85283cc6ce1c",
+      "baseline_sha256": "1b07a7673441d8693a2169c59def26ecd7d44636b826d80a03ef7ed8839c2d6b",
       "mode": 493,
       "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Serialize the visual-standby shortcut so repeated keypresses do not race.",
       "group": "scripts",
       "help_added": true,
-      "deployed_sha256": "1b07a7673441d8693a2169c59def26ecd7d44636b826d80a03ef7ed8839c2d6b",
-      "verified_at": "2026-11-06"
+      "deployed_sha256": "8e93b7c8655a04acb112eac090b503d6d4b0f02e961fec0d951f1e3c58b34702",
+      "verified_at": "2026-12-14"
     },
     {
       "host": "tensor",
@@ -10371,15 +10371,15 @@
       "host": "tensor",
       "target": "/home/iragonforce/.local/share/tensor-control/desktop.py",
       "source": "hosts/tensor/files/.local/share/tensor-control/desktop.py",
-      "baseline_sha256": "9c772863bc2496020f2f4d573e709d918a2db943cb33044ec9118501a549284f",
+      "baseline_sha256": "84b48c03e7633ca6666b2cd5a27703f9b8e3d2bddfc73a9cf40071c34c9f2230",
       "mode": 493,
       "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Control the configured desktop/display state through the existing tensor-control implementation.",
       "group": "scripts-extra",
       "help_added": true,
-      "deployed_sha256": "84b48c03e7633ca6666b2cd5a27703f9b8e3d2bddfc73a9cf40071c34c9f2230",
-      "verified_at": "2026-11-06"
+      "deployed_sha256": "1708b871e6f7d502d60e7a6998eeebba67645ec90ee3e2b1e927265c4b9248e9",
+      "verified_at": "2026-12-14"
     },
     {
       "host": "tensor",
@@ -12085,14 +12085,14 @@
       "host": "tensor",
       "target": "/home/iragonforce/.local/share/man/man1/tensor-standby-key.1",
       "source": "man/tensor/tensor-standby-key.1",
-      "baseline_sha256": null,
+      "baseline_sha256": "7a99e460f432ab02d96da18f4ade3ef8c681a207bdb17ba5e9019367c816393d",
       "allow_create": true,
       "mode": 420,
       "group": "manuals",
       "purpose": "Manual for the retained host utility",
-      "deployed_sha256": "7a99e460f432ab02d96da18f4ade3ef8c681a207bdb17ba5e9019367c816393d",
+      "deployed_sha256": "1bae18d2a67f65733056584da53fd90690197dfecc8911a5fe541e5b982cbfae",
       "deployed": true,
-      "verified_at": "2026-11-06"
+      "verified_at": "2026-12-14"
     },
     {
       "host": "tensor",
@@ -13008,14 +13008,14 @@
       "host": "tensor",
       "target": "/home/iragonforce/.local/share/man/man1/desktop.py.1",
       "source": "man/tensor/desktop.py.1",
-      "baseline_sha256": null,
+      "baseline_sha256": "1e7e5b7b2feb89d6301b10a8c0c50ce35b47e75aa36fd136ae9a5ddf977013ac",
       "allow_create": true,
       "mode": 420,
       "group": "manuals",
       "purpose": "Manual for a retained integration helper",
       "deployed": true,
-      "deployed_sha256": "1e7e5b7b2feb89d6301b10a8c0c50ce35b47e75aa36fd136ae9a5ddf977013ac",
-      "verified_at": "2026-11-06"
+      "deployed_sha256": "25bda3474d70f6cbaddb12f3bb2994d33b2a7e8e188099f37dcb84d62a4a4d65",
+      "verified_at": "2026-12-14"
     },
     {
       "host": "tensor",
@@ -14712,6 +14712,58 @@
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "deployed_sha256": "e1f00a4f98c0e9df57c3053a175a0085d34f943467d7294ef49ba792be996a08",
       "verified_at": "2026-12-07"
+    },
+    {
+      "host": "tensor",
+      "target": "/usr/local/bin/power-state",
+      "source": "hosts/tensor/files/usr/local/bin/power-state",
+      "baseline_sha256": null,
+      "allow_create": true,
+      "mode": 493,
+      "uid": 0,
+      "gid": 0,
+      "deployed": true,
+      "deployed_sha256": "9787211d70672b6d12fa42a9e331d310b1ef982d85a8668899f4901358321d30",
+      "verified_at": "2026-12-14"
+    },
+    {
+      "host": "tensor",
+      "target": "/etc/systemd/system/power-state.path",
+      "source": "hosts/tensor/files/etc/systemd/system/power-state.path",
+      "baseline_sha256": null,
+      "allow_create": true,
+      "mode": 420,
+      "uid": 0,
+      "gid": 0,
+      "deployed": true,
+      "deployed_sha256": "e909be9df86ad88db95a85f466ea0ab7bcf31ac48a43c0b4b4f932aa66e0e63d",
+      "verified_at": "2026-12-14"
+    },
+    {
+      "host": "tensor",
+      "target": "/etc/systemd/system/power-state.service",
+      "source": "hosts/tensor/files/etc/systemd/system/power-state.service",
+      "baseline_sha256": null,
+      "allow_create": true,
+      "mode": 420,
+      "uid": 0,
+      "gid": 0,
+      "deployed": true,
+      "deployed_sha256": "a14c1c810203429fe4da41c2b459509a9252957e1fb7db603c7c6cef834cbbfc",
+      "verified_at": "2026-12-14"
+    },
+    {
+      "host": "tensor",
+      "target": "/usr/local/share/man/man1/power-state.1",
+      "source": "man/tensor/power-state.1",
+      "baseline_sha256": null,
+      "allow_create": true,
+      "mode": 420,
+      "uid": 0,
+      "gid": 0,
+      "deployed": true,
+      "deployed_sha256": "ac8b519852d9f8043b5241a5569d2828abd7a212728d637011022eddc974a08a",
+      "verified_at": "2026-12-14"
     }
   ],
   "excluded": [

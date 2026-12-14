@@ -41,6 +41,12 @@ Sonoff = Zigbee2MQTT; Nordic = Thread/OTBR; ZBT-1 = spare. Do not share a radio 
 ## Tensor and terminals
 
 `hibernate` puts Tensor in visual standby while leaving SSH and networking available.
+Run `power-state` for the live `HIBERNATE` and `CAFFEINATE` values, or
+`power-state set CAFFEINATE=1` to select lock-only idle. Other accounts can
+read the system-wide `/run/power-state/env` view. `HIBERNATE=1` includes
+incomplete standby recovery; check `hibernate status` for detail. DPMS is
+separate: Ctrl+L also asks Hyprland to wake outputs that report DPMS off
+when no standby marker is present. It does not unlock the session.
 The GPU FIFO may reclaim owner-approved desktop GPU allocations on every IDLE
 admission. The controller lock and standby epoch guard each destructive action.
 An ACTIVE workload keeps exclusive ownership through completion. Desktop

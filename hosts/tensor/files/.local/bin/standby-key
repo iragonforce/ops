@@ -14,9 +14,11 @@ set -euo pipefail
 # Serialize shortcuts so a repeated Super+L cannot lock during restoration.
 exec 9>/run/user/1000/tensor-standby-key.lock
 flock -n 9 || exit 0
-if [[ -f /run/user/1000/tensor-visual-standby.json ]]; then
+hibernate=$(/usr/local/bin/power-state get HIBERNATE)
+if [[ "$hibernate" == 1 ]]; then
     exec /home/iragonforce/.local/bin/hibernate resume
 fi
 if [[ "${1:-ctrl}" == super ]]; then
     exec /home/iragonforce/.config/hypr/scripts/lock-manual.sh
 fi
+exec /usr/bin/python3 /home/iragonforce/.local/share/tensor-control/desktop.py wake-if-off

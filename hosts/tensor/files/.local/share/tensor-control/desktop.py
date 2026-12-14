@@ -55,6 +55,11 @@ def wake():
         monitors=json.loads(hypr('-j','monitors'))
         if all(m.get('dpmsStatus') for m in monitors):break
         time.sleep(.1)
+def wake_if_off():
+    # Ctrl+L remains non-consuming; leave an already-awake desktop untouched.
+    monitors = json.loads(hypr('-j', 'monitors'))
+    if any(m.get('dpmsStatus') is False for m in monitors):
+        wake()
 def bars():
     try:
         subprocess.run(['systemctl','--user','restart','workspace-strip.service'],env=E,check=True,timeout=5)
@@ -86,7 +91,8 @@ if __name__=='__main__':
     action=sys.argv[1] if len(sys.argv)>1 else 'btop'
     if action=='btop':btop()
     elif action=='on':wake();bars();btop()
+    elif action=='wake-if-off':wake_if_off()
     elif action=='bars':bars()
     elif action=='repair-display':reset_secondary();btop()
     elif action=='off':dispatch('hl.dsp.dpms({action="off"})')
-    else:raise SystemExit('Use btop, on, or off')
+    else:raise SystemExit('Use btop, on, wake-if-off, bars, repair-display, or off')

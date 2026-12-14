@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch desktop power modes
+
+[Path]
+PathChanged=/run/user/1000/tensor-visual-standby.json
+PathChanged=/home/iragonforce/.local/state/tensor-caffeinate/lock-only
+
+[Install]
+WantedBy=paths.target

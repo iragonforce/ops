@@ -1,0 +1,17 @@
+[Unit]
+Description=Publish desktop power state
+RequiresMountsFor=/home/iragonforce
+
+[Service]
+Type=oneshot
+User=iragonforce
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+RuntimeDirectory=power-state
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+ExecStart=/usr/local/bin/power-state --publish
+
+[Install]
+WantedBy=multi-user.target
