@@ -7,6 +7,8 @@ owner=1000
 standby=/run/user/1000/tensor-visual-standby.json
 caffeinate=$home/.local/state/tensor-caffeinate/lock-only
 state=/run/power-state/env
+notice_state=/run/power-state/notice-state
+runtime=/run/user/$owner
 
 usage() {
     cat <<'EOF'
@@ -44,6 +46,58 @@ print_state() {
     printf 'HIBERNATE=%s\nCAFFEINATE=%s\n' "$HIBERNATE" "$CAFFEINATE"
 }
 
+write_atomic() (
+    local path=$1 value=$2 mode=$3 tmp
+    tmp=$(mktemp "${path}.XXXXXX") || exit 1
+    trap 'rm -f -- "$tmp"' EXIT
+    printf '%s\n' "$value" > "$tmp" && chmod "$mode" "$tmp" && mv -T -- "$tmp" "$path"
+)
+
+power_log() {
+    /usr/bin/logger -t power-state -- "$1" || :
+}
+
+desktop_notice() {
+    local mode=$1 title=$2 message=$3 id address="unix:path=$runtime/bus"
+    # Do not start a notification server on a headless or logged-out session.
+    if [[ ! -S "$runtime/bus" ]] || [[ $(/usr/bin/timeout 1 /usr/bin/busctl \
+          --address="$address" call org.freedesktop.DBus /org/freedesktop/DBus \
+          org.freedesktop.DBus NameHasOwner s org.freedesktop.Notifications 2>/dev/null) != 'b true' ]]; then
+        power_log "event=notification mode=$mode result=skipped reason=no-notification-server"
+    elif id=$(XDG_RUNTIME_DIR="$runtime" DBUS_SESSION_BUS_ADDRESS="$address" \
+          /usr/bin/timeout 3 /usr/bin/notify-send --app-name='Power State' \
+          --urgency=normal --print-id "$title" "$message" 2>/dev/null) && [[ $id =~ ^[1-9][0-9]*$ ]]; then
+        power_log "event=notification mode=$mode result=sent id=$id"
+    else
+        power_log "event=notification mode=$mode result=failed"
+    fi
+}
+
+notify_transitions() {
+    local phase=$1 previous='' ready=0 current
+    if [[ -f "$notice_state" ]]; then previous=$(<"$notice_state"); fi
+    case "$phase" in
+        standby) ready=1 ;;
+        awake|entering|recovering) ;;
+        # A transient read during marker replacement is not a new transition.
+        *) if [[ $previous =~ ^[01][01]$ ]]; then ready=${previous:0:1}; fi ;;
+    esac
+    current=$ready$CAFFEINATE
+    [[ "$previous" != "$current" ]] || return 0
+    # Record the transition first, so repeated path activations don't spam.
+    if ! write_atomic "$notice_state" "$current" 0600; then
+        power_log 'event=notification result=skipped reason=state-write-failed'
+        return 0
+    fi
+    [[ $previous =~ ^[01][01]$ ]] || return 0  # Initial observation is not entry.
+    if [[ $ready == 1 && ${previous:0:1} == 0 ]]; then
+        desktop_notice HIBERNATE 'Visual standby active' 'Visual standby is on. Press Ctrl+L to resume.'
+    fi
+    if [[ $CAFFEINATE == 1 && ${previous:1:1} == 0 ]]; then
+        desktop_notice CAFFEINATE 'Caffeinate enabled' 'Automatic idle now locks the screen without entering visual standby.'
+    fi
+}
+
 require_owner() {
     if (( EUID != owner )); then
         printf 'Only the desktop user can change or publish power state\n' >&2
@@ -70,25 +124,20 @@ case "$#:${1-}:${2-}" in
     1:--publish:)
         require_owner
         read_state
-        tmp=$(mktemp "${state}.XXXXXX")
-        trap 'rm -f -- "$tmp"' EXIT
-        print_state > "$tmp"
-        chmod 0644 "$tmp"
-        mv -T -- "$tmp" "$state"
+        write_atomic "$state" "$(print_state)" 0644
         phase=awake
         if (( HIBERNATE )); then
             if marker=$(cat -- "$standby" 2>/dev/null); then
                 case "$marker" in
                     entering|standby|recovering) phase=$marker ;;
-                    '') phase=standby ;;
                     *) phase=unknown ;;
                 esac
             else
                 phase=changed-during-publish
             fi
         fi
-        /usr/bin/logger -t power-state -- \
-            "event=state HIBERNATE=$HIBERNATE CAFFEINATE=$CAFFEINATE phase=$phase" || :
+        power_log "event=state HIBERNATE=$HIBERNATE CAFFEINATE=$CAFFEINATE phase=$phase"
+        notify_transitions "$phase"
         ;;
     *) usage >&2; exit 2 ;;
 esac

@@ -49,12 +49,18 @@ separate: Ctrl+L also asks Hyprland to wake outputs that report DPMS off
 when no standby marker is present. It does not unlock the session.
 The shortcut's command is `standby-key`; run `power-state logs --follow`
 to correlate wake requests and DPMS results with Hypridle and hyprmoncfgd.
+The existing publisher sends a SwayNC notification when caffeinate turns on
+or visual standby fully enters. Check notification history after waking;
+the standby notice can arrive while the outputs are already off.
 An already running Hyprlock still suppresses automatic visual standby.
 The GPU FIFO may reclaim owner-approved desktop GPU allocations on every IDLE
 admission. The controller lock and standby epoch guard each destructive action.
 An ACTIVE workload keeps exclusive ownership through completion. Desktop
 resume prevents further reclamation and new admissions. See the
 [Tensor scheduler deployment](../changes/2026-12-07-tensor-three-state-gpu-scheduler.md).
+Wallpaper Engine can lose its Wayland layer during a monitor reconnect while
+its process stays alive. A running renderer is not proof of a mapped layer;
+see the [verified diagnosis](../changes/2026-12-14-power-notifications-and-wallpaper.md).
 Keep AIO cooling and the Off curve's 75°C safety ramp. The portrait
 AMD-connected 4K display still needs physical validation of the staged
 cross-GPU workaround after a fresh Hyprland session.

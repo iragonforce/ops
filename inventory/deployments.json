@@ -14718,13 +14718,13 @@
       "host": "tensor",
       "target": "/usr/local/bin/power-state",
       "source": "hosts/tensor/files/usr/local/bin/power-state",
-      "baseline_sha256": "9787211d70672b6d12fa42a9e331d310b1ef982d85a8668899f4901358321d30",
+      "baseline_sha256": "e26eec014665307e4c0465224c03f95410db0310a141e3cf6b1b6e669d55d7b1",
       "allow_create": true,
       "mode": 493,
       "uid": 0,
       "gid": 0,
       "deployed": true,
-      "deployed_sha256": "e26eec014665307e4c0465224c03f95410db0310a141e3cf6b1b6e669d55d7b1",
+      "deployed_sha256": "4b7a9f65db92980c3c07e5f16bd358a17b3393f2e0e03406ffbd9a589f67066b",
       "verified_at": "2026-12-14"
     },
     {
@@ -14757,13 +14757,13 @@
       "host": "tensor",
       "target": "/usr/local/share/man/man1/power-state.1",
       "source": "man/tensor/power-state.1",
-      "baseline_sha256": "ac8b519852d9f8043b5241a5569d2828abd7a212728d637011022eddc974a08a",
+      "baseline_sha256": "162a4ee5d64896ceae960f0ad2ecae849fd83281c9255bb90f74752aa0484262",
       "allow_create": true,
       "mode": 420,
       "uid": 0,
       "gid": 0,
       "deployed": true,
-      "deployed_sha256": "162a4ee5d64896ceae960f0ad2ecae849fd83281c9255bb90f74752aa0484262",
+      "deployed_sha256": "82c9090951c6f68f40f3b47bcc6e199205d3f5ca12395712f9c2c62e1172568a",
       "verified_at": "2026-12-14"
     }
   ],

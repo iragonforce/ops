@@ -42,6 +42,11 @@ with the identifiers
 .BR hypridle ,
 and
 .BR hyprmoncfgd .
+.PP
+On entry to caffeinate or completed visual standby, the publisher sends
+one desktop notification to the existing notification server, if available.
+Visual standby can switch the displays off before the popup is visible;
+check SwayNC history after wake. A notification failure does not affect state.
 .SH FILES
 .TP
 .I /run/power-state/env
@@ -51,7 +56,8 @@ it as root. Use the command to read validated values.
 .SH DEPENDENCIES
 Bash, coreutils, util-linux logger, systemd/journald, and the existing
 hibernate and caffeinate commands for mode changes. Journal visibility depends
-on the caller's existing journal permissions.
+on the caller's existing journal permissions. Desktop notices use libnotify's
+notify-send and the systemd busctl utility.
 .SH SEE ALSO
 .BR caffeinate (1),
 .BR hibernate (1),
