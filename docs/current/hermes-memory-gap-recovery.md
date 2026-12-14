@@ -2,6 +2,15 @@
 
 ## Decide whether to write
 
+The Nexus coordinator applies this workflow to general questions about Nexus,
+Tensor and Qubit, not just changes to the Ops repository. For host-specific
+how-to, configuration, troubleshooting and shared workflows, include the host
+names and topic in the first lookup and use `iragonforce/ops` when no separate
+project owns the answer. Put new durable public-safe host findings in Ops
+`docs/current/`; a registered project's own repository still owns its findings
+even when its software runs on one of the three hosts. Check volatile live
+state on the target when needed, but do not backfill one-off readings.
+
 | Lookup and fallback outcome | Action |
 | --- | --- |
 | Covered: current evidence answers the material question in the right scope. | No memory write. Verify live state separately if needed. |
