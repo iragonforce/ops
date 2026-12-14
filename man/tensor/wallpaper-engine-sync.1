@@ -6,6 +6,10 @@ wallpaper-engine-sync \- Synchronize the configured Wallpaper Engine assets and 
 [arguments]
 .SH DESCRIPTION
 Synchronize the configured Wallpaper Engine assets and selection.
+After display wake, a live renderer with no Wayland layer on its awake output
+is replaced after two observations. Healthy outputs are left alone. Failed
+recovery attempts are bounded by a retry delay. No recovery launch is made
+while a visual-standby marker is present or the output is DPMS-off.
 Established names and consumer paths are preserved. No hardware or service action was executed for documentation verification.
 .SH INTERFACE
 .SS /home/iragonforce/.local/bin/wallpaper-engine-sync

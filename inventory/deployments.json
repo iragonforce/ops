@@ -5599,15 +5599,15 @@
       "host": "tensor",
       "target": "/home/iragonforce/.local/bin/wallpaper-engine-sync",
       "source": "hosts/tensor/files/.local/bin/wallpaper-engine-sync",
-      "baseline_sha256": "0ffbe9f50f31823f767103a15f2fb8b30fbac75d42fb5818a5710ae050b1cccf",
+      "baseline_sha256": "7087c6baea2c4099519456fe506dfaeb7dfc418543c5fe352e992741bd341db6",
       "mode": 493,
       "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Synchronize the configured Wallpaper Engine assets and selection.",
       "group": "scripts",
       "help_added": true,
-      "deployed_sha256": "7087c6baea2c4099519456fe506dfaeb7dfc418543c5fe352e992741bd341db6",
-      "verified_at": "2026-12-04"
+      "deployed_sha256": "593cb2a68ccb0d1369e9ba59db8dc7ce8d8e9e8e3e984a926072834a12f51010",
+      "verified_at": "2026-12-14"
     },
     {
       "host": "tensor",
@@ -12164,14 +12164,14 @@
       "host": "tensor",
       "target": "/home/iragonforce/.local/share/man/man1/wallpaper-engine-sync.1",
       "source": "man/tensor/wallpaper-engine-sync.1",
-      "baseline_sha256": null,
+      "baseline_sha256": "57d084ecc651e28c5d179ba3a3c4641fb8e465f11dff30c15c808bf07d16f3b2",
       "allow_create": true,
       "mode": 420,
       "group": "manuals",
       "purpose": "Manual for the retained host utility",
-      "deployed_sha256": "57d084ecc651e28c5d179ba3a3c4641fb8e465f11dff30c15c808bf07d16f3b2",
+      "deployed_sha256": "dd94d70ae04f831502e6c8f2cc721cd7544a69b1432844fb9aee78dafb65ca93",
       "deployed": true,
-      "verified_at": "2026-11-06"
+      "verified_at": "2026-12-14"
     },
     {
       "host": "tensor",

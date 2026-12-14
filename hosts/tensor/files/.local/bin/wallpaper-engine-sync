@@ -19,9 +19,13 @@ HOME = Path.home()
 SETTINGS = HOME / '.config/wallpaper-engine-sync.json'
 STATE = HOME / '.local/state/wallpaper-engine-sync'
 STATE.mkdir(parents=True, exist_ok=True)
+STANDBY = Path(f'/run/user/{os.getuid()}/tensor-visual-standby.json')
+REPAIR_DELAY = 30
 children = {}
 rejected = {}
 fallback_failed = {}
+missing_layers = set()
+repair_after = {}
 last_good_file = STATE / 'last-good.json'
 try:
     last_good = json.loads(last_good_file.read_text())
@@ -117,8 +121,20 @@ def choices(settings, config, connected):
     return result
 
 
-def launch(output, args):
+def hypr_outputs(kind):
+    return json.loads(subprocess.check_output(['hyprctl', kind, '-j'], text=True, timeout=3))
+
+
+def has_layer(layers, output, pid):
+    return any(layer.get('pid') == pid
+               for level in layers.get(output, {}).get('levels', {}).values()
+               for layer in level)
+
+
+def launch(output, args, *, repair=False):
     """Keep the current wallpaper until its replacement maps a Wayland surface."""
+    if not running or STANDBY.exists():
+        return None
     folder = Path(args[args.index('--bg') + 1])
     project = json.loads((folder / 'project.json').read_text())
     candidate_log = STATE / f'{output}.candidate.log'
@@ -130,19 +146,17 @@ def launch(output, args):
     process = subprocess.Popen(args, stdout=logfile, stderr=logfile, env=env)
     ready = False
     deadline = time.monotonic() + 5
-    while running and time.monotonic() < deadline and process.poll() is None:
+    while running and not STANDBY.exists() and time.monotonic() < deadline and process.poll() is None:
         time.sleep(.5)
         try:
-            layers = json.loads(subprocess.check_output(['hyprctl', 'layers', '-j'], text=True, timeout=3))
-            ready = any(layer.get('pid') == process.pid
-                        for level in layers.get(output, {}).get('levels', {}).values()
-                        for layer in level)
+            ready = has_layer(hypr_outputs('layers'), output, process.pid)
         except (OSError, ValueError, subprocess.SubprocessError):
             pass
         # Give initialization time to report shader/project failures too.
         if ready and deadline - time.monotonic() < 3:
             break
-    if not ready or process.poll() is not None:
+    interrupted = not running or STANDBY.exists()
+    if interrupted or not ready or process.poll() is not None:
         if process.poll() is None:
             process.terminate()
             try:
@@ -151,6 +165,11 @@ def launch(output, args):
                 process.kill()
                 process.wait()
         logfile.close()
+        if interrupted:
+            return None
+        if repair:
+            log(f'Wallpaper layer recovery deferred on {output}; retrying after {REPAIR_DELAY}s')
+            return None
         detail = candidate_log.read_text(errors='replace').splitlines()
         log(f'Could not load {project.get("title", folder.name)} on {output}; keeping previous wallpaper. '
             + (detail[-1][:300] if detail else 'No output surface.'))
@@ -168,6 +187,72 @@ def launch(output, args):
     return item
 
 
+def repair_layer(output, args, old, layers):
+    """Only replace a live renderer after two awake samples lack its layer."""
+    if has_layer(layers, output, old['process'].pid):
+        missing_layers.discard(output)
+        repair_after.pop(output, None)
+        return
+    if output not in missing_layers:
+        missing_layers.add(output)
+        return
+    if STANDBY.exists() or time.monotonic() < repair_after.get(output, 0):
+        return
+    repair_after[output] = time.monotonic() + REPAIR_DELAY
+    log(f'Wallpaper layer missing on {output} (PID {old["process"].pid}); replacing renderer')
+    if launch(output, args, repair=True):
+        missing_layers.discard(output)
+        repair_after.pop(output, None)
+
+
+def reconcile(settings, config, monitors):
+    awake = {m['name'] for m in monitors if m.get('dpmsStatus') and not m.get('disabled')}
+    missing_layers.intersection_update(awake)
+    if STANDBY.exists() or not awake:
+        missing_layers.clear()
+        return
+    desired = choices(settings, config, {m['name'] for m in monitors})
+    # Failed IPC is not evidence that a renderer lost its layer.
+    layers = hypr_outputs('layers')
+    if not isinstance(layers, dict):
+        raise ValueError('Unexpected Hyprland layers reply')
+    for output in set(children) - set(desired):
+        stop(output)
+        missing_layers.discard(output)
+        repair_after.pop(output, None)
+    for output, args in desired.items():
+        if STANDBY.exists():
+            missing_layers.clear()
+            return
+        if output not in awake:
+            continue
+        old = children.get(output)
+        if old and old['process'].poll() is None:
+            if old['args'] == args or rejected.get(output) == args:
+                repair_layer(output, old['args'], old, layers)
+                continue
+        missing_layers.discard(output)
+        repair_after.pop(output, None)
+        if rejected.get(output) != args:
+            if launch(output, args):
+                rejected.pop(output, None)
+                continue
+            if not running or STANDBY.exists():
+                return
+            rejected[output] = args
+        old = children.get(output)
+        if not old or old['process'].poll() is not None:
+            fallback = last_good.get(output)
+            if not fallback or fallback == args:
+                empty = {'steamuser': {'general': {'wallpaperconfig': {}}, 'wproperties': {}}}
+                fallback = choices(settings, empty, {output}).get(output)
+            if fallback and fallback != args:
+                attempt = (args, fallback)
+                if fallback_failed.get(output) != attempt:
+                    if not launch(output, fallback):
+                        fallback_failed[output] = attempt
+
+
 def main():
     lock = (STATE / 'lock').open('w')
     try:
@@ -181,35 +266,15 @@ def main():
     try:
         while running:
             try:
-                settings = json.loads(SETTINGS.read_text())
-                config = json.loads(Path(settings['config']).read_text())
-                monitors = json.loads(subprocess.check_output(
-                    ['hyprctl', 'monitors', '-j'], text=True, timeout=5))
-                desired = choices(settings, config, {m['name'] for m in monitors})
-                for output in set(children) - set(desired):
-                    stop(output)
-                for output, args in desired.items():
-                    old = children.get(output)
-                    if old and old['args'] == args and old['process'].poll() is None:
-                        continue
-                    if rejected.get(output) != args:
-                        if launch(output, args):
-                            rejected.pop(output, None)
-                            continue
-                        rejected[output] = args
-                    old = children.get(output)
-                    if not old or old['process'].poll() is not None:
-                        fallback = last_good.get(output)
-                        if not fallback or fallback == args:
-                            empty = {'steamuser': {'general': {'wallpaperconfig': {}}, 'wproperties': {}}}
-                            fallback = choices(settings, empty, {output}).get(output)
-                        if fallback and fallback != args:
-                            attempt = (args, fallback)
-                            if fallback_failed.get(output) != attempt:
-                                if not launch(output, fallback):
-                                    fallback_failed[output] = attempt
+                if STANDBY.exists():
+                    missing_layers.clear()
+                else:
+                    settings = json.loads(SETTINGS.read_text())
+                    config = json.loads(Path(settings['config']).read_text())
+                    reconcile(settings, config, hypr_outputs('monitors'))
                 last_error = None
             except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+                missing_layers.clear()
                 message = str(exc)
                 if message != last_error:
                     log(message)

@@ -59,8 +59,10 @@ An ACTIVE workload keeps exclusive ownership through completion. Desktop
 resume prevents further reclamation and new admissions. See the
 [Tensor scheduler deployment](../changes/2026-12-07-tensor-three-state-gpu-scheduler.md).
 Wallpaper Engine can lose its Wayland layer during a monitor reconnect while
-its process stays alive. A running renderer is not proof of a mapped layer;
-see the [verified diagnosis](../changes/2026-12-14-power-notifications-and-wallpaper.md).
+its process stays alive. After Ctrl+L wakes an output, the wallpaper supervisor
+replaces a live renderer only if its layer is still missing on two awake
+samples. Inspect `journalctl --user -u wallpaper-engine-sync.service -b`.
+See the [wake recovery record](../changes/2026-12-14-wallpaper-wake-recovery.md).
 Keep AIO cooling and the Off curve's 75°C safety ramp. The portrait
 AMD-connected 4K display still needs physical validation of the staged
 cross-GPU workaround after a fresh Hyprland session.

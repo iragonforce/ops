@@ -5,6 +5,7 @@ import importlib.util
 from pathlib import Path
 import subprocess
 import tempfile
+from typing import Any
 import unittest
 from unittest.mock import Mock, patch
 
@@ -18,9 +19,11 @@ class WallpaperShutdownTest(unittest.TestCase):
         home = self.enterContext(tempfile.TemporaryDirectory())
         loader = importlib.machinery.SourceFileLoader('wallpaper_shutdown_fixture', str(SOURCE))
         spec = importlib.util.spec_from_loader(loader.name, loader)
-        self.supervisor = importlib.util.module_from_spec(spec)
+        assert spec is not None
+        self.supervisor: Any = importlib.util.module_from_spec(spec)
         with patch.object(Path, 'home', return_value=Path(home)):
             loader.exec_module(self.supervisor)
+        self.supervisor.STANDBY = Path(home) / 'standby'
 
     def test_shutdown_signals_both_renderers_before_waiting_on_one_deadline(self):
         actions = []
@@ -48,3 +51,45 @@ class WallpaperShutdownTest(unittest.TestCase):
             ('wait', 2, 0), ('kill', 2), ('wait', 2, None), ('close', 2),
         ])
         self.assertEqual(self.supervisor.children, {})
+
+    def test_wake_repairs_only_awake_renderer_missing_its_layer(self):
+        sync = self.supervisor
+        outputs = [{'name': 'DP-3', 'dpmsStatus': True},
+                   {'name': 'DP-5', 'dpmsStatus': True}]
+        selections = {'DP-3': ['three'], 'DP-5': ['five']}
+        sync.children = {name: {'args': args, 'process': Mock(pid=pid, poll=Mock(return_value=None))}
+                         for pid, (name, args) in enumerate(selections.items(), start=1)}
+        layers = {'DP-3': {'levels': {'0': [{'pid': 1}]}}}
+        with (patch.object(sync, 'choices', return_value=selections),
+              patch.object(sync, 'hypr_outputs', return_value=layers) as ipc,
+              patch.object(sync, 'launch', return_value=None) as launch,
+              patch.object(sync.time, 'monotonic', return_value=100)):
+            sync.STANDBY.touch()
+            sync.reconcile({}, {}, outputs)
+            ipc.assert_not_called()
+            sync.STANDBY.unlink()
+            sync.reconcile({}, {}, outputs)
+            launch.assert_not_called()
+            outputs[1]['dpmsStatus'] = False
+            sync.reconcile({}, {}, outputs)
+            outputs[1]['dpmsStatus'] = True
+            sync.reconcile({}, {}, outputs)
+            launch.assert_not_called()
+            sync.reconcile({}, {}, outputs)
+            launch.assert_called_once_with('DP-5', ['five'], repair=True)
+            sync.reconcile({}, {}, outputs)
+            self.assertEqual(launch.call_count, 1)
+            self.assertEqual(sync.repair_after, {'DP-5': 130})
+            layers['DP-5'] = {'levels': {'0': [{'pid': 2}]}}
+            sync.reconcile({}, {}, outputs)
+            self.assertEqual(sync.repair_after, {})
+            self.assertEqual(sync.missing_layers, set())
+
+    def test_unavailable_layer_query_does_not_launch_renderers(self):
+        sync = self.supervisor
+        with (patch.object(sync, 'choices', return_value={'DP-3': ['three']}),
+              patch.object(sync, 'hypr_outputs', side_effect=subprocess.TimeoutExpired('hyprctl', 3)),
+              patch.object(sync, 'launch') as launch):
+            with self.assertRaises(subprocess.TimeoutExpired):
+                sync.reconcile({}, {}, [{'name': 'DP-3', 'dpmsStatus': True}])
+            launch.assert_not_called()
