@@ -14,12 +14,15 @@ set -euo pipefail
 
 caffeinate=$(/usr/local/bin/power-state get CAFFEINATE)
 if [[ "$caffeinate" == 1 ]]; then
+  /usr/bin/logger -t power-state -- 'event=idle action=lock-only reason=caffeinate' || :
   exec "$HOME/.config/hypr/scripts/lock-manual.sh"
 elif pidof hyprlock >/dev/null 2>&1; then
   # Workaround: Hyprlock can crash across DPMS power cycles.
   # Preserve the active session lock without powering off outputs.
+  /usr/bin/logger -t power-state -- 'event=idle action=skip-standby reason=hyprlock-running' || :
   echo "Visual standby skipped: Hyprlock is active"
   exit 0
 else
+  /usr/bin/logger -t power-state -- 'event=idle action=enter-standby reason=idle-eligible' || :
   exec "$HOME/.local/bin/hibernate" enter
 fi

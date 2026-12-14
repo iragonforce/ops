@@ -33,7 +33,28 @@ def env():
     return e
 E=env()
 def hypr(*args):return subprocess.check_output(['hyprctl',*args],env=E,text=True,timeout=8).strip()
-def dispatch(expression):return hypr('eval','hl.dispatch('+expression+')')
+def power_log(message):
+    try:
+        subprocess.run(['/usr/bin/logger', '-t', 'power-state', '--', message],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1)
+    except (OSError, subprocess.SubprocessError):
+        pass  # Never let diagnostics block display operations.
+def dispatch(expression):
+    action = {'hl.dsp.dpms({action="on"})': 'on', 'hl.dsp.dpms({action="off"})': 'off'}.get(expression)
+    if action:
+        power_log(f'event=dpms-request action={action}')
+    try:
+        result = hypr('eval','hl.dispatch('+expression+')')
+    except (OSError, subprocess.SubprocessError) as error:
+        if action:
+            power_log(f'event=dpms-reply action={action} result={type(error).__name__}')
+        raise
+    if action:
+        power_log(f'event=dpms-reply action={action} result={"ok" if result == "ok" else "other"}')
+    return result
+def display_state(monitors):
+    return ','.join(f'{m["name"]}:{"on" if m.get("dpmsStatus") else "off"}'
+                    for m in monitors) or 'none'
 def reset_secondary(monitor=None):
     m=monitor or next((m for m in json.loads(hypr('-j','monitors')) if m['name']=='DP-3'),None)
     if not m or 'LG Ultra HD' not in m.get('description',''):return
@@ -55,10 +76,12 @@ def wake():
         monitors=json.loads(hypr('-j','monitors'))
         if all(m.get('dpmsStatus') for m in monitors):break
         time.sleep(.1)
+    power_log(f'event=dpms-readback outputs={display_state(monitors)}')
 def wake_if_off():
     # Ctrl+L remains non-consuming; leave an already-awake desktop untouched.
     monitors = json.loads(hypr('-j', 'monitors'))
     if any(m.get('dpmsStatus') is False for m in monitors):
+        power_log(f'event=standby-key key=ctrl action=wake-displays reason=no-standby-marker outputs={display_state(monitors)}')
         wake()
 def bars():
     try:

@@ -1,24 +1,28 @@
 #!/bin/bash
-# Serialize the visual-standby shortcut so repeated keypresses do not race. See tensor-standby-key(1) for source and integration details.
+# Serialize the visual-standby shortcut so repeated keypresses do not race.
 if [ "${1-}" = '--help' ] && [ "$#" -eq 1 ]; then
   cat <<'OPS_USAGE_TEXT'
 Serialize the visual-standby shortcut so repeated keypresses do not race.
-Usage: tensor-standby-key  [ARGUMENT ...]
+Usage: standby-key [ctrl|super]
 
 Source: hosts/tensor/files/.local/bin/standby-key in ~/ops
-See man tensor-standby-key for the existing call sites and argument handling.
+See man standby-key for the existing call sites and argument handling.
 OPS_USAGE_TEXT
   exit 0
 fi
 set -euo pipefail
+key=${1:-ctrl}
+case "$key" in ctrl|super) ;; *) exit 2 ;; esac
 # Serialize shortcuts so a repeated Super+L cannot lock during restoration.
-exec 9>/run/user/1000/tensor-standby-key.lock
+exec 9>/run/user/1000/standby-key.lock
 flock -n 9 || exit 0
 hibernate=$(/usr/local/bin/power-state get HIBERNATE)
 if [[ "$hibernate" == 1 ]]; then
+    /usr/bin/logger -t power-state -- "event=standby-key key=$key action=resume reason=standby-marker" || :
     exec /home/iragonforce/.local/bin/hibernate resume
 fi
-if [[ "${1:-ctrl}" == super ]]; then
+if [[ "$key" == super ]]; then
+    /usr/bin/logger -t power-state -- 'event=standby-key key=super action=lock reason=no-standby-marker' || :
     exec /home/iragonforce/.config/hypr/scripts/lock-manual.sh
 fi
 exec /usr/bin/python3 /home/iragonforce/.local/share/tensor-control/desktop.py wake-if-off

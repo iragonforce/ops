@@ -9,6 +9,9 @@ power-state \- inspect or change desktop power modes
 .br
 .B power-state set
 .IR HIBERNATE=0 | HIBERNATE=1 | CAFFEINATE=0 | CAFFEINATE=1
+.br
+.B power-state logs
+.RI [ --follow ]
 .SH DESCRIPTION
 Print two shell-compatible assignments, or print the single value requested
 with
@@ -27,6 +30,18 @@ The desktop account can use
 .B set
 with one assignment to invoke the corresponding existing command. Setting
 an environment variable in a shell alone does not change the machine.
+.PP
+.B logs
+shows the timestamped current-boot journal for power-state, Hypridle and
+hyprmoncfgd. Use
+.B --follow
+to watch new entries. For older entries or a specific time window, use
+.BR journalctl (1)
+with the identifiers
+.BR power-state ,
+.BR hypridle ,
+and
+.BR hyprmoncfgd .
 .SH FILES
 .TP
 .I /run/power-state/env
@@ -34,8 +49,9 @@ System-wide read-only view for other accounts; published atomically at boot
 and after marker changes. Do not edit this desktop-user-owned file or source
 it as root. Use the command to read validated values.
 .SH DEPENDENCIES
-Bash, coreutils, the systemd system manager for publication, and the existing
-hibernate and caffeinate commands for mode changes.
+Bash, coreutils, util-linux logger, systemd/journald, and the existing
+hibernate and caffeinate commands for mode changes. Journal visibility depends
+on the caller's existing journal permissions.
 .SH SEE ALSO
 .BR caffeinate (1),
 .BR hibernate (1),

@@ -13,6 +13,7 @@ usage() {
 Usage: power-state
        power-state get {HIBERNATE|CAFFEINATE}
        power-state set {HIBERNATE|CAFFEINATE}={0|1}
+       power-state logs [--follow]
 
 Read or change desktop power modes. See power-state(1).
 EOF
@@ -53,6 +54,10 @@ require_owner() {
 case "$#:${1-}:${2-}" in
     0::) read_state; print_state ;;
     1:--help:) usage ;;
+    1:logs:|2:logs:--follow)
+        exec /usr/bin/journalctl --boot --no-pager --output=short-iso-precise \
+            --lines=80 --identifier=power-state --identifier=hypridle \
+            --identifier=hyprmoncfgd "${@:2}" ;;
     2:get:HIBERNATE|2:get:CAFFEINATE) read_state; printf '%s\n' "${!2}" ;;
     2:set:HIBERNATE=[01]|2:set:CAFFEINATE=[01])
         require_owner
@@ -70,6 +75,20 @@ case "$#:${1-}:${2-}" in
         print_state > "$tmp"
         chmod 0644 "$tmp"
         mv -T -- "$tmp" "$state"
+        phase=awake
+        if (( HIBERNATE )); then
+            if marker=$(cat -- "$standby" 2>/dev/null); then
+                case "$marker" in
+                    entering|standby|recovering) phase=$marker ;;
+                    '') phase=standby ;;
+                    *) phase=unknown ;;
+                esac
+            else
+                phase=changed-during-publish
+            fi
+        fi
+        /usr/bin/logger -t power-state -- \
+            "event=state HIBERNATE=$HIBERNATE CAFFEINATE=$CAFFEINATE phase=$phase" || :
         ;;
     *) usage >&2; exit 2 ;;
 esac

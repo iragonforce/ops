@@ -23,7 +23,8 @@ status() {
   fi
 }
 
-case "${1:-status}" in
+action=${1:-status}
+case "$action" in
   on)
     mkdir -p "$state"
     touch "$flag"
@@ -52,3 +53,9 @@ case "${1:-status}" in
     exit 2
     ;;
 esac
+
+if [[ "$action" != status ]]; then
+  enabled=0
+  if [[ -f "$flag" ]]; then enabled=1; fi
+  /usr/bin/logger -t power-state -- "event=caffeinate action=$action CAFFEINATE=$enabled" || :
+fi

@@ -12,9 +12,19 @@ OPS_USAGE_TEXT
 fi
 set -euo pipefail
 action=${1:-enter}
-if [[ "$action" == resume && ! -f /run/user/1000/tensor-visual-standby.json ]]; then exit 0; fi
 # The SDK must be available even if the user previously closed the RGB GUI.
 if [[ "$action" == enter || "$action" == resume ]]; then
-    systemctl --user is-active --quiet openrgb.service || systemctl --user start openrgb.service
+    if [[ "$action" == resume && ! -f /run/user/1000/tensor-visual-standby.json ]]; then
+        /usr/bin/logger -t power-state -- 'event=hibernate action=resume result=skipped reason=no-standby-marker' || :
+        exit 0
+    fi
+    /usr/bin/logger -t power-state -- "event=hibernate action=$action result=requested" || :
+    if ! systemctl --user is-active --quiet openrgb.service; then
+        systemctl --user start openrgb.service || {
+            rc=$?
+            /usr/bin/logger -t power-state -- "event=hibernate action=$action result=failed reason=openrgb-start rc=$rc" || :
+            exit "$rc"
+        }
+    fi
 fi
 exec /home/iragonforce/.local/share/tensor-control/venv/bin/python /home/iragonforce/.local/share/tensor-control/visual-standby.py "$action"

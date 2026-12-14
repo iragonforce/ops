@@ -47,6 +47,9 @@ read the system-wide `/run/power-state/env` view. `HIBERNATE=1` includes
 incomplete standby recovery; check `hibernate status` for detail. DPMS is
 separate: Ctrl+L also asks Hyprland to wake outputs that report DPMS off
 when no standby marker is present. It does not unlock the session.
+The shortcut's command is `standby-key`; run `power-state logs --follow`
+to correlate wake requests and DPMS results with Hypridle and hyprmoncfgd.
+An already running Hyprlock still suppresses automatic visual standby.
 The GPU FIFO may reclaim owner-approved desktop GPU allocations on every IDLE
 admission. The controller lock and standby epoch guard each destructive action.
 An ACTIVE workload keeps exclusive ownership through completion. Desktop
