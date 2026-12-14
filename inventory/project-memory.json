@@ -1,5 +1,6 @@
 {
   "iragonforce/craftcontrol": "main",
   "iragonforce/dotfiles": "main",
-  "iragonforce/keycue": "main"
+  "iragonforce/keycue": "main",
+  "iragonforce/tensor": "feat/tensor-desktop-glass-20261213"
 }
