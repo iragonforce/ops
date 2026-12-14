@@ -375,13 +375,21 @@ def project_markdown(lines):
     return visible
 
 
-def deterministic_records(project, task):
+def deterministic_records(project, task, *, repo=None):
     """Select explicit verified Markdown findings with their original source lines."""
     revision, source = task['revision'], task['source']
-    project.verify_published(revision)
-    lines = project_markdown(read_lines(project.repo, revision, source, project=project))
+    if project:
+        project.verify_published(revision)
+        repo = project.repo
+        name = project.name.split('/')[-1]
+    else:
+        if not PROJECT_SOURCE.fullmatch(source):
+            return []
+        repo = DEFAULT_REPO if repo is None else repo
+        git(repo, 'merge-base', '--is-ancestor', revision, published_revision(repo))
+        name = REPOSITORY.split('/')[-1]
+    lines = project_markdown(read_lines(repo, revision, source, project=project))
     candidates = []
-    name = project.name.split('/')[-1]
     heading = Path(source).stem
     for number, line in enumerate(lines, 1):
         if match := HEADING.fullmatch(line):
@@ -450,7 +458,7 @@ def matches_current(payload, revision, cache, *, repo=None, project=None):
         try:
             checkout = project.repo if project else (repo or DEFAULT_REPO)
             lines = read_lines(checkout, revision, source, project=project)
-            cache[source] = '\n'.join(project_markdown(lines) if project else lines)
+            cache[source] = '\n'.join(project_markdown(lines) if source.endswith('.md') else lines)
         except (OSError, subprocess.SubprocessError, ValueError):
             cache[source] = ''
     if project:
@@ -566,10 +574,9 @@ def reconcile(repo, state, request, qdrant, *, limit=6, gemini=None, broker=None
                     continue
             selected = f'{task_id}.selected'
             needs_selection = not (path / selected).exists()
-            if needs_selection and defer_gemini and not project:
-                metrics['deferred_gemini'] += 1
-                continue
-            records = deterministic_records(project, task) if needs_selection and project else []
+            records = []
+            if needs_selection and (project or task['trigger'] == 'project_report'):
+                records = deterministic_records(project, task, repo=repo)
             if needs_selection and not records and defer_gemini:
                 metrics['deferred_gemini'] += 1
                 continue

@@ -1,6 +1,7 @@
 """Regressions for source-only, durable feature-memory ingestion."""
 
 import importlib
+import json
 from collections import Counter
 import subprocess
 import sys
@@ -41,6 +42,50 @@ class AtomicMemoryTests(unittest.TestCase):
         self.git('commit', '-qm', 'published feature evidence')
         self.rev = self.git('rev-parse', 'HEAD')
         self.git('update-ref', memory.PUBLISHED_REF, self.rev)
+
+    def test_ops_verified_markdown_is_selected_while_gemini_is_deferred(self):
+        line = '- Verified: Nexus Hermes checks the published backup schedule before reporting the cadence.'
+        fenced = '- Verified: This example must never become a durable backup fact.'
+        hidden = '- Verified: This commented example is not a published backup fact.'
+        report = 'docs/changes/2026-12-14-backup-check.md'
+        (self.repo / report).parent.mkdir(parents=True)
+        (self.repo / report).write_text(f'# Backup check\n\n{line}\n')
+        (self.repo / REPORT).write_text(
+            f'# Backup cadence\n\n```text\n{fenced}\n```\n<!--\n{hidden}\n-->\n{line}\n')
+        self.publish()
+        current_id = memory.enqueue(self.repo, self.state, REPORT, trigger='project_report')
+        report_id = memory.enqueue(self.repo, self.state, report, trigger='project_report')
+        with patch.object(memory, 'reconcile_task', return_value=True), \
+                patch.object(memory.chat, 'gemini_json', side_effect=AssertionError('unexpected model call')) as model:
+            stats = memory.reconcile(self.repo, self.state, None, 'http://qdrant', defer_gemini=True)
+            model.assert_not_called()
+        self.assertEqual(stats['deterministic_selections'], 2)
+        self.assertEqual(stats['completed'], 2)
+
+        def selected(task_id):
+            entries = json.loads(memory.read_private(memory.spool(self.state), f'{task_id}.selected'))
+            self.assertEqual(len(entries), 1)
+            return entries[0][1]
+
+        current = selected(current_id)
+        historical = selected(report_id)
+        self.assertEqual(current['text'], line)
+        self.assertEqual(current['line_start'], 9)
+        self.assertTrue(memory.matches_current(current, self.rev, {}, repo=self.repo))
+        self.assertTrue(historical['historical_only'])
+        self.assertFalse(memory.matches_current(historical, self.rev, {}, repo=self.repo))
+        (self.repo / REPORT).write_text(f'# Backup cadence\n\n```text\n{line}\n```\n')
+        self.publish()
+        self.assertFalse(memory.matches_current(current, self.rev, {}, repo=self.repo))
+
+    def test_ops_deterministic_selection_refuses_unpublished_revision(self):
+        published = self.rev
+        (self.repo / REPORT).write_text('# Backup\n\n- Verified: Nexus checks the published backup schedule weekly.\n')
+        self.publish()
+        unpublished = self.rev
+        self.git('update-ref', memory.PUBLISHED_REF, published)
+        with self.assertRaises(subprocess.CalledProcessError):
+            memory.deterministic_records(None, {'source': REPORT, 'revision': unpublished}, repo=self.repo)
 
     def test_references_only_and_idempotent_capture(self):
         messages = [
