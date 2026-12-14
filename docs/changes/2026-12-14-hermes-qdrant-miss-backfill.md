@@ -51,6 +51,11 @@ The optional closed-chat selector still reported its pre-existing `RuntimeError`
 after successful Git-backed stages. Those runs continued to preserve the chat
 cursor; this is separate from the verified current-memory backfill.
 
+## All three hosts, including ordinary questions
+
+- Verified: the guarded Nexus deployment of `edd3f79d9279889bbb043d1a00d5529b948c75bc` made the coordinator's host-question scope explicit in `hosts/nexus/files/srv/containers/data/hermes/data/SOUL.md`. Live bytes matched Git, mode remained `0600`, and the follow-up installer dry run showed zero conflicts and no pending writes.
+- Verified: two fresh default Hermes CLI sessions asked ordinary questions without naming Ops: one about Tensor's Ctrl+L display wake and one about SSH fallback for Nexus and Qubit. Each native tool trace showed one `current=true`, `limit=3` lookup scoped to `iragonforce/ops` before terminal checks of documentation. Neither question called for new documentation or a host change.
+
 Rollback: revert the scoped implementation and documentation in public Git,
 then use the same manifest-guarded installer to restore the previous `SOUL.md`.
 Retain all Qdrant points, cursors and pending requests. Refresh only the Qdrant
