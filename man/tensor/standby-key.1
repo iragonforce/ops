@@ -9,6 +9,9 @@ Serialize the visual-standby shortcut so repeated keypresses do not race.
 Both shortcuts request recovery when HIBERNATE is 1. Otherwise Super+L
 invokes the existing lock command and Ctrl+L wakes outputs reported DPMS-off
 without unlocking the session or restarting desktop applications.
+An explicit wake checks that the displays stay on, retries bounded DPMS-on
+requests if needed, and ensures the production Quickshell bar is running.
+See the power-state logs for retry and settle results.
 .SH INTERFACE
 .SS /home/iragonforce/.local/bin/standby-key
 Source: hosts/tensor/files/.local/bin/standby-key

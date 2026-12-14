@@ -19,7 +19,8 @@ flock -n 9 || exit 0
 hibernate=$(/usr/local/bin/power-state get HIBERNATE)
 if [[ "$hibernate" == 1 ]]; then
     /usr/bin/logger -t power-state -- "event=standby-key key=$key action=resume reason=standby-marker" || :
-    exec /home/iragonforce/.local/bin/hibernate resume
+    /home/iragonforce/.local/bin/hibernate resume
+    exec /usr/bin/python3 /home/iragonforce/.local/share/tensor-control/desktop.py wake-stable
 fi
 if [[ "$key" == super ]]; then
     /usr/bin/logger -t power-state -- 'event=standby-key key=super action=lock reason=no-standby-marker' || :

@@ -32,6 +32,9 @@ def env():
             if k in ['HYPRLAND_INSTANCE_SIGNATURE','WAYLAND_DISPLAY','DISPLAY','XDG_RUNTIME_DIR']:e[k]=v
     return e
 E=env()
+STANDBY = pathlib.Path(f'/run/user/{os.getuid()}/tensor-visual-standby.json')
+DPMS_ON = 'hl.dsp.dpms({action="on"})'
+
 def hypr(*args):return subprocess.check_output(['hyprctl',*args],env=E,text=True,timeout=8).strip()
 def power_log(message):
     try:
@@ -69,7 +72,7 @@ def reset_secondary(monitor=None):
         apply(alt.removesuffix('Hz'));time.sleep(1)
     finally:apply(mode)
 def wake():
-    dispatch('hl.dsp.dpms({action="on"})')
+    dispatch(DPMS_ON)
     # Avoid repeated 30/60 Hz transitions on wake. Synchronization is handled
     # by the compositor backend; an explicit manual repair remains available.
     for _ in range(30):
@@ -77,12 +80,61 @@ def wake():
         if all(m.get('dpmsStatus') for m in monitors):break
         time.sleep(.1)
     power_log(f'event=dpms-readback outputs={display_state(monitors)}')
+def wake_stable():
+    """Retry a user-requested wake if the outputs turn off again after DPMS on."""
+    settle = 15  # The monitor daemon's sleep link-flap window is 15 seconds.
+    deadline = time.monotonic() + 34
+    next_request = 0
+    attempts = 0
+    stable_since = None
+    expected = set()
+    enabled = []
+    while time.monotonic() < deadline:
+        if STANDBY.exists():
+            power_log('event=dpms-settle result=cancelled reason=new-standby')
+            return
+        try:
+            monitors = json.loads(hypr('-j', 'monitors', 'all'))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            stable_since = None
+            time.sleep(.75)
+            continue
+        enabled = [entry for entry in monitors if not entry.get('disabled')
+                   and entry['name'] != 'FALLBACK']
+        expected.update(entry['name'] for entry in enabled)
+        awake = {entry['name'] for entry in enabled if entry.get('dpmsStatus')}
+        now = time.monotonic()
+        if expected and expected <= awake:
+            if stable_since is None:
+                stable_since = now
+            if now - stable_since >= settle:
+                power_log(f'event=dpms-settle result=stable attempts={attempts} outputs={display_state(enabled)}')
+                if not STANDBY.exists():
+                    bars()
+                return
+        else:
+            stable_since = None
+            if now >= next_request and attempts < 4 and not STANDBY.exists():
+                attempts += 1
+                power_log(f'event=dpms-settle result=retry attempt={attempts} outputs={display_state(enabled)}')
+                try:
+                    dispatch(DPMS_ON)
+                except (OSError, subprocess.SubprocessError):
+                    pass  # The dispatch wrapper already logged the failure.
+                next_request = time.monotonic() + 3
+        time.sleep(.75)
+    power_log(f'event=dpms-settle result=timeout attempts={attempts} outputs={display_state(enabled)}')
+    if any(entry.get('dpmsStatus') for entry in enabled) and not STANDBY.exists():
+        bars()
+    raise RuntimeError('Displays did not stay awake; inspect power-state logs')
+
 def wake_if_off():
     # Ctrl+L remains non-consuming; leave an already-awake desktop untouched.
-    monitors = json.loads(hypr('-j', 'monitors'))
-    if any(m.get('dpmsStatus') is False for m in monitors):
+    monitors = json.loads(hypr('-j', 'monitors', 'all'))
+    enabled = [entry for entry in monitors if not entry.get('disabled') and entry['name'] != 'FALLBACK']
+    if not enabled or any(m.get('dpmsStatus') is False for m in enabled):
         power_log(f'event=standby-key key=ctrl action=wake-displays reason=no-standby-marker outputs={display_state(monitors)}')
-        wake()
+        wake_stable()
 def bars():
     try:
         # Ensure the singleton bar is up without restarting a healthy renderer.
@@ -113,7 +165,8 @@ if __name__=='__main__':
     if action=='btop':btop()
     elif action=='on':wake();bars();btop()
     elif action=='wake-if-off':wake_if_off()
+    elif action=='wake-stable':wake_stable()
     elif action=='bars':bars()
     elif action=='repair-display':reset_secondary();btop()
     elif action=='off':dispatch('hl.dsp.dpms({action="off"})')
-    else:raise SystemExit('Use btop, on, wake-if-off, bars, repair-display, or off')
+    else:raise SystemExit('Use btop, on, wake-if-off, wake-stable, bars, repair-display, or off')
