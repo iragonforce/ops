@@ -85,13 +85,11 @@ def wake_if_off():
         wake()
 def bars():
     try:
-        subprocess.run(['systemctl','--user','restart','workspace-strip.service'],env=E,check=True,timeout=5)
-    except subprocess.SubprocessError as error:
+        # Ensure the singleton bar is up without restarting a healthy renderer.
+        subprocess.run(['systemctl','--user','start','quickshell-bar.service'],env=E,check=True,timeout=5)
+    except (OSError, subprocess.SubprocessError) as error:
         # Display/RGB recovery must continue if the bar's manager is unavailable.
-        print(f'Workspace bar restart failed: {type(error).__name__}',file=sys.stderr)
-    if subprocess.run(['pgrep','-u',str(os.getuid()),'-x','waybar'],stdout=subprocess.DEVNULL).returncode:
-        subprocess.Popen([str(pathlib.Path.home()/'.config/hypr/scripts/start-waybar.sh')],env=E,
-                         stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
+        print(f'Quickshell bar start failed: {type(error).__name__}',file=sys.stderr)
 def btop():
     lock=open('/run/user/1000/tensor-btop.lock','w');fcntl.flock(lock,fcntl.LOCK_EX)
     monitors=json.loads(hypr('-j','monitors'))

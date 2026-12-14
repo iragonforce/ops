@@ -12,6 +12,13 @@ OPS_USAGE_TEXT
 fi
 set -euo pipefail
 
+# Legacy reload callers must not overlay the production Quickshell bar.
+if systemctl --user is-enabled --quiet quickshell-bar.service ||
+   systemctl --user is-active --quiet quickshell-bar.service; then
+  printf '%s\n' 'Waybar is retired while the Quickshell bar is enabled or running.'
+  exit 0
+fi
+
 # This wrapper exists because the Waybar config targets the primary monitor dynamically.
 # The JSONC template uses a fake token (`__PRIMARY_OUTPUT__`) that gets replaced here
 # before Waybar starts. That lets the same config follow whichever monitor is primary.
