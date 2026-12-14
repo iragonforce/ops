@@ -46,3 +46,9 @@ accepted bullets per source. Examples and comments do not count as evidence.
    Require a Git-backed passage that answers each question. Verify its exact
    source and Git revision; if either result is weak, inspect the point and
    filters instead of weakening a threshold or adding another copy.
+
+   For a multi-result current lookup explicitly scoped to `iragonforce/ops`, the
+   adapter can reserve one result for exact Git-verified atomic evidence. This
+   keeps the larger document index from hiding a new fact; it does not change
+   its similarity score or make relevance automatic. Scoped document-only and
+   other-repository searches keep their existing behavior.

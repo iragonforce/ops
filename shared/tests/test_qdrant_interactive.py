@@ -161,6 +161,43 @@ class InteractiveRetrieval(unittest.TestCase):
         self.assertEqual(verify.call_count, 2)
         self.assertEqual(post.call_count, 2)
 
+    def test_ops_lookup_reserves_one_verified_atomic_result_when_docs_crowd_it_out(self):
+        docs = [
+            {'id': f'doc-{i}', 'score': 0.8, 'payload': {
+                'origin': 'ops', 'source': f'docs/current/backup-{i}.md', 'text': f'Backup document {i}'}}
+            for i in range(3)
+        ]
+        atomic = [
+            {'id': f'atomic-{i}', 'score': 0.62, 'payload': {
+                'origin': 'hermes_atomic', 'repository': 'iragonforce/ops',
+                'source': f'docs/current/decision-{i}.md', 'text': f'Verified decision {i}'}}
+            for i in range(3)
+        ]
+        def reply(hits):
+            return {'result': {'points': hits}}
+
+        with patch.object(mcp, 'query_embedding', return_value=[[0.0] * 4096]) as embed, \
+                patch.object(mcp, 'published_ops_revision', return_value='a' * 40), \
+                patch.object(mcp, 'post', side_effect=[reply(docs), reply(atomic)]) as post, \
+                patch.object(mcp, 'matches_ops_source', return_value=True), \
+                patch.object(mcp, 'matches_current', side_effect=[False, True]) as verify:
+            rendered = mcp.search({'query': 'backup timer', 'repository': 'iragonforce/ops', 'limit': 3})
+        self.assertIn('id=atomic-1', rendered)
+        self.assertNotIn('id=atomic-0', rendered)
+        self.assertNotIn('id=atomic-2', rendered)
+        self.assertIn('id=doc-0', rendered)
+        self.assertIn('id=doc-1', rendered)
+        self.assertNotIn('id=doc-2', rendered)
+        embed.assert_called_once()
+        self.assertEqual(verify.call_count, 2)
+        self.assertEqual(post.call_count, 2)
+        lane = post.call_args.args[1]
+        self.assertEqual(lane['filter']['must'], [
+            {'key': 'origin', 'match': {'value': 'hermes_atomic'}},
+            {'key': 'repository', 'match': {'value': 'iragonforce/ops'}},
+            {'key': 'historical_only', 'match': {'value': False}},
+        ])
+
     def test_end_to_end_deadline_includes_qdrant(self):
         with patch.object(mcp, "INTERACTIVE_SECONDS", 0.05), \
                 patch.object(mcp, "interactive_embed", return_value=[[0.0] * 4096]), \

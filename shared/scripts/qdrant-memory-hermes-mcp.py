@@ -402,16 +402,41 @@ def search(args):
         filters.append({'key': 'repository', 'match': {'value': repository}})
     if filters:
         request['filter'] = {'must': filters}
-    hits = post(f'{QDRANT}/collections/{COLLECTION}/points/query', request).get('result', {}).get('points', [])
+    query_url = f'{QDRANT}/collections/{COLLECTION}/points/query'
+    hits = post(query_url, request).get('result', {}).get('points', [])
     if scope:
         records = scoped_records(hits, scope, revision, limit)
         return {'status': 'ok' if records else 'no_matches', 'records': records}
+    atomic_candidates = []
+    remaining = started + INTERACTIVE_SECONDS - time.monotonic()
+    if (current and repository == OPS_REPOSITORY and limit > 1 and remaining > 0.5
+            and {'ops', ATOMIC_ORIGIN}.issubset(origins or ())):
+        # The much larger Ops document origin can crowd current decisions out
+        # of the mixed shortlist. Reuse the vector; reserve at most one result
+        # from a narrow shortlist, after the same exact Git verification below.
+        atomic_request = {**request, 'limit': 12, 'filter': {'must': [
+            {'key': 'origin', 'match': {'value': ATOMIC_ORIGIN}},
+            {'key': 'repository', 'match': {'value': OPS_REPOSITORY}},
+            {'key': 'historical_only', 'match': {'value': False}},
+        ]}}
+        try:
+            atomic_candidates = post(query_url, atomic_request, timeout=min(2, remaining - 0.25)) \
+                .get('result', {}).get('points', [])
+        except (OSError, ValueError):
+            # The supplemental shortlist must not hide usable mixed results.
+            pass
     results, by_source, char_count = [], Counter(), 0
     files, atomic_files, seen = {}, {}, set()
     revisions = {repository: revision} if repository else {}
-    for hit in hits:
+    reserved = False
+    ranked = [(True, hit) for hit in atomic_candidates] + [(False, hit) for hit in hits]
+    for supplemental, hit in ranked:
+        if supplemental and reserved:
+            continue
         payload = hit.get('payload') or {}
         if payload.get('origin') not in ALLOWED_ORIGINS:
+            continue
+        if supplemental and (payload.get('origin') != ATOMIC_ORIGIN or payload.get('repository') != OPS_REPOSITORY):
             continue
         if current and is_superseded(payload):
             continue
@@ -448,6 +473,7 @@ def search(args):
             else:
                 continue
         results.append(formatted)
+        reserved = reserved or supplemental
         by_source[src_key] += 1
         char_count += len(formatted)
         if len(results) >= limit:
