@@ -234,8 +234,16 @@ embedding IDs. A writer completion requires a Qdrant acknowledgement,
 exact point readback, and focused vector retrieval. If the original search
 was eligible for capture, the writer also repeats it against feature memory.
 The public Ops report cursor follows new or changed dated `docs/changes/`
-documents. Use `qdrant-memory.py queue-report PATH` inside the default
-Hermes runtime to submit an existing published Ops report.
+reports and current documents containing explicit verified evidence.
+Use `qdrant-memory.py queue-report PATH` inside the default Hermes runtime
+to submit an exact published Ops source for reconciliation.
+
+### Closing a project retrieval gap
+
+Use [the gap recovery runbook](hermes-memory-gap-recovery.md) to distinguish
+missing project knowledge, stale or poorly ranked results, and an unavailable
+search. The Git-backed writer handles current evidence without Gemini; the
+existing Ops document index still supplies scoped local intelligence.
 
 The recurring audit inventories each origin and batches Hydrogen High
 reviews of eligible public evidence. An operator can supersede an exact
