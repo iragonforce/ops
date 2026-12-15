@@ -47,6 +47,14 @@ class VaultPdfPilot(unittest.TestCase):
         with self.assertRaises(ValueError):
             pilot.json_reply('[1,')
 
+    def test_concept_evidence_resolves_to_exact_source_lines(self):
+        lines = ['first exact source line', 'second exact source line']
+        self.assertEqual(pilot.grounded_concepts([['a',2],['b',1]], lines),
+                         [['a',lines[1]],['b',lines[0]]])
+        for bad in (0, 3, True, '2'):
+            with self.assertRaises(ValueError):
+                pilot.grounded_concepts([['a',bad],['b',1]], lines)
+
     def test_normalizes_explicit_math_without_touching_code_or_prices(self):
         source = (r'Fine: \(\frac{1}{2}\), price $9.95 and literal \$x.' '\n'
                   r'Code: `\(x\)`.' '\n~~~js\n' r'let x = "\(y\)";' '\n~~~\n\n'
