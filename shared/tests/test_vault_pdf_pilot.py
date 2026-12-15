@@ -1,5 +1,6 @@
 import importlib.util
 
+
 from pathlib import Path
 import tempfile
 import unittest
@@ -45,3 +46,51 @@ class VaultPdfPilot(unittest.TestCase):
         self.assertEqual(pilot.json_reply('```json\n[1,2]\n```'), [1, 2])
         with self.assertRaises(ValueError):
             pilot.json_reply('[1,')
+
+    def test_normalizes_explicit_math_without_touching_code_or_prices(self):
+        source = (r'Fine: \(\frac{1}{2}\), price $9.95 and literal \$x.' '\n'
+                  r'Code: `\(x\)`.' '\n~~~js\n' r'let x = "\(y\)";' '\n~~~\n\n'
+                  r'\[\begin{aligned}x&=2\\y&=3\end{aligned}\]' '\n')
+        result, report = pilot.math_markdown(source)
+        self.assertIn(r'Fine: $\frac{1}{2}$, price $9.95 and literal \$x.', result)
+        self.assertIn(r'Code: `\(x\)`.', result)
+        self.assertIn(r'let x = "\(y\)";', result)
+        self.assertIn('$$\n' + r'\begin{aligned}x&=2\\y&=3\end{aligned}' + '\n$$', result)
+        self.assertEqual(report['expressions'], 2)
+        self.assertEqual(report['issues'], [])
+        self.assertEqual(pilot.math_markdown(result)[0], result)
+
+    def test_does_not_guess_at_broken_tex(self):
+        text = r'$\frac{1}{2$' + '\n' + r'$\begin{cases}x\end{matrix}$' + '\n' + r'$x+2'
+        result, report = pilot.math_markdown(text)
+        self.assertEqual(result, text)
+        self.assertEqual([x['code'] for x in report['issues']],
+                         ['unbalanced-braces','mismatched-environment','unclosed-inline-math'])
+
+    def test_currency_prices_do_not_become_math(self):
+        text = 'Prices $9.95 and $12; arithmetic $2$.'
+        result, report = pilot.math_markdown(text)
+        self.assertEqual(result, text)
+        self.assertEqual(report['expressions'], 1)
+        self.assertEqual(report['issues'], [])
+
+    def test_math_review_is_bound_to_exact_lecture_and_checks_syntax(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lecture = Path(tmp) / 'lecture.md'
+            lecture.write_text('Read $x+1$.\n')
+            _, report = pilot.math_markdown(lecture.read_text())
+            meta = {'lecture_sha256': pilot.digest(lecture), 'math': report}
+            with self.assertRaisesRegex(ValueError, 'OCR review'):
+                pilot.reviewed_reference(lecture, meta, None)
+            self.assertEqual(pilot.reviewed_reference(lecture, meta, meta['lecture_sha256']), lecture.read_text())
+            edited = lecture.with_name('reviewed.md')
+            edited.write_text(r'The source reads \(x-1\).' '\n')
+            with self.assertRaisesRegex(ValueError, 'OCR review'):
+                pilot.reviewed_reference(lecture, meta, meta['lecture_sha256'], edited)
+            self.assertEqual(pilot.reviewed_reference(lecture, meta, pilot.digest(edited), edited),
+                             'The source reads $x-1$.\n')
+            lecture.write_text('$x+1\n')
+            _, report = pilot.math_markdown(lecture.read_text())
+            meta = {'lecture_sha256': pilot.digest(lecture), 'math': report}
+            with self.assertRaisesRegex(ValueError, 'syntax'):
+                pilot.reviewed_reference(lecture, meta, meta['lecture_sha256'])

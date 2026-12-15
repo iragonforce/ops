@@ -9,7 +9,9 @@ vault-pdf-pilot.py \- verify a native MinerU result and generate private atomic-
 .I INPUT OUT
 .BI --source " VAULT_PATH " --course " CODE " --index " PATHS_JSON " --id-script " HEX_DATE_ID_JS"
 .SH DESCRIPTION
-On Tensor, submit a PDF with the existing mineru-submit command. Save the completed mineru-result JSON to an owner-only file, then run export with the same source PDF. Export verifies native result hashes, input page count and relative image references. It copies the extracted Markdown as-is and records image and source hashes. OCR is not guaranteed correct.
+On Tensor, submit a PDF with the existing mineru-submit command. Save the completed mineru-result JSON to an owner-only file, then run export with the same source PDF. Export verifies native result hashes, input page count and relative image references. The review bundle preserves source.pdf and lecture-raw.md. In lecture.md the exporter normalizes explicit math wrappers outside code and reports recognizable structural issues in extraction.json against the raw extraction's line numbers. It does not infer incorrect OCR symbols or certify equations.
+.PP
+For a math-bearing extract, compare lecture.md against source.pdf before generation. If corrections are needed, edit a separate Markdown copy (not the preserved extraction) and pass it with --reviewed-markdown. Use sha256sum to calculate the digest of the selected Markdown and pass it with --reviewed-sha256 after checking the content. Unresolved structural issues block generation even with a matching digest. Legacy exports must be re-exported to create the review report.
 .PP
 On Nexus, generate uses the authorized coordinator socket and the existing managed Qwen queue. Input is the private export directory. The index is a JSON array of prefiltered, existing, vault-relative Markdown paths. Supply the vault's Git-owned local ID function. The optional --guidance file requests an additional stateless correction. Output is a new review-only directory. Neither command edits the live vault or starts a timer. Model receipts stay under INPUT. Do not publish either folder automatically.
 .SH LIMITS
