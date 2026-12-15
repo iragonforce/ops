@@ -438,6 +438,25 @@ class SchedulerLease(LeaseManager):
         with self._guard():
             return self._recover_interrupted()
 
+    def acquire_manual_job(self, owner: str, resource: str, identity: OwnerIdentity) -> str:
+        """Reserve for an explicit user foreground request without desktop VRAM reclamation.
+
+        The caller must hold the shared worker lock. The backend performs only
+        non-destructive readiness checks; no standby epoch or purge is requested.
+        """
+        validate_identity(identity)
+        with self._guard():
+            if not self._recover_interrupted() or self._holders():
+                raise LeaseError('GPU workload still owns the lease')
+            if self._state()['mode'] != 'normal':
+                raise LeaseError('GPU lifecycle needs reconciliation')
+            self.backend.prepare_manual(resource)
+            with self._transaction():
+                token = str(uuid.uuid4())
+                self._insert_holder(token, owner, resource, identity)
+                self._set_state('reserved', resource, False)
+            return token
+
     def acquire_job(self, owner: str, resource: str, identity: OwnerIdentity) -> str:
         validate_identity(identity)
         with self.backend.idle_guard() as epoch:
@@ -470,8 +489,9 @@ class SchedulerLease(LeaseManager):
                 print('GPU cleanup deferred to the existing worker', file=sys.stderr, flush=True)
 
     @contextlib.contextmanager
-    def job(self, owner: str, resource: str, identity: OwnerIdentity):
-        token = self.acquire_job(owner, resource, identity)
+    def job(self, owner: str, resource: str, identity: OwnerIdentity, *, manual: bool = False):
+        token = (self.acquire_manual_job(owner, resource, identity) if manual
+                 else self.acquire_job(owner, resource, identity))
         try:
             yield
         finally:

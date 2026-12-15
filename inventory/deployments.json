@@ -10497,6 +10497,20 @@
     },
     {
       "host": "tensor",
+      "target": "/home/iragonforce/.local/bin/mineru-foreground",
+      "source": "hosts/tensor/files/.local/bin/mineru-foreground",
+      "baseline_sha256": null,
+      "mode": 493,
+      "deployed": true,
+      "policy": "create only if missing; never overwrite unexpected live changes",
+      "purpose": "Explicit user MinerU GPU admission without visual-standby VRAM reclamation.",
+      "group": "tensor-gpu-scheduler",
+      "allow_create": true,
+      "deployed_sha256": "b43a908029af3653c971b81b5f5099fab5f53ec62a33891dc5f725f760761e10",
+      "verified_at": "2026-12-13"
+    },
+    {
+      "host": "tensor",
       "target": "/home/iragonforce/.local/share/voxcpm2/tts.py",
       "source": "hosts/tensor/files/.local/share/voxcpm2/tts.py",
       "baseline_sha256": "c1ed62a8d95168d8c96297d5fe149ecf8e7a1fedca0c1698e075ea3fe21ab832",
@@ -10545,8 +10559,8 @@
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Tensor transient shared FIFO worker and protected workload handoff.",
       "group": "scripts-extra",
-      "deployed_sha256": "eb6484fbc4dbee7cdcc16bbf5964a24004de008be42edc0a50e6013d8bda200b",
-      "verified_at": "2026-12-07"
+      "deployed_sha256": "81fd6563aee155af814b721fed8910991b42c0e38d96c08f1664e8f76db1fa97",
+      "verified_at": "2026-12-13"
     },
     {
       "host": "tensor",
@@ -14437,8 +14451,8 @@
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Hold exclusive GPU ownership and recover interrupted jobs.",
       "group": "tensor-gpu-scheduler",
-      "deployed_sha256": "4c937403a07d2d361996de61cda35cdcb6fc437a4a7232085633a4aba5c4c559",
-      "verified_at": "2026-12-07"
+      "deployed_sha256": "a870b24e5133f7ec6f400199dcc3063c68b0ff1958428bdaa59028d1b1322a32",
+      "verified_at": "2026-12-13"
     },
     {
       "host": "tensor",
@@ -14450,8 +14464,8 @@
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Reclaim idle GPU allocations and drain managed model services.",
       "group": "tensor-gpu-scheduler",
-      "deployed_sha256": "23d6d3d705898ee8ea447dbd954f28227dd29e606b761d25912c99ed770f959a",
-      "verified_at": "2026-12-07"
+      "deployed_sha256": "de819ef36d9198b3d6a526b76a6c05c9885762966e6f6b4d0065d48a8e13c486",
+      "verified_at": "2026-12-13"
     },
     {
       "host": "tensor",
