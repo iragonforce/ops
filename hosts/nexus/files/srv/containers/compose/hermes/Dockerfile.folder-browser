@@ -1,0 +1,26 @@
+# Preserve the deployed Hermes build and make the picker treat "/" as its managed root.
+FROM localhost/hermes-agent:v1.0.0-tools-1-photon-shortcut
+RUN /opt/hermes/.venv/bin/python - <<'PY'
+from pathlib import Path
+
+source = Path("/opt/hermes/hermes_cli/web_routers/files.py")
+text = source.read_text()
+anchor = """    target = _agent_fs_path(path, profile_home=_fs_profile_home(profile))
+    await asyncio.to_thread(_hosted_fs_read_guard, target, request)
+    try:
+        # The scan stats every entry"""
+replacement = """    target = _agent_fs_path(path, profile_home=_fs_profile_home(profile))
+    if path == "/":
+        from hermes_cli.web_server_files import _managed_files_policy
+
+        managed_root = _managed_files_policy(request, create_root=False).locked_root
+        if managed_root is not None:
+            target = managed_root
+    await asyncio.to_thread(_hosted_fs_read_guard, target, request)
+    try:
+        # The scan stats every entry"""
+if text.count(anchor) != 1:
+    raise SystemExit("Unexpected Hermes fs_list source")
+source.write_text(text.replace(anchor, replacement))
+compile(source.read_text(), str(source), "exec")
+PY

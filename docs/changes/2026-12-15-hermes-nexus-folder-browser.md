@@ -1,33 +1,38 @@
 # Browse the Nexus filesystem from Hermes Desktop
 
-The Desktop folder picker calls the Hermes dashboard's `/api/fs/list`,
-which previously rejected `/` because the deployment defaulted to a
-managed root of `/opt/data`. The Hermes terminal's privileged Nexus SSH
-route operates independently of the dashboard.
+The Desktop folder picker calls the dashboard's `/api/fs/list`. The
+deployment's managed root is `/opt/data`, so a list request for `/` used
+to return HTTP 403. The privileged Nexus SSH route is independent.
 
-The dashboard now admits the container's `/`. The Compose volume at
-`/nexus` exposes the host root filesystem as read-only using a nonrecursive
-bind, with nodev, nosuid and noexec mount options. Nested host mounts such
-as `/proc` and `/run` are excluded. Dashboard authentication, file
-credential guards and the agent's `/opt/data` write guard remain active.
-The Compose source records the live v1.0.0 image and Photon setting that
-were already in use before this change.
+The derived Hermes v1.0.0 image treats the exact picker listing path
+`/` as the managed browser root. The dashboard's read and write
+boundaries remain in place. The Compose volume at `/opt/data/nexus`
+exposes the host root filesystem as a read-only, nonrecursive bind
+with nodev, nosuid and noexec options. Nested host mounts such as
+`/proc` and `/run` are excluded. Shared datasets retain their existing
+mounts. The derived image uses the already deployed v1.0.0 Photon
+image as its parent, without upgrading Hermes.
 
-The owner and coordinator retain privilege through their existing routes.
-`iragonforce` can use `sudo -i` on Nexus, and the coordinator can use
-`ssh -T nexus-mgmt 'sudo ...'`. Both routes were verified at UID 0 from
-the host's `/`, including permission to list and traverse `/root`.
-The unprivileged dashboard still uses its own operating-system identity.
+The initial rollout set the global dashboard root to `/`. Verification
+showed that this would admit the runtime credential and process
+environment paths, so the service was stopped and the setting removed.
+Keep the dashboard root scoped to `/opt/data`.
 
-The running dashboard handler returned entries for `/`, `/nexus`,
-`/nexus/etc` and `/opt/data/workspace`. The live mount was read-only,
-the host Docker socket and proc mount were absent, reads of the
-Hermes SSH credential directory were forbidden, and HTTP denied an
-unauthenticated listing. The Hermes gateway returned HTTP 200.
-The signed-in Desktop picker itself was not exercised.
+`iragonforce` can use `sudo -i` on Nexus. The coordinator can use
+`ssh -T nexus-mgmt 'sudo ...'`. Both routes were verified at UID 0
+from the host's `/`, including permission to list and traverse
+`/root`. The dashboard continues to use its unprivileged OS identity.
 
-For rollback restore the pre-deployment Compose file at
-`/run/hermes-nexus-browser/compose.before` while it is available, or revert
-the browser-root environment variable, mount and volume declaration.
-Keep the already deployed image and Photon setting. Recreate only the
-`hermes` service and check that the gateway is healthy.
+The running folder-list handler returned entries for `/`,
+`/opt/data/nexus`, `/opt/data/nexus/etc` and `/opt/data/workspace`.
+Direct reads of `/`, the runtime credential, process environment and
+Hermes SSH credential paths were denied. The live mount was read-only,
+the host Docker socket and proc mount were absent, an unauthenticated
+HTTP listing returned 401 and gateway health returned 200. The signed-in
+Desktop UI itself was not exercised.
+
+To roll back, restore the saved Compose preimage at
+`/run/hermes-nexus-browser/compose.before` while it is available, or
+remove the host-root volume and point the service back to
+`localhost/hermes-agent:v1.0.0-tools-1-photon-shortcut`. Recreate the
+`hermes` service and verify gateway health.

@@ -3,13 +3,12 @@ services:
     environment:
       HERMES_PHOTON_FOLLOW: "1"
       HERMES_DASHBOARD: "1"
-      HERMES_DASHBOARD_FILES_ROOT: "/"
       HERMES_DASHBOARD_HOST: "0.0.0.0"
       HERMES_DASHBOARD_PORT: "9119"
       HERMES_DASHBOARD_PUBLIC_URL: "https://hermes.blinkwired.com"
       HERMES_DASHBOARD_OIDC_ISSUER: "https://auth.blinkwired.com/application/o/hermes/"
       HERMES_DASHBOARD_OIDC_CLIENT_ID: "hermes-dashboard"
-    image: localhost/hermes-agent:v1.0.0-tools-1-photon-shortcut
+    image: localhost/hermes-agent:v1.0.0-tools-1-nexus-folder-browser
     pull_policy: never
     container_name: hermes
     restart: always
@@ -32,7 +31,7 @@ services:
     volumes:
     - type: volume
       source: nexus-root-view
-      target: /nexus
+      target: /opt/data/nexus
       read_only: true
       volume:
         nocopy: true

@@ -32,7 +32,7 @@ The shared Hermes coordinator uses its terminal over SSH for host files. Use `ss
 
 Use `ssh -T nexus-mgmt health` for the existing pinned Nexus SSH connection on the Docker VLAN. Keep strict host-key checking and the dedicated identity; start with the `health` operation. The dispatcher also accepts `sudo` commands as Nexus root: the route is a privileged coordinator-only capability, not a restricted-verb security boundary. Do not expose it to autonomous workers. Do not use or expand it beyond the approved task.
 
-Hermes Desktop can browse from the dashboard container’s `/`. Open `/nexus` for the read-only view of the Nexus root filesystem. The view excludes nested mounts such as `/proc` and `/run`. Use the existing mounts for shared datasets, and use the coordinator SSH route or `sudo -i` as `iragonforce` for permission-restricted host files.
+In the Hermes Desktop folder picker, `/` starts at the managed browser root. Open `/opt/data/nexus` for the read-only view of the Nexus root filesystem. The view excludes nested mounts such as `/proc` and `/run`. Use the existing mounts for shared datasets, and use the coordinator SSH route or `sudo -i` as `iragonforce` for permission-restricted host files.
 
 Preserve bulk/fast pools, existing datasets, snapshots and migration references. Never format/recreate pools or upgrade features as routine setup. Migration archive: `/mnt/bulk/debian-migration`. Maintained Compose: `/srv/containers/compose`; active fast-backed data: `/srv/containers/data`; builds: `/srv/containers/builds`; private credentials: `/etc/nexus/secrets`.
 

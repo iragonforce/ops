@@ -8455,11 +8455,11 @@
       "host": "nexus",
       "target": "/srv/containers/compose/hermes/compose.yaml",
       "source": "hosts/nexus/files/srv/containers/compose/hermes/compose.yaml",
-      "baseline_sha256": "c5632d6a1eb8179a0f966f058775f3a077663bc2bcae8c3c9aedaaeba0af93e8",
+      "baseline_sha256": "99624b66ae61c84b3c3d9766593eb5e37775a9496b054f6dd02dcccb82411b2f",
       "mode": 420,
       "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
-      "deployed_sha256": "99624b66ae61c84b3c3d9766593eb5e37775a9496b054f6dd02dcccb82411b2f",
+      "deployed_sha256": "fa5124cacb93a0c63271cfaace62f7e07e02bb82910ca2d524aa8dcf788735c5",
       "verified_at": "2026-12-15"
     },
     {
