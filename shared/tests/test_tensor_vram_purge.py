@@ -1,6 +1,7 @@
 """Exercise standby reclamation against a disposable controller state."""
 
 import fcntl
+from collections import defaultdict
 from contextlib import contextmanager
 import importlib.util
 import os
@@ -31,6 +32,18 @@ class StandbyReclamationTests(unittest.TestCase):
         self.marker.touch(mode=0o600)
         self.marker.write_bytes(b'standby\n')
         self.epoch = self.marker.stat().st_mtime_ns
+        # Older tests exercise pidfd and epoch mechanics independently of
+        # checkpoint parsing; the dedicated checkpoint suite tests the real
+        # pre-signal gate, saved inventory and PID/start-time matching.
+        checkpoint = patch.object(purge, 'capture_reclamation_checkpoint',
+                                  return_value=defaultdict(lambda: 111))
+        checkpoint.start()
+        self.addCleanup(checkpoint.stop)
+        # These legacy pidfd/epoch tests use synthetic target descriptors and
+        # intentionally bypass the separately tested evidence integration.
+        journal = patch.object(purge, 'open_termination_journal')
+        journal.start().return_value.observe_exit.return_value = False
+        self.addCleanup(journal.stop)
 
     def test_user_rejected_before_gpu_discovery(self):
         self.marker.unlink()
@@ -38,6 +51,19 @@ class StandbyReclamationTests(unittest.TestCase):
             with self.assertRaises(purge.StandbyEnded):
                 purge.reclaim(self.run_dir, self.epoch)
         targets.assert_not_called()
+
+    def test_reclaim_journal_distinguishes_idle_pass_and_cancelled_pass(self):
+        with (patch.object(purge.syslog, 'openlog'),
+              patch.object(purge.syslog, 'syslog') as journal,
+              patch.object(purge, '_reclaim', side_effect=[0, purge.StandbyEnded()])):
+            self.assertEqual(purge.reclaim(self.run_dir, self.epoch), 0)
+            with self.assertRaises(purge.StandbyEnded):
+                purge.reclaim(self.run_dir, self.epoch)
+        self.assertEqual([call.args[1] for call in journal.call_args_list],
+                         ['event=vram-reclaim result=requested',
+                          'event=vram-reclaim result=completed targets=0',
+                          'event=vram-reclaim result=requested',
+                          'event=vram-reclaim result=aborted reason=standby-ended'])
 
     def test_recovering_or_different_standby_epoch_denied(self):
         self.marker.write_bytes(b'recovering\n')

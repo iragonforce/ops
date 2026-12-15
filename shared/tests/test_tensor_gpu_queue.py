@@ -9,6 +9,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'scripts/tensor-gpu-queue.py'
 spec = importlib.util.spec_from_file_location('tensor_gpu_queue', SCRIPT)
@@ -42,6 +43,20 @@ class QueueTest(unittest.TestCase):
         self.assertEqual(30, self.q.summary()['counts']['completed'])
         self.assertIsNone(self.q.claim('idle','worker-b',now=200))
         self.assertEqual(0, sum(created for _, created in self.q.submit_batch(names,now=201)))
+
+    def test_typed_receipts_and_journal_do_not_include_private_tokens(self):
+        job, _ = self.q.submit_typed('tts_wav', 'v1', 'a' * 64, 'private-input', now=100)
+        with patch.object(mod.syslog, 'openlog'), patch.object(mod.syslog, 'syslog') as journal:
+            row = self.q.claim('idle', 'w', now=101, kinds=('tts_wav',))
+            self.q.finish(job, 'w', now=102, attempt=row['attempt'],
+                          lease_token=row['lease_token'], result_ref='private-output')
+        self.assertEqual([f'event=gpu-job kind=tts_wav id={job} state={state} attempt=1'
+                          for state in ('running', 'completed')],
+                         [call.args[1] for call in journal.call_args_list])
+        receipt, = self.q.list_jobs(kind='tts_wav')
+        self.assertEqual(receipt['updated_at'], '1970-01-01T00:01:42.000Z')
+        self.assertNotIn('private-', repr(receipt))
+        self.assertEqual(self.q.list_jobs(kind='mineru_pdf'), [])
 
     def test_priority_desc_fifo_within_priority(self):
         self.q.submit('low-a', priority=-1, now=10)

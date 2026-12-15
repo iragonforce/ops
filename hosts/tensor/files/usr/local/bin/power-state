@@ -16,6 +16,7 @@ Usage: power-state
        power-state get {HIBERNATE|CAFFEINATE}
        power-state set {HIBERNATE|CAFFEINATE}={0|1}
        power-state logs [--follow]
+       power-state gpu-jobs [--kind KIND]
 
 Read or change desktop power modes. See power-state(1).
 EOF
@@ -55,6 +56,20 @@ write_atomic() (
 
 power_log() {
     /usr/bin/logger -t power-state -- "$1" || :
+}
+
+log_gpu_state() {
+    local phase=$1 info holders scheduler=UNKNOWN
+    # Read the existing lease database without opening a writable scheduler.
+    if info=$(/usr/bin/timeout 2 /usr/bin/python3 -B \
+              "$home/.local/share/tensor-gpu/tensor-gpu-lifecycle-guard.py" 2>/dev/null) \
+       && holders=$(/usr/bin/jq -er '.state.leases | numbers' <<< "$info"); then
+        if (( holders > 0 )); then scheduler=ACTIVE
+        elif [[ $phase == standby ]]; then scheduler=IDLE
+        elif [[ $phase == awake || $phase == entering || $phase == recovering ]]; then scheduler=USER
+        fi
+    fi
+    power_log "event=gpu-state state=$scheduler reason=power-state phase=$phase"
 }
 
 desktop_notice() {
@@ -111,7 +126,10 @@ case "$#:${1-}:${2-}" in
     1:logs:|2:logs:--follow)
         exec /usr/bin/journalctl --boot --no-pager --output=short-iso-precise \
             --lines=80 --identifier=power-state --identifier=hypridle \
-            --identifier=hyprmoncfgd "${@:2}" ;;
+            --identifier=hyprmoncfgd --identifier=tensor-gpu "${@:2}" ;;
+    1:gpu-jobs:|3:gpu-jobs:--kind)
+        require_owner
+        exec /usr/bin/python3 -B "$home/.local/share/tensor-gpu/tensor-gpu-queue.py" list "${@:2}" ;;
     2:get:HIBERNATE|2:get:CAFFEINATE) read_state; printf '%s\n' "${!2}" ;;
     2:set:HIBERNATE=[01]|2:set:CAFFEINATE=[01])
         require_owner
@@ -137,6 +155,7 @@ case "$#:${1-}:${2-}" in
             fi
         fi
         power_log "event=state HIBERNATE=$HIBERNATE CAFFEINATE=$CAFFEINATE phase=$phase"
+        log_gpu_state "$phase"
         notify_transitions "$phase"
         ;;
     *) usage >&2; exit 2 ;;

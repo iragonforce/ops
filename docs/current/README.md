@@ -136,6 +136,10 @@ Qwen, VoxCPM2 and native MinerU PDF conversion. The MinerU WebUI runs its
 interactive conversions on CPU. Legacy synchronous Hermes and VoxCPM2
 commands share the same lease and defer to queued work. Read the scheduler
 state with `python3 ~/.local/share/tensor-gpu/tensor_gpu_embedding.py gpu-state`.
+Use `power-state logs --follow` for scheduler, reclamation and job events,
+or `power-state gpu-jobs --kind tts_wav` for timestamped durable receipts
+(`mineru_pdf`, `qwen_chat`, and `embedding_batch` are also supported).
+Direct unmanaged model calls do not appear in the FIFO history.
 See [scheduler deployment and rollback](../changes/2026-12-07-tensor-three-state-gpu-scheduler.md).
 
 The existing Nexus broker commits durable submissions before contacting

@@ -18,6 +18,7 @@ from pathlib import Path
 import sqlite3
 import stat
 import sys
+import syslog
 import time
 import uuid
 from typing import Callable, Protocol
@@ -415,6 +416,20 @@ class SchedulerLease(LeaseManager):
         except LeaseError:
             return 'USER'
 
+    def _audit_state(self, state: str, reason: str) -> None:
+        try:
+            syslog.openlog('tensor-gpu')
+            syslog.syslog(syslog.LOG_INFO, f'event=gpu-state state={state} reason={reason}')
+        except OSError:
+            pass
+
+    def _audit_release(self, reason: str) -> None:
+        try:
+            state = self.scheduler_state()
+        except (OSError, sqlite3.Error, LeaseError):
+            state = 'UNKNOWN'
+        self._audit_state(state, reason)
+
     def _recover_interrupted(self) -> bool:
         state = self._state()
         holders = self._holders()
@@ -431,12 +446,34 @@ class SchedulerLease(LeaseManager):
                 self._conn.execute('DELETE FROM gpu_leases')
             if state['mode'] != 'normal' or holders:
                 self._set_state('normal', None, False)
+        if holders:
+            self._audit_release('recover-owner')
         return True
 
     def recover_interrupted(self) -> bool:
         """Called with worker.lock held, including on worker startup."""
         with self._guard():
             return self._recover_interrupted()
+
+    def acquire_manual_job(self, owner: str, resource: str, identity: OwnerIdentity) -> str:
+        """Reserve for an explicit user foreground request without desktop VRAM reclamation.
+
+        The caller must hold the shared worker lock. The backend performs only
+        non-destructive readiness checks; no standby epoch or purge is requested.
+        """
+        validate_identity(identity)
+        with self._guard():
+            if not self._recover_interrupted() or self._holders():
+                raise LeaseError('GPU workload still owns the lease')
+            if self._state()['mode'] != 'normal':
+                raise LeaseError('GPU lifecycle needs reconciliation')
+            self.backend.prepare_manual(resource)
+            with self._transaction():
+                token = str(uuid.uuid4())
+                self._insert_holder(token, owner, resource, identity)
+                self._set_state('reserved', resource, False)
+            self._audit_state('ACTIVE', 'foreground-admission')
+            return token
 
     def acquire_job(self, owner: str, resource: str, identity: OwnerIdentity) -> str:
         validate_identity(identity)
@@ -449,10 +486,12 @@ class SchedulerLease(LeaseManager):
             # The controller cannot withdraw IDLE between this check and the
             # durable ACTIVE transition. Earlier reclamation can be cancelled
             # by resume, since each destructive action checks the same epoch.
-            with self.backend.idle_guard(epoch), self._transaction():
-                token = str(uuid.uuid4())
-                self._insert_holder(token, owner, resource, identity)
-                self._set_state('reserved', resource, False)
+            with self.backend.idle_guard(epoch):
+                with self._transaction():
+                    token = str(uuid.uuid4())
+                    self._insert_holder(token, owner, resource, identity)
+                    self._set_state('reserved', resource, False)
+                self._audit_state('ACTIVE', 'fifo-admission')
                 return token
 
     def release_job(self, token: str) -> None:
@@ -466,12 +505,14 @@ class SchedulerLease(LeaseManager):
                 self._conn.execute('DELETE FROM gpu_leases WHERE token=?', (token,))
                 self._set_state('normal' if clean else 'restore_pending',
                                 None if clean else resource, False)
+            self._audit_release('lease-release' if clean else 'cleanup-deferred')
             if not clean:
                 print('GPU cleanup deferred to the existing worker', file=sys.stderr, flush=True)
 
     @contextlib.contextmanager
-    def job(self, owner: str, resource: str, identity: OwnerIdentity):
-        token = self.acquire_job(owner, resource, identity)
+    def job(self, owner: str, resource: str, identity: OwnerIdentity, *, manual: bool = False):
+        token = (self.acquire_manual_job(owner, resource, identity) if manual
+                 else self.acquire_job(owner, resource, identity))
         try:
             yield
         finally:

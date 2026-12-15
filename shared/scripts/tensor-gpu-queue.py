@@ -20,6 +20,7 @@ from pathlib import Path
 import re
 import sqlite3
 import sys
+import syslog
 import time
 import uuid
 
@@ -65,6 +66,17 @@ def typed_idempotency_key(kind: str, revision: str, digest: str) -> str:
 def _token(value: str | None, label: str) -> None:
     if not isinstance(value, str) or not TOKEN.fullmatch(value):
         raise QueueError(f"{label} must be an opaque 1–128 character token, not a path or content")
+
+
+def log_job(kind: str, job_id: str, state: str, attempt: int) -> None:
+    if kind not in TYPED_KINDS or not re.fullmatch(r'[0-9a-f-]{32,36}', job_id):
+        return
+    try:
+        syslog.openlog('tensor-gpu')
+        syslog.syslog(syslog.LOG_INFO,
+                      f'event=gpu-job kind={kind} id={job_id} state={state} attempt={attempt}')
+    except OSError:
+        pass  # Log delivery cannot undo a committed queue operation.
 
 
 class Queue:
@@ -361,7 +373,8 @@ class Queue:
             claimed = dict(row)
             claimed.update(attempt=row["attempts"] + 1, lease_token=token,
                            lease_until=now + lease_seconds)
-            return claimed
+        log_job(row['kind'], row['id'], 'running', claimed['attempt'])
+        return claimed
 
     def finish(self, job_id: str, worker: str, now: float | None = None,
                error: str | None = None, *, attempt: int | None = None,
@@ -403,7 +416,8 @@ class Queue:
                     result_ref=?, last_error=?
                 WHERE id=?
             """, (state, due, now, result_ref, last_error, job_id))
-            return state
+        log_job(row['kind'], job_id, state, row['attempts'])
+        return state
 
     def transition(self, job_id: str, operation: str, now: float | None = None) -> str:
         now = time.time() if now is None else now
@@ -452,15 +466,23 @@ class Queue:
         ).fetchall()}
         return {"paused": self.paused(), "counts": counts, "total": sum(counts.values())}
 
-    def list_jobs(self, limit: int = 30) -> list[dict]:
-        if not (1 <= limit <= 100):
-            raise QueueError("limit must be 1..100")
-        rows = self.db.execute("""
-            SELECT id,kind,priority,state,attempts,max_attempts,seq
-            FROM jobs ORDER BY seq DESC LIMIT ?
-        """, (limit,)).fetchall()
-        # Source strings, file paths, error details and tokens never printed.
-        return [dict(r) for r in rows]
+    def list_jobs(self, limit: int = 30, kind: str | None = None) -> list[dict]:
+        return job_rows(self.db, limit, kind)
+
+
+def job_rows(db: sqlite3.Connection, limit: int, kind: str | None) -> list[dict]:
+    if not (1 <= limit <= 100):
+        raise QueueError("limit must be 1..100")
+    if kind is not None and kind not in TYPED_KINDS:
+        raise QueueError("Unknown GPU job kind")
+    rows = db.execute("""
+        SELECT id,kind,priority,state,attempts,max_attempts,seq,
+            strftime('%Y-%m-%dT%H:%M:%fZ',created_at,'unixepoch') AS created_at,
+            strftime('%Y-%m-%dT%H:%M:%fZ',updated_at,'unixepoch') AS updated_at
+        FROM jobs WHERE ? IS NULL OR kind=? ORDER BY seq DESC LIMIT ?
+    """, (kind, kind, limit)).fetchall()
+    # Source strings, file paths, error details and tokens never printed.
+    return [dict(r) for r in rows]
 
 
 @contextlib.contextmanager
@@ -493,6 +515,7 @@ def parser() -> argparse.ArgumentParser:
     subs.add_parser("status")
     p = subs.add_parser("list")
     p.add_argument("--limit", type=int, default=30)
+    p.add_argument("--kind", choices=TYPED_KINDS)
     p = subs.add_parser("submit")
     p.add_argument("--source", required=True, help="Synthetic fixture ID only; not a document path")
     p.add_argument("--priority", type=int, default=0)
@@ -516,11 +539,17 @@ def parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
+    if args.action == "list":
+        if not args.db.is_file():
+            raise QueueError("Existing job history is unavailable")
+        ensure_private_state(args.db)
+        with contextlib.closing(sqlite3.connect(args.db.absolute().as_uri() + '?mode=ro', uri=True)) as db:
+            db.row_factory = sqlite3.Row
+            print(json.dumps(job_rows(db, args.limit, args.kind), sort_keys=True))
+        return 0
     with Queue(args.db) as queue:
         if args.action == "status":
             print(json.dumps(queue.summary(), sort_keys=True))
-        elif args.action == "list":
-            print(json.dumps(queue.list_jobs(args.limit), sort_keys=True))
         elif args.action == "submit":
             ident, created = queue.submit(args.source, args.priority, args.max_attempts)
             print(json.dumps({"id": ident, "created": created}))
