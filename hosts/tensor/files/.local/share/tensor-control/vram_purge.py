@@ -25,7 +25,8 @@ PROTECTED = {
     'Hyprland', 'Xwayland', 'Xorg',
 }
 DISPLAY = {'Hyprland', 'Xwayland', 'Xorg'}
-MANAGED_UNITS = {'hermes-llama.service', 'ollama.service', 'tensor-gpu-embedding-worker.service'}
+MANAGED_UNITS = {'hermes-llama.service', 'ollama.service', 'tensor-gpu-embedding-worker.service',
+                 'swaync.service'}
 
 
 class StandbyEnded(RuntimeError):

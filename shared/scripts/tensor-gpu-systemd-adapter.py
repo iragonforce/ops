@@ -22,6 +22,12 @@ from urllib.request import ProxyHandler, Request, build_opener
 SCRIPT_DIR = Path(__file__).resolve().parent
 PROBE_FILE = SCRIPT_DIR / 'tensor-gpu-probe.py'
 WALLPAPER_UNIT = 'wallpaper-engine-sync.service'
+SWAYNC_UNIT = 'swaync.service'
+DESKTOP_COMPUTE_EXES = {
+    WALLPAPER_UNIT: frozenset({'/opt/linux-wallpaperengine/linux-wallpaperengine',
+                              '/usr/bin/linux-wallpaperengine'}),
+    SWAYNC_UNIT: frozenset({'/usr/bin/swaync'}),
+}
 REQUIRED_FREE_MIB = 10200
 RESTORE_DB = Path.home() / '.local/state/tensor-gpu-lease/queue.sqlite3'
 
@@ -194,28 +200,67 @@ class TensorSchedulerBackend:
     def _service(self, unit):
         return self.probe.service_state(unit, self.run)
 
+    @staticmethod
+    def _desktop_compute_unit(pid, *, proc_root=Path('/proc')):
+        """Require both the installed executable and its owner's systemd unit."""
+        uid = os.geteuid()
+        process = proc_root / str(pid)
+        try:
+            if process.stat().st_uid != uid:
+                return None
+            executable = os.readlink(process / 'exe')
+            groups = (process / 'cgroup').read_text().splitlines()
+        except OSError:
+            return None  # Unknown evidence is not an exemption.
+        prefix = f'0::/user.slice/user-{uid}.slice/user@{uid}.service/app.slice/'
+        for unit, paths in DESKTOP_COMPUTE_EXES.items():
+            if executable in paths and prefix + unit in groups:
+                return unit
+        return None
+
+    def unowned_compute(self, *, allow_managed_wallpaper=False):
+        """Wallpaper is exempt only before stopping its own supervised unit."""
+        allowed = {SWAYNC_UNIT}
+        if allow_managed_wallpaper:
+            allowed.add(WALLPAPER_UNIT)
+        return [pid for pid in self.probe.compute_pids(self.run)
+                if self._desktop_compute_unit(pid) not in allowed]
+
+    def prepare_desktop_compute(self, epoch):
+        """Drain only supervised wallpaper clients before any broader reclaim."""
+        stopped = ('inactive', 'failed')
+        with self.idle_guard(epoch):
+            if self._service(self.LLAMA_UNIT) not in stopped:
+                raise self.lease_error('Unowned llama service is still running')
+            if self.unowned_compute(allow_managed_wallpaper=True):
+                raise self.lease_error('An unowned compute workload is still resident')
+            state = self._service(WALLPAPER_UNIT)
+            if state not in (*stopped, 'deactivating'):
+                self._ctl('--no-block', 'stop', WALLPAPER_UNIT)
+        # A renderer drain can outlast the probe's five-second command limit.
+        # Do not hold the standby lock through the wait: keyboard wake can win.
+        deadline = time.monotonic() + 20
+        while True:
+            with self.idle_guard(epoch):
+                if self._service(WALLPAPER_UNIT) in stopped:
+                    if self.unowned_compute():
+                        raise self.lease_error('Compute workload still resident after wallpaper stop')
+                    return
+            if time.monotonic() >= deadline:
+                raise self.lease_error('Wallpaper Engine did not stop within 20 seconds')
+            time.sleep(.25)
+
     def prepare(self, resource, epoch):
         """Reclaim every admission; leave sizing and offload to the model runtime."""
         try:
-            with self.idle_guard(epoch):
-                if self._service(self.LLAMA_UNIT) not in ('inactive', 'failed'):
-                    raise self.lease_error('Unowned llama service is still running')
-                if self._service(WALLPAPER_UNIT) not in ('inactive', 'failed'):
-                    self._ctl('stop', WALLPAPER_UNIT)
+            self.prepare_desktop_compute(epoch)
             count = self.purge.reclaim(self.RUN_DIR, epoch)
-            # The GGUF size is a reclaim hint only. GPU residency depends on
-            # the layers and buffers selected by llama.cpp at startup.
-            if (resource == self.LLAMA_RESOURCE
-                    and self.probe.gpu_memory(self.run)['free_mib'] * 1024**2 < self.LLAMA_MODEL.stat().st_size):
-                displays = self.purge.reclaim(self.RUN_DIR, epoch, display_only=True)
-                if displays:
-                    count += displays
-                    # The existing seat supervisor restarts Hyprland. Reapply
-                    # standby DPMS to the new compositor, if still IDLE.
-                    self.reblank_display(epoch)
+            # Keep Hyprland/Xwayland on the live seat: Ctrl+L depends on the
+            # compositor. Desktop GPU apps are reclaimed above; zero display
+            # VRAM requires a separate out-of-compositor wake mechanism.
             if count:
                 print(f'IDLE VRAM reclamation signaled {count} desktop GPU clients', file=sys.stderr, flush=True)
-            if self.probe.compute_pids(self.run):
+            if self.unowned_compute():
                 raise self.lease_error('An unowned compute workload is still resident')
         except self.purge.StandbyEnded as exc:
             raise self.lease_error('Tensor is outside visual standby') from exc
@@ -242,7 +287,7 @@ class TensorSchedulerBackend:
                     self._ctl('stop', self.LLAMA_UNIT)
                 return self._service(self.LLAMA_UNIT) in ('inactive', 'failed')
             if resource and resource.startswith('ollama:'):
-                return (not self.probe.compute_pids(self.run)
+                return (not self.unowned_compute()
                         or self._drain_ollama(resource.split(':', 1)[1]))
             # TTS and MinerU execute synchronously in the worker control group.
             # systemd stops remaining children before restarting the worker.

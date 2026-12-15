@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 from unittest.mock import Mock
 import importlib.util
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -169,24 +170,80 @@ class ReclamationTest(unittest.TestCase):
         self.assertTrue(backend.recover_workload("ollama:embedding"))
         backend._drain_ollama.assert_not_called()
 
-    def test_display_reclamation_reblanks_under_same_idle_epoch(self):
+    def test_unowned_compute_refused_before_wallpaper_stop(self):
+        probe = Mock()
+        probe.service_state.side_effect = lambda name, run: (
+            'active' if name == adapter.WALLPAPER_UNIT else 'inactive')
+        probe.compute_pids.return_value = [1234]
+        purge = Mock()
+        purge.StandbyEnded = RuntimeError
+        purge.standby_guard.side_effect = (
+            lambda _run_dir, epoch=None: self.gpu.idle_guard(epoch))
+        self.gpu.idle = True
+        controller = Mock()
+        backend = adapter.TensorSchedulerBackend(
+            lease.LeaseError, run=controller, probe=probe,
+            purge=purge, guard=Mock())
+        with self.assertRaisesRegex(lease.LeaseError, 'unowned compute'):
+            backend.prepare(backend.LLAMA_RESOURCE, 1)
+        controller.assert_not_called()
+        purge.reclaim.assert_not_called()
+
+    def test_gpu_reclamation_keeps_hyprland_wake_path(self):
         probe = Mock()
         probe.service_state.return_value = "inactive"
-        probe.gpu_memory.return_value = {"free_mib": 0}
         probe.compute_pids.return_value = []
         purge = Mock()
         purge.StandbyEnded = RuntimeError
         purge.standby_guard.side_effect = lambda _run_dir, epoch=None: self.gpu.idle_guard(epoch)
-        purge.reclaim.side_effect = [0, 2]
+        purge.reclaim.return_value = 2
         self.gpu.idle = True
-        backend = adapter.TensorSchedulerBackend(lease.LeaseError, run=Mock(), probe=probe,
-                                                 purge=purge, guard=Mock())
-        model = self.path.parent / "fake-model.gguf"
-        model.write_bytes(b"model")
-        backend.LLAMA_MODEL = model
-        desktop = Mock()
-        backend._load = Mock(return_value=desktop)
+        backend = adapter.TensorSchedulerBackend(lease.LeaseError, run=Mock(),
+                                                 probe=probe, purge=purge, guard=Mock())
         backend.prepare(backend.LLAMA_RESOURCE, 1)
-        desktop.dispatch.assert_called_once_with('hl.dsp.dpms({action="off"})')
+        purge.reclaim.assert_called_once_with(backend.RUN_DIR, 1)
         self.assertEqual(purge.standby_guard.call_count, 2)
-        purge.reclaim.assert_called_with(backend.RUN_DIR, 1, display_only=True)
+
+    def test_desktop_compute_exemption_requires_exact_executable_and_unit(self):
+        proc = self.path.parent / 'fake-proc'
+        uid = os.geteuid()
+        prefix = f'0::/user.slice/user-{uid}.slice/user@{uid}.service/app.slice/'
+        for pid, exe, cgroup, expected in (
+            (1, '/usr/bin/swaync', prefix + 'swaync.service', 'swaync.service'),
+            (2, '/opt/linux-wallpaperengine/linux-wallpaperengine',
+             prefix + adapter.WALLPAPER_UNIT, adapter.WALLPAPER_UNIT),
+            (3, '/tmp/swaync', prefix + 'swaync.service', None),
+            (4, '/usr/bin/swaync', prefix + 'unrelated.service', None),
+            (5, '/usr/bin/swaync', prefix + 'unrelated.service/swaync.service', None),
+        ):
+            process = proc / str(pid)
+            process.mkdir(parents=True)
+            (process / 'exe').symlink_to(exe)
+            (process / 'cgroup').write_text(cgroup + '\n')
+            self.assertEqual(adapter.TensorSchedulerBackend._desktop_compute_unit(pid, proc_root=proc), expected)
+        self.assertIsNone(adapter.TensorSchedulerBackend._desktop_compute_unit(6, proc_root=proc))
+
+    def test_managed_wallpaper_must_drain_before_reclaim_swaync_stays(self):
+        self.gpu.idle = True
+        for wallpaper_drains in (True, False):
+            with self.subTest(wallpaper_drains=wallpaper_drains):
+                probe, purge, controller = Mock(), Mock(), Mock()
+                wallpaper = iter(('active', 'deactivating', 'inactive'))
+                probe.service_state.side_effect = lambda unit, _: (
+                    next(wallpaper) if unit == adapter.WALLPAPER_UNIT else 'inactive')
+                probe.compute_pids.side_effect = [[41, 42], [42] if wallpaper_drains else [41, 42], [42]]
+                purge.StandbyEnded = RuntimeError
+                purge.standby_guard.side_effect = lambda _, epoch=None: self.gpu.idle_guard(epoch)
+                purge.reclaim.return_value = 0
+                backend = adapter.TensorSchedulerBackend(lease.LeaseError, run=controller,
+                                                         probe=probe, purge=purge, guard=Mock())
+                backend._desktop_compute_unit = Mock(side_effect={41: adapter.WALLPAPER_UNIT,
+                                                                  42: adapter.SWAYNC_UNIT}.get)
+                if wallpaper_drains:
+                    backend.prepare(backend.LLAMA_RESOURCE, 1)
+                    purge.reclaim.assert_called_once()
+                else:
+                    with self.assertRaisesRegex(lease.LeaseError, 'after wallpaper stop'):
+                        backend.prepare(backend.LLAMA_RESOURCE, 1)
+                    purge.reclaim.assert_not_called()
+                controller.assert_called_once_with(['/usr/bin/systemctl', '--user', '--no-block', 'stop', adapter.WALLPAPER_UNIT])
