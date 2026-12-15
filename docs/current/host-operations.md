@@ -28,7 +28,9 @@ Public routes use Cloudflare → cloudflared → NPM → app. Local split-DNS su
 
 ## Nexus storage and services
 
-The shared Hermes container reaches Nexus using the existing pinned `hermes-mgmt` SSH connection on the Docker VLAN. Keep strict host-key checking and the dedicated identity; start with the `health` operation. The dispatcher also accepts `sudo` commands as Nexus root: the route is a privileged coordinator-only capability, not a restricted-verb security boundary. Do not expose it to autonomous workers. Do not use or expand it beyond the approved task.
+The shared Hermes coordinator uses its terminal over SSH for host files. Use `ssh -T -o BatchMode=yes qubit` for the Mac and `ssh -T -o BatchMode=yes tensor` for Tensor. Both use the existing `iragonforce` account. Qubit uses the maintained LAN-to-Tailscale TCP helper from the Ops checkout. Verify the destination hostname and the remote diff after a write. The container-local file tools keep their `/opt/data` write boundary.
+
+Use `ssh -T nexus-mgmt health` for the existing pinned Nexus SSH connection on the Docker VLAN. Keep strict host-key checking and the dedicated identity; start with the `health` operation. The dispatcher also accepts `sudo` commands as Nexus root: the route is a privileged coordinator-only capability, not a restricted-verb security boundary. Do not expose it to autonomous workers. Do not use or expand it beyond the approved task.
 
 Preserve bulk/fast pools, existing datasets, snapshots and migration references. Never format/recreate pools or upgrade features as routine setup. Migration archive: `/mnt/bulk/debian-migration`. Maintained Compose: `/srv/containers/compose`; active fast-backed data: `/srv/containers/data`; builds: `/srv/containers/builds`; private credentials: `/etc/nexus/secrets`.
 

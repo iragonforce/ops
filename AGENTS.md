@@ -17,6 +17,12 @@
 - Escalate genuinely new authorization decisions, destructive operations and material service disruption. Do not repeatedly request approval for routine steps already covered by the task.
 - Preserve working integrations, existing notifications and isolation. Keep Mem0 disabled; do not reactivate archived boards or dormant profiles without authorization.
 
+## Remote files from Nexus Hermes
+
+- The shared coordinator's terminal and file tools start in the Hermes Linux container. Use the terminal with `ssh -T -o BatchMode=yes qubit …` for Qubit paths and `ssh -T -o BatchMode=yes tensor …` for Tensor paths. Paths under `/Users/iragonforce`, including `secondBrain`, belong to Qubit.
+- For authorized Nexus host operations, use `ssh -T nexus-mgmt health` to verify the existing privileged route, then use its documented dispatcher. These routes are for the shared coordinator.
+- Check the remote hostname before editing. Read and edit on the target over SSH, then check the remote file and use `git status --short -- <file>` or `git diff -- <file>` for repository files before reporting success. The local file tools and `HERMES_WRITE_SAFE_ROOT` govern the container filesystem.
+
 ## Security and preservation
 
 - Protect services, credentials, data, recovery records, identities, network segmentation and unsaved work.

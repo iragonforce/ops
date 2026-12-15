@@ -13638,6 +13638,20 @@
     },
     {
       "host": "nexus",
+      "target": "/srv/containers/data/hermes/data/.ssh/homelab-hosts.conf",
+      "source": "hosts/nexus/files/srv/containers/data/hermes/data/.ssh/homelab-hosts.conf",
+      "baseline_sha256": null,
+      "allow_create": true,
+      "mode": 384,
+      "uid": 10000,
+      "gid": 10000,
+      "group": "ssh",
+      "deployed": true,
+      "deployed_sha256": "a1b432d239c47dabc50b3f110ce0702a57babec1c135da4d88a8221e9c096598",
+      "verified_at": "2026-12-14"
+    },
+    {
+      "host": "nexus",
       "target": "/srv/containers/data/hermes/data/workspace/AGENTS.md",
       "source": "AGENTS.md",
       "baseline_sha256": "0e6303cd97c929af512de432bc73f1741491b3ea5e372b1f6f318b39fb264390",
