@@ -1,0 +1,22 @@
+.TH VAULT-PDF-PILOT 1 "December 2026" "Ops"
+.SH NAME
+vault-pdf-pilot.py \- verify a native MinerU result and generate private atomic-note drafts
+.SH SYNOPSIS
+.B python3 shared/scripts/vault-pdf-pilot.py export
+.I RECEIPT SOURCE_PDF OUT
+.br
+.B python3 shared/scripts/vault-pdf-pilot.py generate
+.I INPUT OUT
+.BI --source " VAULT_PATH " --course " CODE " --index " PATHS_JSON " --id-script " HEX_DATE_ID_JS"
+.SH DESCRIPTION
+On Tensor, submit a PDF with the existing mineru-submit command. Save the completed mineru-result JSON to an owner-only file, then run export with the same source PDF. Export verifies native result hashes, input page count and relative image references. It copies the extracted Markdown as-is and records image and source hashes. OCR is not guaranteed correct.
+.PP
+On Nexus, generate uses the authorized coordinator socket and the existing managed Qwen queue. Input is the private export directory. The index is a JSON array of prefiltered, existing, vault-relative Markdown paths. Supply the vault's Git-owned local ID function. The optional --guidance file requests an additional stateless correction. Output is a new review-only directory. Neither command edits the live vault or starts a timer. Model receipts stay under INPUT. Do not publish either folder automatically.
+.SH LIMITS
+The pilot is limited to short extracts and two to four concepts. It does not schedule future PDFs, backfill existing notes, process empty notes, provide a Dataview dashboard, or automate narration. Markdown, links, and card content need human review in Obsidian before promotion. Keep the extraction, review inputs, receipts and decks out of public Ops.
+.SH DEPENDENCIES
+Linux Python 3.11 or later; pdfinfo and existing MinerU runtime on Tensor; Node.js, a trusted ID script, and the existing isolated Tensor handoff socket on Nexus. Existing VoxCPM2 tooling is separate.
+.SH SEE ALSO
+.BR tensor-mineru-adapter (1),
+.BR hermes-tensor-handoff (1),
+.BR tts (1)
