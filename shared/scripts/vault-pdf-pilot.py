@@ -13,6 +13,7 @@ import struct
 import subprocess
 import tempfile
 import time
+import unicodedata
 import uuid
 from zoneinfo import ZoneInfo
 
@@ -312,13 +313,105 @@ def validated_text(text):
     return normalized.strip()
 
 
-def generate(inp, out, source, course, index, ids, address, guidance=None, approval=None, reviewed=None):
+def name_key(value):
+    return unicodedata.normalize('NFC',value).casefold()
+
+
+def title_filename(title):
+    if (not 1 <= len(title) <= 100 or title.strip() != title or title.startswith('.') or title.endswith('.')
+            or re.search(r'[<>:"/\\|?*#[\]^\x00-\x1f\x7f]',title)
+            or re.fullmatch(r'(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?',title,re.I)):
+        raise ValueError('Title cannot be used as a portable Obsidian filename')
+    return title+'.md'
+
+
+def link_terms(value):
+    return {re.sub(r'(?:ing|s)$','',w) if len(w)>5 or (len(w)>4 and w.endswith('s')) else w
+            for w in re.findall(r'\w{4,}',value.casefold())
+            if w not in {'that','this','which','with','from','when','have','must','then','both','also','such','each'}}
+
+
+def link_candidates(targets, title, body, sibling_titles):
+    query_title, query_body = link_terms(title), link_terms(body)
+    indexed_names = {name_key(Path(t).stem) for t in targets}
+    ranked = []
+    for target in set(targets):
+        if not eligible(target,kind='.md') or any(c in target for c in '[]|#^'):
+            continue
+        p = Path(target)
+        if name_key(p.stem)==name_key(title):
+            continue
+        terms = link_terms(p.stem)
+        score = 4*len(query_title & terms)+2*len(query_body & terms)+len(query_title & link_terms(str(p.parent)))
+        if score:
+            ranked.append((-score,target.removesuffix('.md')))
+    siblings = [t for t in sibling_titles if name_key(t)!=name_key(title) and name_key(t) not in indexed_names]
+    return siblings+[t for _,t in sorted(ranked)[:24]]
+
+
+def choose_links(address, rule, title, body, candidates, state):
+    if not candidates:
+        return []
+    selection = ('Find useful See Also links: matching rules, prerequisites, applications, or meaningful contrasts. '
+        'Aim for three to five distinct strong matches when supported; never fill a quota with weak matches. '
+        'Return up to five [index, confidence 0 to 1] pairs from CANDIDATES only, or []. TITLE: '+title
+        +' NOTE: '+body+' CANDIDATES: '+json.dumps(dict(enumerate(candidates)),ensure_ascii=False))
+    choices = []
+    for suffix in ('',' Return valid JSON without comments; example: [[0,0.90]].'):
+        try:
+            choices = chat(address,rule+selection+suffix,state)
+            break
+        except json.JSONDecodeError:
+            continue
+    if isinstance(choices,dict) and set(choices) in ({'result'},{'links'}):
+        choices = next(iter(choices.values()))
+    if not isinstance(choices,list):
+        raise ValueError('Invalid links response')
+    links = []
+    for choice in choices:
+        if isinstance(choice,list) and len(choice)==2:
+            i,score = choice
+            if type(i) is int and 0<=i<len(candidates) and type(score) in (int,float) and .75<score<=1:
+                if candidates[i] not in links:
+                    links.append(candidates[i])
+    return links[:5]
+
+
+def render_note(title, body, uid, created, course, source, links, cards):
+    tag = '' if course=='uncategorized' else f'  - {course}\n'
+    frontmatter = (f'---\nid: {uid}\ndate_created: {created}\ntags:\n{tag}  - ai-processed\n'
+        '  - flashcards\nsource: '+json.dumps(source,ensure_ascii=False)+'\naliases:\nflashcard_uid:\n---\n')
+    flashcards = '\n\n'.join(f'{q}\n??\n{a}' for q,a in cards)
+    return (frontmatter+f'# {title}\n\n{body}\n\n## Flashcards\n\n'+flashcards
+            +'\n\n## See Also\n'+''.join(f'- [[{link}]]\n' for link in links))
+
+
+def previous_note_ids(bundle, source):
+    """Reuse identity only from a previous pilot draft for the same PDF and exact title."""
+    found = {}
+    source_line = 'source: '+json.dumps(source,ensure_ascii=False)
+    for p in bundle.glob('*.md'):
+        if p.is_symlink() or not p.is_file():
+            continue
+        match = re.match(r'\A---\n(.*?)\n---\n\s*# ([^\n]+)\n',p.read_text(),re.S)
+        if not match or source_line not in match[1].splitlines():
+            continue
+        uid = re.search(r'(?m)^id: ([a-f0-9]{8,20})$',match[1])
+        created = re.search(r'(?m)^date_created: (\d{4}-\d\d-\d\dT\d\d:\d\d)$',match[1])
+        if not uid or not created or match[2] in found:
+            raise ValueError('Invalid or ambiguous identity in the previous draft bundle')
+        found[match[2]] = (uid[1],created[1])
+    return found
+
+
+def generate(inp, out, source, course, index, ids, address, guidance=None, approval=None, reviewed=None, prior=None):
     if not eligible(source, kind='.pdf'):
         raise ValueError('PDF source falls outside the pilot policy')
     if not re.fullmatch(r'[A-Z]{2,4}\d{3}|uncategorized', course):
         raise ValueError('Invalid course code')
     if out.exists() or not out.parent.is_dir():
         raise ValueError('Provide an unused output path in a protected directory')
+    identities = previous_note_ids(prior,source) if prior is not None else {}
     meta = json.loads((inp/'extraction.json').read_text())
     md = reviewed_reference(inp/'lecture.md', meta, approval, reviewed)
     image_paths = set(assets(inp, md)) | {relative(p) for p in meta['images']}
@@ -343,8 +436,9 @@ def generate(inp, out, source, course, index, ids, address, guidance=None, appro
     for pair in entries:
         title, quote = pair
         title = validated_text(title)
-        if '\n' in title or len(title)>100 or title.casefold() in {n[0].casefold() for n in notes}:
-            raise ValueError('Invalid or repeated concept title')
+        title_filename(title)
+        if name_key(title) in {name_key(n[0]) for n in notes}:
+            raise ValueError('Repeated concept title')
         body = chat(address, rule + 'Write a precise self-contained 3–4 sentence conceptual atomic note, not a solution to an exercise. Distinguish sufficient assumptions from necessary ones, finite limits from continuity at the point, and products from quotients. Use $...$ for math. Output {"note":"plain paragraph"}. CONCEPT AND SOURCE EVIDENCE: '+json.dumps(pair,ensure_ascii=False),state)
         if isinstance(body, dict) and set(body) == {'note'}:
             body = body['note']
@@ -359,32 +453,7 @@ def generate(inp, out, source, course, index, ids, address, guidance=None, appro
             body=validated_text(corrected['note'])
             if '$' in body:
                 raise ValueError('Correction introduced an equation into the prose-only review draft')
-        words = set(re.findall(r'\w{4,}',(title+' '+body).casefold()))
-        ranked = [(len(words & set(re.findall(r'\w{4,}',t.casefold()))),t) for t in targets]
-        candidates = [t for score,t in sorted(ranked,key=lambda pair:(-pair[0],pair[1])) if score][:12]
-        selection = 'Select only strongly related notes from these numbered titles. Return [[index, confidence between 0 and 1], ...] or []. CONCEPT: '+title+' NOTE: '+body+' CANDIDATES: '+json.dumps(dict(enumerate(candidates)),ensure_ascii=False)
-        choices = []
-        for suffix in ('',' Return valid JSON without comments; example: [[0,0.90]].'):
-            try:
-                choices = chat(address, rule + selection + suffix, state)
-                break
-            except json.JSONDecodeError:
-                continue
-        if isinstance(choices,dict) and set(choices) in ({'result'},{'links'}):
-            choices = next(iter(choices.values()))
-        if not isinstance(choices,list):
-            raise ValueError('Invalid links response')
-        links=[]
-        for choice in choices:
-            if not isinstance(choice,list) or len(choice)!=2:
-                continue
-            i,score=choice
-            if type(i) is not int or not 0<=i<len(candidates) or type(score) not in (int,float) or not 0<=score<=1:
-                continue
-            link=candidates[i]
-            relative(link)
-            if score>.75 and link not in links and not any(c in link for c in '[]|#'):
-                links.append(link)
+
         for attempt in range(3):
             try:
                 cards = chat(address, rule + f'Task {attempt+1}: Write exactly 3 distinct, meaningful recall questions. Every answer must be an EXACT contiguous quote from the note, not a paraphrase. Return [[question, answer], [question, answer], [question, answer]]. NOTE: '+body,state)
@@ -395,7 +464,8 @@ def generate(inp, out, source, course, index, ids, address, guidance=None, appro
             except ValueError:
                 if attempt==2:
                     raise
-        notes.append((title,body,links[:5],verified))
+        notes.append((title,body,verified))
+    titles = [title for title,_,_ in notes]
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         stage=Path(tmp)/'review'; stage.mkdir(mode=0o700)
         for p in [Path('lecture.md'),Path('lecture-raw.md'),Path('source.pdf'),Path('extraction.json'),*sorted(image_paths)]:
@@ -405,16 +475,25 @@ def generate(inp, out, source, course, index, ids, address, guidance=None, appro
             (stage/'reviewed-source.json').write_text(json.dumps({'approved_sha256': approval,
                 'normalized_sha256': digest(stage/'lecture-reviewed.md')},indent=2)+'\n')
         at=datetime.now(ZoneInfo('America/Toronto'))
-        for num,(title,body,links,cards) in enumerate(notes):
+        used_names = {name_key(p.name) for p in stage.iterdir()}
+        used_ids = set()
+        for num,(title,body,cards) in enumerate(notes):
+            filename = title_filename(title)
+            if name_key(filename) in used_names:
+                raise ValueError('Note title collides with an output file')
+            used_names.add(name_key(filename))
+            links = choose_links(address,rule,title,body,link_candidates(targets,title,body,titles),state)
             stamp=at+timedelta(seconds=num)
-            # Call the owner's existing template function, without reimplementing its ID format.
-            uid=subprocess.check_output(['node','-e','process.stdout.write(require(process.argv[1])({file:{creation_date:()=>process.argv[2]}}))',str(ids.resolve()),stamp.strftime('%Y%m%d%H%M%S')],text=True)
-            if not re.fullmatch(r'[a-f0-9]{8,20}',uid) or (stage/f'{uid}.md').exists():
+            if title in identities:
+                uid,created = identities[title]
+            else:
+                # Call the owner's existing template function, without reimplementing its ID format.
+                uid=subprocess.check_output(['node','-e','process.stdout.write(require(process.argv[1])({file:{creation_date:()=>process.argv[2]}}))',str(ids.resolve()),stamp.strftime('%Y%m%d%H%M%S')],text=True)
+                created = f'{stamp:%Y-%m-%dT%H:%M}'
+            if not re.fullmatch(r'[a-f0-9]{8,20}',uid) or uid in used_ids:
                 raise ValueError('Invalid or colliding note ID')
-            tag='' if course=='uncategorized' else f'  - {course}\n'
-            note=f'---\nid: {uid}\ndate_created: {stamp:%Y-%m-%dT%H:%M}\ntags:\n{tag}  - ai-processed\n  - flashcards\nsource: '+json.dumps(source,ensure_ascii=False)+'\naliases:\nflashcard_uid:\n---\n'
-            note+=f'\n# {title}\n\n{body}\n\n'+ '\n'.join(f'{q} ?? {a}' for q,a in cards)+'\n\n## See Also\n'+''.join(f'- [[{l.removesuffix(".md")}]]\n' for l in links)
-            (stage/f'{uid}.md').write_text(note)
+            used_ids.add(uid)
+            (stage/filename).write_text(render_note(title,body,uid,created,course,source,links,cards))
         stage.rename(out)
     print(f'Created {len(notes)} review-only atomic notes with {3*len(notes)} validated flashcards')
 
@@ -434,6 +513,7 @@ def main():
     n.add_argument('--guidance',type=Path,help='optional verified reviewer criteria for a fresh correction pass')
     n.add_argument('--reviewed-markdown',type=Path,help='separate Markdown corrected against the source PDF')
     n.add_argument('--reviewed-sha256',help='SHA-256 of the human-reviewed Markdown (required for math)')
+    n.add_argument('--previous-drafts',type=Path,help='reuse IDs and creation dates of matching drafts from the same PDF')
     n.add_argument('--socket',type=Path,default=Path('/opt/data/runtime/tensor-handoff/worker.sock'))
     a=p.parse_args()
     try:
@@ -441,7 +521,8 @@ def main():
             export_native(a.receipt,a.source,a.out)
         else:
             generate(a.input,a.out,a.source,a.course,a.index,a.id_script,a.socket,
-                     a.guidance.read_text() if a.guidance else None, a.reviewed_sha256, a.reviewed_markdown)
+                     a.guidance.read_text() if a.guidance else None, a.reviewed_sha256, a.reviewed_markdown,
+                     a.previous_drafts)
     except (ValueError, OSError) as exc:
         p.exit(1, f'{p.prog}: {exc}\n')
 

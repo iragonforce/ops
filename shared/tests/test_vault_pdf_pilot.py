@@ -4,6 +4,7 @@ import importlib.util
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location('pilot', Path(__file__).parents[1] / 'scripts/vault-pdf-pilot.py')
 assert spec is not None and spec.loader is not None
@@ -54,6 +55,46 @@ class VaultPdfPilot(unittest.TestCase):
         for bad in (0, 3, True, '2'):
             with self.assertRaises(ValueError):
                 pilot.grounded_concepts([['a',bad],['b',1]], lines)
+
+    def test_note_layout_matches_title_and_multiline_cards(self):
+        cards = [['Question 1?', 'Answer 1.'], ['Question 2?', 'Answer 2.'], ['Question 3?', 'Answer 3.']]
+        note = pilot.render_note('Function Limits','This is body text.','abcdef012345','2026-12-15T10:00',
+                                 'MTH207','Inbox/PDF/test.pdf',['Calculus/Continuity'],cards)
+        self.assertEqual(pilot.title_filename('Function Limits'), 'Function Limits.md')
+        self.assertIn('id: abcdef012345\n',note)
+        self.assertIn('\n---\n# Function Limits\n\nThis is body text.\n',note)
+        self.assertIn('## Flashcards\n\nQuestion 1?\n??\nAnswer 1.\n\nQuestion 2?\n??\nAnswer 2.'
+                      '\n\nQuestion 3?\n??\nAnswer 3.\n',note)
+        self.assertIn('## See Also\n- [[Calculus/Continuity]]\n',note)
+        for title in ('../../escape','Bad: Title','LPT1','A#B','C??','Ends.'):
+            with self.subTest(title=title), self.assertRaises(ValueError):
+                pilot.title_filename(title)
+
+    def test_link_candidates_include_siblings_without_self_or_ambiguous_names(self):
+        paths = ['Calculus/Continuity.md','Math/Function Limits.md','Course/Review.md','Definitions/Home.md']
+        result = pilot.link_candidates(paths, 'Function Limits', 'The limiting value of a function and its continuity.',
+                                       ['Function Limits','Continuity','Composite Limits'])
+        self.assertIn('Composite Limits', result)
+        self.assertIn('Calculus/Continuity', result)
+        self.assertNotIn('Continuity', result)
+        self.assertNotIn('Math/Function Limits', result)
+        self.assertTrue(all('Home' not in link for link in result))
+
+    def test_previous_draft_id_is_retained_only_for_same_pdf(self):
+        with tempfile.TemporaryDirectory() as root:
+            b = Path(root)
+            note = pilot.render_note('Function Limits','Body','abcdef012345','2026-12-15T10:00',
+                                     'MTH207','Inbox/PDF/test.pdf',[],[])
+            (b/'old-id.md').write_text(note)
+            self.assertEqual(pilot.previous_note_ids(b,'Inbox/PDF/test.pdf'),
+                             {'Function Limits':('abcdef012345','2026-12-15T10:00')})
+            self.assertEqual(pilot.previous_note_ids(b,'Inbox/PDF/other.pdf'),{})
+
+    def test_only_distinct_verified_model_link_choices_are_emitted(self):
+        candidates = ['Related Note','Calculus/Continuity','Unrelated Note']
+        with patch.object(pilot,'chat',return_value=[[1,.98],[0,.9],[1,.91],[2,.75],[3,1],['0',1]]):
+            self.assertEqual(pilot.choose_links(None,'','Limits','Note text',candidates,None),
+                             ['Calculus/Continuity','Related Note'])
 
     def test_normalizes_explicit_math_without_touching_code_or_prices(self):
         source = (r'Fine: \(\frac{1}{2}\), price $9.95 and literal \$x.' '\n'

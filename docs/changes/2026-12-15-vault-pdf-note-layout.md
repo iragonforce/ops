@@ -1,0 +1,7 @@
+# 2026-12-15: Match Obsidian PDF draft filenames and True Recall layout
+
+The review-only PDF generator now uses each note's title as its Markdown filename and starts the heading immediately after YAML. A previous-draft option preserves YAML IDs and dates only for exact title matches from the same source. The Flashcards section uses the installed True Recall separator on its own line, with blank lines between question/answer groups. See Also now also considers other concepts in the same bundle, ranks existing note names, and limits the output to distinct above-threshold model choices.
+
+Verification: 14 focused unit tests passed. The three prior private course drafts were rendered through the updated formatter with their IDs and prose preserved. Qubit readback confirmed three title filenames, no frontmatter gap, nine exact question/answer pairs recognized by the installed True Recall parser (without importing cards), and ten resolved link references, split 3/4/3. Tensor deferred the new model link-ranking job because a compute context remained resident, so references in the delivered bundle were reviewed and checked against the existing index and sibling files rather than represented as new model output. No vault, GPU scheduler, or True Recall database was changed.
+
+Rollback: revert the layout change on the review branch if necessary. The previous private draft bundle is untouched. The procedure and option are documented in `man/tensor/vault-pdf-pilot.1`.
