@@ -28,12 +28,28 @@ The Nexus management health command and existing root dispatcher responded.
 Effective SSH options for Tensor, GitHub and the two unrelated aliases matched
 the pre-change options. Qubit's Tailscale fallback was not exercised.
 
-Production gateway acceptance is blocked. After Nexus rebooted on December
-14, `agent-secrets.service` failed to unseal `bws-access-token` with the TPM
-and did not recreate `/run/agent-credentials/hermes.env`. Docker cannot start
-Hermes with that bind source missing. Restore the existing sealed credential
-through the approved Bitwarden recovery path, then check gateway health and
-exercise the same routes in a fresh coordinator session.
+## Production recovery
+
+After Nexus rebooted on December 14, `agent-secrets.service` failed to
+unseal `bws-access-token`. Docker could not start Hermes because the service
+had not recreated `/run/agent-credentials/hermes.env`.
+
+The owner staged the Bitwarden machine-account token in root-only volatile
+storage. Bitwarden authenticated it and returned all 24 required bindings.
+Nexus resealed it using the original TPM-only SHA-256 PCR 7 policy. A
+decryption readback matched before the sealed credential was installed.
+The encrypted preimage remains at
+`/etc/credstore.encrypted/bws-access-token.pre-reseal` for targeted rollback
+if the previous TPM state is restored. The temporary plaintext staging file
+was removed after acceptance.
+
+The credential service succeeded and the existing Hermes container reached
+Docker healthy status with gateway HTTP 200. The running coordinator's
+terminal tool reached Qubit and Tensor and checked the vault file's remote
+read and write permissions and clean Git status. The same tool reached the
+Nexus health command and verified the root dispatcher. These checks used
+the running service after restart. A second Nexus reboot and Qubit's
+Tailscale fallback were not exercised.
 
 ## Rollback
 
