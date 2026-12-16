@@ -223,6 +223,34 @@ class ReclamationTest(unittest.TestCase):
             self.assertEqual(adapter.TensorSchedulerBackend._desktop_compute_unit(pid, proc_root=proc), expected)
         self.assertIsNone(adapter.TensorSchedulerBackend._desktop_compute_unit(6, proc_root=proc))
 
+    def test_swayosd_exemption_requires_the_active_local_wayland_seat(self):
+        uid = os.geteuid()
+        proc = self.path.parent / 'fake-proc'
+        process = proc / '41'
+        process.mkdir(parents=True)
+        (process / 'exe').symlink_to('/usr/bin/swayosd-server')
+        cgroup = process / 'cgroup'
+        valid_group = f'0::/user.slice/user-{uid}.slice/session-c2.scope\n'
+        cgroup.write_text(valid_group)
+        valid_session = (f'User={uid}\nSeat=seat0\nRemote=no\nScope=session-c2.scope\n'
+                         'Type=wayland\nState=active\nClass=user\n')
+        loginctl = Mock(return_value=valid_session)
+        classify = adapter.TensorSchedulerBackend._desktop_compute_unit
+        self.assertEqual(classify(41, proc_root=proc, run=loginctl), adapter.SWAYOSD_DESKTOP)
+        self.assertEqual(loginctl.call_args.args[0][-1], 'c2')
+        for before, wrong in (('Remote=no', 'Remote=yes'), ('Type=wayland', 'Type=tty'),
+                              ('Seat=seat0', 'Seat=seat1'), ('State=active', 'State=closing'),
+                              ('Scope=session-c2.scope', 'Scope=session-other.scope')):
+            loginctl.return_value = valid_session.replace(before, wrong)
+            self.assertIsNone(classify(41, proc_root=proc, run=loginctl))
+        loginctl.return_value = valid_session
+        cgroup.write_text(valid_group.strip() + '/unrelated.scope\n')
+        self.assertIsNone(classify(41, proc_root=proc, run=loginctl))
+        cgroup.write_text(valid_group)
+        (process / 'exe').unlink()
+        (process / 'exe').symlink_to('/tmp/swayosd-server')
+        self.assertIsNone(classify(41, proc_root=proc, run=loginctl))
+
     def test_managed_wallpaper_must_drain_before_reclaim_swaync_stays(self):
         self.gpu.idle = True
         for wallpaper_drains in (True, False):
@@ -231,14 +259,14 @@ class ReclamationTest(unittest.TestCase):
                 wallpaper = iter(('active', 'deactivating', 'inactive'))
                 probe.service_state.side_effect = lambda unit, _: (
                     next(wallpaper) if unit == adapter.WALLPAPER_UNIT else 'inactive')
-                probe.compute_pids.side_effect = [[41, 42], [42] if wallpaper_drains else [41, 42], [42]]
+                probe.compute_pids.side_effect = [[41, 42, 43], [42, 43] if wallpaper_drains else [41, 42, 43], [42, 43]]
                 purge.StandbyEnded = RuntimeError
                 purge.standby_guard.side_effect = lambda _, epoch=None: self.gpu.idle_guard(epoch)
                 purge.reclaim.return_value = 0
                 backend = adapter.TensorSchedulerBackend(lease.LeaseError, run=controller,
                                                          probe=probe, purge=purge, guard=Mock())
-                backend._desktop_compute_unit = Mock(side_effect={41: adapter.WALLPAPER_UNIT,
-                                                                  42: adapter.SWAYNC_UNIT}.get)
+                units = {41: adapter.WALLPAPER_UNIT, 42: adapter.SWAYNC_UNIT, 43: adapter.SWAYOSD_DESKTOP}
+                backend._desktop_compute_unit = Mock(side_effect=lambda pid, **_: units.get(pid))
                 if wallpaper_drains:
                     backend.prepare(backend.LLAMA_RESOURCE, 1)
                     purge.reclaim.assert_called_once()

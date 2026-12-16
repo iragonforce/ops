@@ -10619,14 +10619,14 @@
       "host": "tensor",
       "target": "/home/iragonforce/.local/share/tensor-control/vram_purge.py",
       "source": "hosts/tensor/files/.local/share/tensor-control/vram_purge.py",
-      "baseline_sha256": "1d0aaf1d6ba8e9a643264c926bc7f2a661a265c552b03e2196df2c75e91b7d75",
+      "baseline_sha256": "e09c131d12076e7981645c666d65ff85e85a77adb966d92035675c715cfaae1b",
       "allow_create": true,
       "mode": 420,
       "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Check the native standby state immediately before bounded process signaling.",
       "group": "scripts-extra",
-      "deployed_sha256": "e09c131d12076e7981645c666d65ff85e85a77adb966d92035675c715cfaae1b",
+      "deployed_sha256": "02aeb7d5915c58e84a8b6956473f427ebd4d7b30dc27e2ba99e07b5ef5818c31",
       "verified_at": "2026-12-15"
     },
     {
@@ -14444,13 +14444,13 @@
       "host": "tensor",
       "target": "/home/iragonforce/.local/share/tensor-gpu/tensor-gpu-systemd-adapter.py",
       "source": "shared/scripts/tensor-gpu-systemd-adapter.py",
-      "baseline_sha256": "40df8e7a87190cf4ade1bfea9d1b85c0fcaa228216f8b0b8618ecf5bc9d0a392",
+      "baseline_sha256": "4bbc02faa21c715054e088291599510a122bb9bc0b7c4722a3468dafd2e5763f",
       "mode": 493,
       "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Reclaim idle GPU allocations and drain managed model services.",
       "group": "tensor-gpu-scheduler",
-      "deployed_sha256": "4bbc02faa21c715054e088291599510a122bb9bc0b7c4722a3468dafd2e5763f",
+      "deployed_sha256": "e429eff91c0d7c80b01c57371ae423fc5b0808be7f36fd2a59cd1824591dd03c",
       "verified_at": "2026-12-15"
     },
     {

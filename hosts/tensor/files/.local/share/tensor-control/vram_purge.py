@@ -20,7 +20,7 @@ RUN_DIR = Path('/run/user/1000')
 NVIDIA = '/usr/bin/nvidia-smi'
 PROTECTED = {
     'systemd', 'dbus-daemon', 'dbus-broker', 'login', 'sshd', 'polkitd',
-    'llama-server', 'ollama', 'openrgb', 'OpenLinkHub', 'hypridle', 'hyprlock',
+    'llama-server', 'ollama', 'openrgb', 'OpenLinkHub', 'hypridle', 'hyprlock', 'swayosd-server',
     # Ctrl+L input and window restore require a live compositor.
     'Hyprland', 'Xwayland', 'Xorg',
 }

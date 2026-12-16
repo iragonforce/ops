@@ -13,6 +13,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import time
@@ -23,6 +24,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 PROBE_FILE = SCRIPT_DIR / 'tensor-gpu-probe.py'
 WALLPAPER_UNIT = 'wallpaper-engine-sync.service'
 SWAYNC_UNIT = 'swaync.service'
+SWAYOSD_DESKTOP = 'swayosd-local-wayland'
 DESKTOP_COMPUTE_EXES = {
     WALLPAPER_UNIT: frozenset({'/opt/linux-wallpaperengine/linux-wallpaperengine',
                               '/usr/bin/linux-wallpaperengine'}),
@@ -201,8 +203,8 @@ class TensorSchedulerBackend:
         return self.probe.service_state(unit, self.run)
 
     @staticmethod
-    def _desktop_compute_unit(pid, *, proc_root=Path('/proc')):
-        """Require both the installed executable and its owner's systemd unit."""
+    def _desktop_compute_unit(pid, *, proc_root=Path('/proc'), run=None):
+        """Bind an exact installed executable to its supervised unit or local seat."""
         uid = os.geteuid()
         process = proc_root / str(pid)
         try:
@@ -216,15 +218,36 @@ class TensorSchedulerBackend:
         for unit, paths in DESKTOP_COMPUTE_EXES.items():
             if executable in paths and prefix + unit in groups:
                 return unit
+        # Hyprland's audio-start helper launches SwayOSD inside the seat's
+        # session scope, not a separate systemd user service. Verify logind's
+        # metadata rather than exempting an arbitrary process in that scope.
+        if executable == '/usr/bin/swayosd-server' and run is not None:
+            session_prefix = f'0::/user.slice/user-{uid}.slice/'
+            for group in groups:
+                if not group.startswith(session_prefix):
+                    continue
+                scope = group[len(session_prefix):]
+                match = re.fullmatch(r'session-([A-Za-z0-9]+)\.scope', scope)
+                if match is None:
+                    continue
+                expected = {'User': str(uid), 'Seat': 'seat0', 'Remote': 'no', 'Scope': scope,
+                            'Type': 'wayland', 'State': 'active', 'Class': 'user'}
+                try:
+                    response = run(['/usr/bin/loginctl', 'show-session',
+                                    *[f'--property={name}' for name in expected], match[1]])
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    return None
+                if dict(line.split('=', 1) for line in response.splitlines() if '=' in line) == expected:
+                    return SWAYOSD_DESKTOP
         return None
 
     def unowned_compute(self, *, allow_managed_wallpaper=False):
         """Wallpaper is exempt only before stopping its own supervised unit."""
-        allowed = {SWAYNC_UNIT}
+        allowed = {SWAYNC_UNIT, SWAYOSD_DESKTOP}
         if allow_managed_wallpaper:
             allowed.add(WALLPAPER_UNIT)
         return [pid for pid in self.probe.compute_pids(self.run)
-                if self._desktop_compute_unit(pid) not in allowed]
+                if self._desktop_compute_unit(pid, run=self.run) not in allowed]
 
     def prepare_desktop_compute(self, epoch):
         """Drain only supervised wallpaper clients before any broader reclaim."""
