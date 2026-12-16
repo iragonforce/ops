@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import shutil
 import socket
+import stat
 import struct
 import subprocess
 import tempfile
@@ -16,6 +17,7 @@ import time
 import unicodedata
 import uuid
 from zoneinfo import ZoneInfo
+import zipfile
 
 IMAGE = re.compile(r'!\[[^\]\n]*\]\(([^()\s]+)\)')
 FENCE = re.compile(r'\A```(?:json)?\s*\n(.*?)\n```\s*\Z', re.S)
@@ -224,8 +226,6 @@ def export_native(receipt, source, out):
     if r.get('state') != 'completed':
         raise ValueError('MinerU has not completed')
     native = Path(r['artifact_root']).resolve(strict=True)
-    if out.exists():
-        raise ValueError('Refusing to replace review input')
     verified = {}
     for name, sha in r['artifact_sha256'].items():
         p = relative(name)
@@ -234,6 +234,43 @@ def export_native(receipt, source, out):
         verified[name] = sha
     md, = [native / p for p in verified if p.endswith('.md')]
     middle, = [native / p for p in verified if p in {'middle.json', 'middle_json.json'}]
+    write_extraction(native,md,middle,source,out,{'kind':'mineru-fifo','native_hashes':verified})
+
+
+def export_archive(archive, source, out):
+    """Validate a local pdf2md ZIP without treating it as a FIFO receipt."""
+    source_hash = digest(archive)
+    names = {'markdown.md','middle_json.json','structured_content.json'}
+    with tempfile.TemporaryDirectory(dir=out.parent) as tmp, zipfile.ZipFile(archive) as z:
+        native = Path(tmp)
+        results = set()
+        keys = set()
+        infos = z.infolist()
+        if len(infos)>4096 or sum(x.file_size for x in infos) > 256*1024*1024:
+            raise ValueError('Local pdf2md archive exceeds the pilot size cap')
+        for info in infos:
+            name = info.filename
+            path = relative(name)
+            if (name_key(name) in keys or info.is_dir() or info.flag_bits & 1
+                    or stat.S_IFMT(info.external_attr >> 16) not in {0,stat.S_IFREG}
+                    or (name not in names and (len(path.parts)!=2 or path.parts[0]!='images'
+                        or path.suffix.casefold() not in {'.png','.jpg','.jpeg','.webp','.gif'}))):
+                raise ValueError('Unexpected or unsafe entry in local pdf2md archive')
+            keys.add(name_key(name))
+            results.add(name)
+            target = native/path
+            target.parent.mkdir(parents=True,exist_ok=True)
+            with z.open(info) as src, target.open('xb') as dst:
+                shutil.copyfileobj(src,dst)
+        if not names <= results or digest(archive)!=source_hash:
+            raise ValueError('Local pdf2md archive is incomplete or changed during export')
+        write_extraction(native,native/'markdown.md',native/'middle_json.json',source,out,
+                         {'kind':'local-pdf2md-zip','archive_sha256':source_hash})
+
+
+def write_extraction(native, md, middle, source, out, provenance):
+    if out.exists() or out.is_symlink():
+        raise ValueError('Refusing to replace review input')
     middle_data = json.loads(middle.read_text())
     pages = middle_data.get('pages', middle_data.get('pdf_info'))
     if not pages or [p['page_idx'] for p in pages] != list(range(len(pages))):
@@ -257,7 +294,7 @@ def export_native(receipt, source, out):
             shutil.copyfile(native / p, stage / p)
         meta = {'source_sha256': digest(stage/'source.pdf'), 'pages': len(pages),
                 'raw_lecture_sha256': digest(stage/'lecture-raw.md'), 'lecture_sha256': digest(stage/'lecture.md'),
-                'images': {p.as_posix(): digest(stage/p) for p in refs}, 'math': report}
+                'images': {p.as_posix(): digest(stage/p) for p in refs}, 'math': report, 'provenance': provenance}
         (stage/'extraction.json').write_text(json.dumps(meta, indent=2)+'\n')
         stage.rename(out)
     print(f'Validated {len(pages)} PDF pages, {len(refs)} images, {report["expressions"]} math expressions; '
@@ -439,7 +476,7 @@ def generate(inp, out, source, course, index, ids, address, guidance=None, appro
         title_filename(title)
         if name_key(title) in {name_key(n[0]) for n in notes}:
             raise ValueError('Repeated concept title')
-        body = chat(address, rule + 'Write a precise self-contained 3–4 sentence conceptual atomic note, not a solution to an exercise. Distinguish sufficient assumptions from necessary ones, finite limits from continuity at the point, and products from quotients. Use $...$ for math. Output {"note":"plain paragraph"}. CONCEPT AND SOURCE EVIDENCE: '+json.dumps(pair,ensure_ascii=False),state)
+        body = chat(address, rule + 'Write a precise self-contained 3–4 sentence conceptual atomic note, not a solution to an exercise. Preserve qualifications and distinguish sufficient conditions from necessary ones. Use $...$ if the concept needs math. Output {"note":"plain paragraph"}. CONCEPT AND SOURCE EVIDENCE: '+json.dumps(pair,ensure_ascii=False),state)
         if isinstance(body, dict) and set(body) == {'note'}:
             body = body['note']
         body = validated_text(body)
@@ -505,6 +542,9 @@ def main():
     e=sub.add_parser('export',help='verify and copy an existing native result on Tensor')
     for name in ('receipt','source','out'):
         e.add_argument(name,type=Path)
+    x=sub.add_parser('export-archive',help='verify a local pdf2md --format zip result')
+    for name in ('archive','source','out'):
+        x.add_argument(name,type=Path)
     n=sub.add_parser('generate',help='generate private review notes through existing Nexus Qwen broker')
     for name in ('input','out'):
         n.add_argument(name,type=Path)
@@ -519,11 +559,13 @@ def main():
     try:
         if a.action=='export':
             export_native(a.receipt,a.source,a.out)
+        elif a.action=='export-archive':
+            export_archive(a.archive,a.source,a.out)
         else:
             generate(a.input,a.out,a.source,a.course,a.index,a.id_script,a.socket,
                      a.guidance.read_text() if a.guidance else None, a.reviewed_sha256, a.reviewed_markdown,
                      a.previous_drafts)
-    except (ValueError, OSError) as exc:
+    except (ValueError, OSError, zipfile.BadZipFile) as exc:
         p.exit(1, f'{p.prog}: {exc}\n')
 
 

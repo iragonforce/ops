@@ -5,6 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
+import zipfile
 
 spec = importlib.util.spec_from_file_location('pilot', Path(__file__).parents[1] / 'scripts/vault-pdf-pilot.py')
 assert spec is not None and spec.loader is not None
@@ -27,6 +28,26 @@ class VaultPdfPilot(unittest.TestCase):
             (root / 'images').mkdir()
             (root / 'images/a.png').write_bytes(b'fixture')
             self.assertEqual(pilot.assets(root, '![](images/a.png)'), [Path('images/a.png')])
+
+    def test_local_archive_checks_pages_and_copies_images(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            pdf=root/'source.pdf'
+            pdf.write_bytes(b'fixture')
+            archive=root/'native.zip'
+            with zipfile.ZipFile(archive,'w') as f:
+                f.writestr('markdown.md','See this image.\n![](images/a.jpg)\n')
+                f.writestr('middle_json.json','{"pages":[{"page_idx":0}]}')
+                f.writestr('structured_content.json','[]')
+                f.writestr('images/a.jpg',b'fixture-image')
+            with patch.object(pilot.subprocess,'check_output',return_value='Pages: 1\n'):
+                pilot.export_archive(archive,pdf,root/'review')
+            self.assertEqual((root/'review/images/a.jpg').read_bytes(),b'fixture-image')
+            with zipfile.ZipFile(archive,'a') as f:
+                f.writestr('../outside','unsafe')
+            with self.assertRaises(ValueError):
+                pilot.export_archive(archive,pdf,root/'bad-review')
+            self.assertFalse((root/'outside').exists())
 
     def test_exclusions_apply_to_both_pdfs_and_notes(self):
         for path, kind in (('_courses/example.pdf','.pdf'),('bash/commands/help.md','.md'),

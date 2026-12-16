@@ -1,0 +1,7 @@
+# 2026-12-15: Validate typed PDF extraction in the Obsidian pilot
+
+The review-only pilot can now export a local `pdf2md --format zip` result through the same page, image and Markdown validation used for native FIFO results. ZIP imports have a strict member allowlist and size limit, reject unsafe member names and types, and record the archive checksum as distinct provenance. The general atomic-note prompt no longer includes calculus-specific instructions.
+
+Validation: 15 focused unit tests passed, including local archive image packaging and rejection of a traversal entry. Two private typed PDF fixtures exported on Tensor in CPU mode: a one-page handout and a ten-page slide deck. The latter produced three linked Markdown images; the four embedded raster images were also extracted separately for reviewer comparison. Page counts and source, Markdown, and referenced-image hashes were verified after transfer to the private Qubit review folder. This proves packaging, not render completeness or content accuracy. The two atomic-note requests remained pending after 60-second client deadlines; Tensor logged `GPU admission deferred: An unowned compute workload is still resident`. Reconcile those receipts before submitting again. Nothing was written into the live vault.
+
+Operator commands are in `man/tensor/vault-pdf-pilot.1`. To roll back, revert this change on the pilot branch; native FIFO `export` remains available and private review artifacts are independent of the code.
