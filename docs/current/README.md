@@ -140,10 +140,10 @@ Use `power-state logs --follow` for scheduler, reclamation and job events,
 or `power-state gpu-jobs --kind tts_wav` for timestamped durable receipts
 (`mineru_pdf`, `qwen_chat`, and `embedding_batch` are also supported).
 Direct unmanaged model calls do not appear in the FIFO history.
-- Verified: Tensor's standby admission stops verified `wallpaper-engine-sync.service`
-  renderers before reclaim, preserves the verified SwayNC and local SwayOSD contexts,
-  and still refuses unknown compute in `shared/scripts/tensor-gpu-systemd-adapter.py`.
-  [Live admission preflight verification](../changes/2026-12-15-gpu-swayosd-admission.md).
+- Verified: Tensor's standby admission stops verified `wallpaper-engine-sync.service` renderers before GPU reclaim, as checked by the live admission preflight.
+- Verified: Tensor's standby admission preserves verified SwayNC and local SwayOSD GPU contexts and still refuses unknown compute, as checked in `shared/scripts/tensor-gpu-systemd-adapter.py` and its admission regressions.
+
+See the [live admission preflight verification](../changes/2026-12-15-gpu-swayosd-admission.md).
 See [scheduler deployment and rollback](../changes/2026-12-07-tensor-three-state-gpu-scheduler.md).
 
 The existing Nexus broker commits durable submissions before contacting
