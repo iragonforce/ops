@@ -77,6 +77,32 @@ class VaultPdfPilot(unittest.TestCase):
             with self.assertRaises(ValueError):
                 pilot.grounded_concepts([['a',bad],['b',1]], lines)
 
+    def test_atomization_retries_invalid_count_or_unsafe_title_once(self):
+        lines = ['First source line', 'Second source line']
+        valid = [['Arithmetic Unit', 1], ['Logic Unit', 2]]
+        for invalid in ([['Topic', 1]] * 5, [['Adder/Subtractor', 1], valid[1]]):
+            with self.subTest(invalid=invalid):
+                with patch.object(pilot,'chat',side_effect=[invalid,valid]) as chat:
+                    self.assertEqual(pilot.select_concepts(None,'',lines,None),
+                                     [['Arithmetic Unit',lines[0]],['Logic Unit',lines[1]]])
+                    self.assertEqual(chat.call_count,2)
+                    self.assertNotEqual(chat.call_args_list[0],chat.call_args_list[1])
+                with patch.object(pilot,'chat',return_value=invalid) as chat:
+                    with self.assertRaises(ValueError):
+                        pilot.select_concepts(None,'',lines,None)
+                    self.assertEqual(chat.call_count,2)
+
+    def test_link_response_wrappers_and_invalid_shape_retry(self):
+        for key in ('matches','See Also'):
+            with patch.object(pilot,'chat',return_value={key:[[0,.95],[1,.7]]}) as chat:
+                self.assertEqual(pilot.choose_links(None,'','Topic','Text',['Good','Weak'],None),['Good'])
+                self.assertEqual(chat.call_count,1)
+        with patch.object(pilot,'chat',side_effect=[{'unknown':[[0,1]]},[[0,.9]]]):
+            self.assertEqual(pilot.choose_links(None,'','Topic','Text',['Good'],None),['Good'])
+        with patch.object(pilot,'chat',return_value={'links':'Good'}) as chat:
+            self.assertEqual(pilot.choose_links(None,'','Topic','Text',['Good'],None),[])
+            self.assertEqual(chat.call_count,2)
+
     def test_note_layout_matches_title_and_multiline_cards(self):
         cards = [['Question 1?', 'Answer 1.'], ['Question 2?', 'Answer 2.'], ['Question 3?', 'Answer 3.']]
         note = pilot.render_note('Function Limits','This is body text.','abcdef012345','2026-12-15T10:00',
@@ -90,6 +116,74 @@ class VaultPdfPilot(unittest.TestCase):
         for title in ('../../escape','Bad: Title','LPT1','A#B','C??','Ends.'):
             with self.subTest(title=title), self.assertRaises(ValueError):
                 pilot.title_filename(title)
+
+    def test_lecture_sections_cover_long_utf8_input_with_real_line_numbers(self):
+        text = '# Start\n' + 'αβ words '*1200 + '\n\n# End\nThe last topic.\n'
+        sections = pilot.lecture_sections(text, budget=1000)
+        self.assertGreater(len(sections), 5)
+        self.assertTrue(all(len(s.encode())<=1000 for _,s in sections))
+        self.assertIn('1: # Start',sections[0][1])
+        self.assertIn('5: The last topic.',sections[-1][1])
+        self.assertEqual(sum(s.count('αβ') for _,s in sections),1200)
+
+    def test_discovered_topics_are_not_limited_to_four_and_require_evidence(self):
+        replies = [[f'Learn Topic {i}',[i]] for i in range(1,7)]
+        self.assertEqual(len(pilot.lecture_topics(replies,set(range(1,7)))),6)
+        with self.assertRaises(ValueError):
+            pilot.lecture_topics([['Unsupported Topic',[99]]],{1,2})
+
+    def test_staged_cards_require_exact_quotes(self):
+        body = 'Alpha comes first. Beta comes second. Gamma comes third.'
+        pairs = [['What comes first?', 'Alpha'], ['What comes second?', 'Beta'], ['What comes third?', 'Gamma']]
+        self.assertEqual(pilot.staged_cards(pairs,body),pairs)
+        with self.assertRaises(ValueError):
+            pilot.staged_cards([['What comes first?','alpha'],*pairs[1:]],body)
+
+    def test_staged_pass_retries_failed_job_but_not_unresolved_or_cancelled_jobs(self):
+        with patch.object(pilot,'chat',side_effect=[pilot.ModelJobFailed('failed'),[]]) as chat:
+            self.assertEqual(pilot.staged_pass(None,None,'TOPICS','Topics',lambda v:v,'[]'),[])
+            self.assertEqual(chat.call_count,2)
+            self.assertNotEqual(chat.call_args_list[0],chat.call_args_list[1])
+        for exc in (TimeoutError('still pending'),ValueError('cancelled')):
+            with patch.object(pilot,'chat',side_effect=exc) as chat:
+                with self.assertRaises(type(exc)):
+                    pilot.staged_pass(None,None,'TOPICS','Topics',lambda v:v,'[]')
+                self.assertEqual(chat.call_count,1)
+
+    def test_provisional_prose_keeps_line_numbers_and_omits_equations(self):
+        text='Intro.\n$$\nx+1=2\n$$\nThe value $x=1$ is a solution.\nBroken $abc\nThe final line.\n'
+        output=pilot.provisional_prose(text).splitlines()
+        self.assertEqual(len(output),7)
+        self.assertNotIn('x+1', ''.join(output))
+        self.assertNotIn('x=1', ''.join(output))
+        self.assertIn('is a solution.',output[4])
+        self.assertEqual(output[5],'')
+        self.assertEqual(output[6],'The final line.')
+
+    def test_staged_generation_orders_passes_and_uses_closed_link_array(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d); inp=root/'input'; inp.mkdir(); state=root/'state'
+            lecture='# Logic\nAn ALU selects arithmetic or Boolean operations.\nA control signal selects a function.\n'
+            for n,content in [('source.pdf','pdf'),('lecture.md',lecture),('lecture-raw.md',lecture)]:
+                (inp/n).write_text(content)
+            (inp/'extraction.json').write_text(pilot.json.dumps({'images':{},'math':{'ocr_review_required':False},
+                'source_sha256':pilot.digest(inp/'source.pdf'),'lecture_sha256':pilot.digest(inp/'lecture.md'),
+                'raw_lecture_sha256':pilot.digest(inp/'lecture-raw.md')}))
+            catalog=root/'catalog.json'; catalog.write_text(pilot.json.dumps({'revision':'test',
+                'paths':['Logic/Control Signal.md','Logic/Arithmetic Units.md']}))
+            body='An ALU selects arithmetic operations. It can also perform Boolean operations. The control signal selects the function.'
+            cards=[['What does an ALU select?','arithmetic operations'],['What other operations can it perform?','Boolean operations'],['What selects the function?','The control signal']]
+            responses=[[['Arithmetic Logic Unit',[2]]],{'body':body},[[0,.95],[999,1]],cards]
+            with patch.object(pilot,'chat',side_effect=responses) as chat, patch.object(pilot.subprocess,'check_output',return_value='abcdef012345'):
+                pilot.generate_staged(inp,root/'out','Logic/lab.pdf','uncategorized',catalog,root/'id.js',None,state)
+            prompts=[call.args[1] for call in chat.call_args_list]
+            self.assertEqual([p.split('PASS ')[1].split(':')[0] for p in prompts],['TOPICS','BODY','LINKS','CARDS'])
+            self.assertIn('A control signal selects a function',prompts[1])
+            self.assertIn('Logic/Control Signal.md',prompts[2])
+            self.assertNotIn('Logic/Control Signal.md',prompts[3])
+            note=(root/'out'/'Arithmetic Logic Unit.md').read_text()
+            self.assertIn('- [[Logic/',note)
+            self.assertEqual(note.count('\n??\n'),3)
 
     def test_link_candidates_include_siblings_without_self_or_ambiguous_names(self):
         paths = ['Calculus/Continuity.md','Math/Function Limits.md','Course/Review.md','Definitions/Home.md']
