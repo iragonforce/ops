@@ -3,6 +3,15 @@
   "captured_at": "2026-11-06",
   "assets": [
     {
+      "host": "nexus",
+      "target": "/srv/containers/compose/craftcontrol/compose.yaml",
+      "source": "hosts/nexus/files/srv/containers/compose/craftcontrol/compose.yaml",
+      "baseline_sha256": "510e70c2b3e26ad7ca410f44cce51d02360ca01dd994d93866af2a406259aef9",
+      "mode": 384,
+      "deployed": false,
+      "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest"
+    },
+    {
       "host": "qubit",
       "target": "/Users/iragonforce/.bashrc",
       "source": "hosts/qubit/files/.bashrc",
