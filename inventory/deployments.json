@@ -8,8 +8,10 @@
       "source": "hosts/nexus/files/srv/containers/compose/craftcontrol/compose.yaml",
       "baseline_sha256": "510e70c2b3e26ad7ca410f44cce51d02360ca01dd994d93866af2a406259aef9",
       "mode": 384,
-      "deployed": false,
-      "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest"
+      "deployed": true,
+      "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
+      "deployed_sha256": "f82f9477ddd5c26bcb46133c45320f656d542df791bba76e1b7e12eb2eeb304d",
+      "verified_at": "2026-12-17"
     },
     {
       "host": "qubit",
