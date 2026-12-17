@@ -16,6 +16,7 @@ services:
       format: raw
     environment:
       VERSION: "1.26.70.3"
+      CONTENT_LOG_CONSOLE_OUTPUT_ENABLED: "true"
     volumes:
     - type: bind
       source: /srv/containers/data/minecraft-server
