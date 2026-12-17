@@ -10,7 +10,7 @@
       "mode": 384,
       "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
-      "deployed_sha256": "f82f9477ddd5c26bcb46133c45320f656d542df791bba76e1b7e12eb2eeb304d",
+      "deployed_sha256": "70a1b5c39d5ed5d58d6d680d724fb2a7f1112cd43baeb2bac1f78330466b5a42",
       "verified_at": "2026-12-17"
     },
     {
