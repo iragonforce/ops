@@ -32,12 +32,8 @@ services:
       - no-new-privileges:true
 
   craftcontrol-frontend:
-    build:
-      context: /srv/containers/compose/craftcontrol
-      dockerfile: apps/client/Dockerfile
-      args:
-        CRAFTCONTROL_FRONTEND_VERSION: "0.3.6"
-    image: craftcontrol-frontend:0.3.6
+    image: craftcontrol-frontend:0.3.6-rosterfix1
+    pull_policy: never
     container_name: craftcontrol-frontend
     restart: unless-stopped
     depends_on:
@@ -54,6 +50,14 @@ services:
       - craftcontrol-internal-tls:/tls:ro
     security_opt:
       - no-new-privileges:true
+    networks:
+      default:
+      proxy-backend:
+        ipv4_address: 172.16.11.7
 
 volumes:
   craftcontrol-internal-tls:
+
+networks:
+  proxy-backend:
+    external: true
