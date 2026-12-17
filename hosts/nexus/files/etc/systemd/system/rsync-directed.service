@@ -1,0 +1,15 @@
+[Unit]
+Description=Pairwise routed rsync (Nexus to Tensor)
+Wants=network-online.target
+After=network-online.target tailscaled.service
+
+[Service]
+Type=oneshot
+User=iragonforce
+Group=iragonforce
+Environment=HOME=/home/iragonforce
+ExecStart=/usr/local/libexec/rsync-directed/rsync-directed-run.sh --host nexus
+TimeoutStartSec=10min
+NoNewPrivileges=true
+PrivateTmp=true
+UMask=0077
