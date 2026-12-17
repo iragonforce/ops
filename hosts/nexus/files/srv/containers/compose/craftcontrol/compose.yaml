@@ -2,12 +2,8 @@ name: craftcontrol
 
 services:
   craftcontrol-backend:
-    build:
-      context: /srv/containers/compose/craftcontrol
-      dockerfile: apps/server/controlplane/Dockerfile
-      args:
-        CRAFTCONTROL_BACKEND_VERSION: "0.1.0"
-    image: craftcontrol-backend:0.1.0
+    image: craftcontrol-backend:0.1.0-consolefix1
+    pull_policy: never
     container_name: craftcontrol-backend
     restart: unless-stopped
     environment:
