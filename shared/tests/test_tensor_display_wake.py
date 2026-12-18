@@ -18,6 +18,7 @@ class DisplayWakeTest(unittest.TestCase):
             module = runpy.run_path(str(SOURCE))
         self.wake = module['wake_stable']
         self.wake_if_off = module['wake_if_off']
+        self.center = module['ultrawide_center']
         self.elapsed = 0.0
         self.bar = Mock()
         self.dispatch = Mock()
@@ -78,3 +79,31 @@ class DisplayWakeTest(unittest.TestCase):
         self.dispatch.assert_not_called()
         self.bar.assert_called_once_with()
         self.assertGreaterEqual(self.elapsed, 29)
+
+    @staticmethod
+    def ultrawide(awake=True):
+        return {'name': 'DP-5', 'width': 3440, 'height': 1440, 'dpmsStatus': awake,
+                'x': 0, 'y': 0, 'scale': 1, 'transform': 0}
+
+    def test_resume_centers_cursor_again_only_after_ultrawide_reconnects(self):
+        def sample(*args):
+            if args[-1] == 'cursorpos':
+                return '{"x":1720,"y":720}'
+            return json.dumps([self.ultrawide(not (3 <= self.elapsed < 5)),
+                               {'name': 'DP-3', 'width': 3840, 'height': 2160, 'dpmsStatus': True}])
+        self.hypr.side_effect = sample
+        self.wake(resume_cursor=True)
+        moves = [call.args[0] for call in self.dispatch.call_args_list if 'cursor.move' in call.args[0]]
+        self.assertEqual(moves, ['hl.dsp.cursor.move({x=1720,y=720})'] * 2)
+        self.bar.assert_called_once_with()
+
+    def test_ordinary_wake_never_moves_cursor(self):
+        self.hypr.return_value = json.dumps([self.ultrawide()])
+        self.wake()
+        self.dispatch.assert_not_called()
+
+    def test_center_uses_logical_geometry_and_never_falls_back_to_other_display(self):
+        target = dict(self.ultrawide(), x=-720, y=100, scale=2, transform=1)
+        self.assertEqual(self.center([target]), ('DP-5', -360, 960))
+        self.assertIsNone(self.center([dict(target, disabled=True), self.ultrawide(False),
+                                       {'width': 3840, 'height': 2160, 'dpmsStatus': True}]))

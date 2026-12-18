@@ -27,4 +27,9 @@ if [[ "$action" == enter || "$action" == resume ]]; then
         }
     fi
 fi
-exec /home/iragonforce/.local/share/tensor-control/venv/bin/python /home/iragonforce/.local/share/tensor-control/visual-standby.py "$action"
+control=/home/iragonforce/.local/share/tensor-control
+if [[ "$action" == resume ]]; then
+    "$control/venv/bin/python" "$control/visual-standby.py" "$action"
+    exec /usr/bin/python3 "$control/desktop.py" resume-displays
+fi
+exec "$control/venv/bin/python" "$control/visual-standby.py" "$action"

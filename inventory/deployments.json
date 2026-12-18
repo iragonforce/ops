@@ -5094,15 +5094,15 @@
       "host": "tensor",
       "target": "/home/iragonforce/.local/bin/hibernate",
       "source": "hosts/tensor/files/.local/bin/hibernate",
-      "baseline_sha256": "e224ded54e2c93c0d645cb7ee51b6c7606ffb4a1bec1528f26ef0231242565f8",
+      "baseline_sha256": "610b2c52fc9066b0dfef18cfa4e56b01363499216cd1d4fc6eaed4b9b9b43d6e",
       "mode": 448,
       "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Enter or leave visual standby while retaining processes, networking and SSH.",
       "group": "scripts",
       "help_added": true,
-      "deployed_sha256": "610b2c52fc9066b0dfef18cfa4e56b01363499216cd1d4fc6eaed4b9b9b43d6e",
-      "verified_at": "2026-12-14"
+      "deployed_sha256": "3ebae579048914c3233b65d874f2948212cea8ae64c328665a5a3f2ff95c225e",
+      "verified_at": "2026-12-18"
     },
     {
       "host": "tensor",
@@ -5360,7 +5360,7 @@
       "host": "tensor",
       "target": "/home/iragonforce/.local/bin/standby-key",
       "source": "hosts/tensor/files/.local/bin/standby-key",
-      "baseline_sha256": "ead270152b829ffbf1708cadbc7e953f813df30e69a08ddeba9b1e5cafca01cc",
+      "baseline_sha256": "9b711caa09ea8112bcd44030c5ac13910c91aedbd950863350077dfc70109d8a",
       "allow_create": true,
       "mode": 493,
       "deployed": true,
@@ -5368,8 +5368,8 @@
       "purpose": "Serialize the visual-standby shortcut so repeated keypresses do not race.",
       "group": "scripts",
       "help_added": true,
-      "deployed_sha256": "9b711caa09ea8112bcd44030c5ac13910c91aedbd950863350077dfc70109d8a",
-      "verified_at": "2026-12-14"
+      "deployed_sha256": "ead270152b829ffbf1708cadbc7e953f813df30e69a08ddeba9b1e5cafca01cc",
+      "verified_at": "2026-12-18"
     },
     {
       "host": "tensor",
@@ -10372,15 +10372,15 @@
       "host": "tensor",
       "target": "/home/iragonforce/.local/share/tensor-control/desktop.py",
       "source": "hosts/tensor/files/.local/share/tensor-control/desktop.py",
-      "baseline_sha256": "f86e8dc2165ef703a898ae42120b8d813f6077f780f4ebe253872964d18dc665",
+      "baseline_sha256": "03f74e9b159a2aa92608fc874ef182f2b886608021b5351bcc0f4b433a91a0bb",
       "mode": 493,
       "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Control the configured desktop/display state through the existing tensor-control implementation.",
       "group": "scripts-extra",
       "help_added": true,
-      "deployed_sha256": "03f74e9b159a2aa92608fc874ef182f2b886608021b5351bcc0f4b433a91a0bb",
-      "verified_at": "2026-12-14"
+      "deployed_sha256": "3028c8a8b9f56f213a6e4f98106e1f32f07042af404b995a18d3cb0ef4603ed2",
+      "verified_at": "2026-12-18"
     },
     {
       "host": "tensor",
@@ -11787,14 +11787,14 @@
       "host": "tensor",
       "target": "/home/iragonforce/.local/share/man/man1/hibernate.1",
       "source": "man/tensor/hibernate.1",
-      "baseline_sha256": null,
+      "baseline_sha256": "cd6c0db509ecb3bb09a43347edd91d9f44f13264e8d3710a1321fbd99959c980",
       "allow_create": true,
       "mode": 420,
       "group": "manuals",
       "purpose": "Manual for the retained host utility",
-      "deployed_sha256": "cd6c0db509ecb3bb09a43347edd91d9f44f13264e8d3710a1321fbd99959c980",
+      "deployed_sha256": "30b14311ecd2665bc96b6409929417c210794109673d1cfc21556081e291e982",
       "deployed": true,
-      "verified_at": "2026-11-06"
+      "verified_at": "2026-12-18"
     },
     {
       "host": "tensor",

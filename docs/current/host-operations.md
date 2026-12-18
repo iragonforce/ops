@@ -53,6 +53,7 @@ separate: Ctrl+L also asks Hyprland to wake outputs that report DPMS off
 when no standby marker is present. It does not unlock the session.
 The shortcut's command is `standby-key`; run `power-state logs --follow`
 to correlate wake requests and DPMS results with Hypridle and hyprmoncfgd.
+Resuming visual standby centers the cursor on the awake 3440×1440 output.
 An explicit wake retries DPMS-on if a display goes dark again during settling,
 then starts the production Quickshell bar if it is stopped.
 The existing publisher sends a SwayNC notification when caffeinate turns on
