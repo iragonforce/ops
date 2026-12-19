@@ -1,0 +1,9 @@
+# Nexus Desktop memory completion — December 19, 2026
+
+The default-profile lifecycle hook in `be64eee8f1a84589fd0a0cf9ba01951e56d17501` accepts Desktop turn completion and uses the existing `on_session_end` event as a backstop. Neither path copies Desktop transcript content into Qdrant. The guarded installer and live plugin reload verified the two tracked plugin files. The lifecycle suite passed with three environment-dependent skips; the 11 atomic-memory tests passed.
+
+A fresh Desktop diagnostic (`6a31494716c44c8294fdedf0cf005265`) logged `ANSWER_AFTER_DISCOVERY` and `DISCOVERY_REQUESTED` but did not publish its novel finding. The tool-result and tool-description experiments did not close that gap and were reverted in the final source at `8515a45833c538d67af9c72a07c00ecaaa46c75e`. A successful writer wake does not prove autonomous capture. The embedding worker takes text already selected by the writer; it does not decide what the model learned.
+
+The finding was separately verified with a tracked/live executable checksum match and mocked Docker cases, then backfilled at `8515a45833c538d67af9c72a07c00ecaaa46c75e:docs/current/nexus-container-recovery.md:4`. The published ref woke the writer without a manual start. Request `708f5cd6c30858b3951411e031052f78` completed; an exact Qdrant readback returned point `e6fda496-f293-51f3-93c8-bae704463245`, and a fresh Hermes session answered from that point using one Qdrant search. This verifies automatic indexing after publication, not automatic publication from a diagnostic.
+
+Inspect `qdrant-memory.py pipeline-log --trace ID` from the default Nexus Hermes profile. Roll back the completion hook by restoring the previous tracked plugin files through the guarded installer and reloading the default profile's plugins. Retain verified points, audit records, and durable requests.
