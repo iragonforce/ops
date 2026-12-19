@@ -866,6 +866,7 @@ def main():
     log_mode.add_argument('--trace', metavar='ID', help='Follow a lookup, request, job or point identifier')
     log_mode.add_argument('--tensor-job', metavar='BROKER_ID', help='Resolve a Tensor receipt on the Nexus host')
     log_parser.add_argument('--hours', type=int, choices=range(1, 721), metavar='1..720', default=24)
+    log_parser.add_argument('--since', metavar='TIMESTAMP', help='Limit the window to an ISO time with timezone')
     log_parser.add_argument('--limit', type=int, choices=range(1, 2001), metavar='1..2000', default=100)
     hermes_parser = sub.add_parser('sync-hermes', help='Reconcile historical main-profile compaction findings')
     hermes_parser.add_argument('--dry-run', action='store_true')
@@ -919,7 +920,10 @@ def main():
             except sqlite3.Error:
                 ap.error('Nexus broker receipt database unavailable; run on Nexus host with authorized access')
             return
-        rows = pipeline.entries(hours=args.hours)
+        try:
+            rows = pipeline.entries(hours=args.hours, since=pipeline.parse_since(args.since) if args.since else None)
+        except ValueError as exc:
+            ap.error(str(exc))
         if args.summary:
             print(json.dumps(pipeline.summary(rows), indent=2))
             return

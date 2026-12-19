@@ -97,6 +97,8 @@ are logged at the lookup layer, but have no direct chat-outcome attribution.
 Start with `lookups`, `cited_without_fallback`, `discovery_observed` and
 `unresolved_lookup_outcomes` over several ordinary chats; inspect individual
 traces rather than interpreting zero events as proof of success.
+Use `--since` with an explicit ISO timezone offset to exclude rollout probes
+or set a baseline before comparing ordinary chats.
 
 A source reference can be linked to eligible Ops investigation capture.
 Autodiscovery and lifecycle capture can make different requests for the same

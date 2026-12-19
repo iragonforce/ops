@@ -24,6 +24,18 @@ def lookup(**args):
 
 
 class InteractiveRetrieval(unittest.TestCase):
+    def setUp(self):
+        # Dispatch is tested in-process and via the stdio child; neither may
+        # emit synthetic outcomes into the owner's live Nexus audit.
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        env = patch.dict('os.environ', {'QDRANT_MEMORY_STATE': temp.name})
+        env.start()
+        self.addCleanup(env.stop)
+        sink = patch.object(mcp.pipeline, 'emit')
+        sink.start()
+        self.addCleanup(sink.stop)
+
     def test_lookup_correlation_distinguishes_miss_from_qdrant_error(self):
         with patch.object(mcp, 'published_ops_revision', return_value='a' * 40), \
                 patch.object(mcp, 'query_embedding', return_value=[[0.1] * 4096]), \

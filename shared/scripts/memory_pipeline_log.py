@@ -90,8 +90,18 @@ def emit(level, operation, code, *, state=STATE, **fields):
         return
 
 
-def entries(state=STATE, hours=24):
-    cutoff = int(time.time() - hours * 3600)
+def parse_since(value):
+    try:
+        when = datetime.fromisoformat(value)
+        if when.utcoffset() is not None:
+            return int(when.timestamp())
+    except (OverflowError, ValueError):
+        pass
+    raise ValueError('expected an ISO timestamp with timezone, e.g. 2026-12-19T16:00:00Z')
+
+
+def entries(state=STATE, hours=24, since=None):
+    cutoff = max(int(time.time() - hours * 3600), since or 0)
     rows = []
     try:
         path = checked(directory(state))

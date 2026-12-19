@@ -90,3 +90,11 @@ class PipelineLogTests(unittest.TestCase):
                          {'job_id': JOB, 'tensor_job_id': POINT, 'state': 'completed'})
         with self.assertRaises(ValueError):
             audit.tensor_receipt('not a UUID', path)
+
+    def test_since_requires_timezone_and_filters(self):
+        audit.initialize(self.state)
+        audit.emit('INFO', 'Lookup', 'STARTED', state=self.state, lookup_id=LOOKUP)
+        self.assertEqual(len(audit.entries(self.state, since=audit.parse_since('2020-01-01T10:00:00Z'))), 1)
+        self.assertEqual(audit.entries(self.state, since=audit.parse_since('2090-01-01T10:00:00-05:00')), [])
+        with self.assertRaises(ValueError):
+            audit.parse_since('2026-12-19T16:00:00')
