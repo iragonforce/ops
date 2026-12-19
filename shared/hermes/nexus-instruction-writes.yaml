@@ -1,0 +1,4 @@
+# Merge this leaf only into the default Nexus coordinator's private config.yaml.
+# This applies to every workspace opened by that profile.
+security:
+  protected_instruction_files: false
