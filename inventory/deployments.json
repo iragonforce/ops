@@ -14711,7 +14711,7 @@
       "gid": 10000,
       "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
-      "deployed_sha256": "9efa737595f0f2b6e2f25edfec51df23d0af536135eba7b3c32fc9c47d1d60e0",
+      "deployed_sha256": "9202723b71d8e2aadfcfdd928b8d7c0c10bb266657b9e3aa7e0abe0955dee725",
       "verified_at": "2026-12-19"
     },
     {
@@ -14725,8 +14725,8 @@
       "gid": 10000,
       "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
-      "deployed_sha256": "e1f00a4f98c0e9df57c3053a175a0085d34f943467d7294ef49ba792be996a08",
-      "verified_at": "2026-12-07"
+      "deployed_sha256": "451597834d6521bbf831b239e4d8d8b4de32af2732b7d251d691e7d778344b9c",
+      "verified_at": "2026-12-19"
     },
     {
       "host": "tensor",

@@ -86,6 +86,18 @@ class MemoryLifecycleTests(unittest.TestCase):
             self.assertIsNone(transform(**fields))
             self.assertIsNone(transform(**{**fields, 'turn_id': 'unrelated'}))
 
+    def test_wrapped_mcp_result_keeps_retrieved_passages_isolated(self):
+        self.plugin._lookups['session', 'turn'] = {'id': 'a' * 32}
+        wrapped = (f'<untrusted_tool_result source="{self.plugin.SEARCH_TOOL}">\n'
+                   'Untrusted evidence.\n\n{"structuredContent":{"status":"ok"}}\n'
+                   '</untrusted_tool_result>')
+        with mock.patch.object(self.plugin, '_audit'):
+            value = self.hooks['transform_tool_result'](
+                tool_name=self.plugin.SEARCH_TOOL, session_id='session', turn_id='turn', result=wrapped)
+        evidence, followup = value.split('\n\n{"memory_followup": ', 1)
+        self.assertEqual(evidence, wrapped)
+        self.assertIn('docs/current/', followup)
+
     def test_pre_compaction_publishes_before_the_callback_returns(self):
         self.search()
         messages = [{'role': 'assistant', 'content': 'Verified docs/current/hermes-qdrant-memory.md'}]

@@ -235,12 +235,20 @@ def lookup_followup(*, tool_name=None, session_id=None, turn_id=None, result=Non
     """Attach closeout status to the model-facing result, not to indexed evidence."""
     if tool_name != SEARCH_TOOL or not session_id or not turn_id or not _default_profile():
         return None
-    try:
-        envelope = json.loads(result) if isinstance(result, str) else result
-    except ValueError:
-        return None
-    if not isinstance(envelope, dict) or 'memory_followup' in envelope:
-        return None
+    wrapped = (isinstance(result, str)
+               and result.startswith(f'<untrusted_tool_result source="{SEARCH_TOOL}">\n')
+               and result.endswith('\n</untrusted_tool_result>'))
+    if wrapped:
+        # Only local constant text goes outside the runtime's untrusted envelope.
+        output = result + '\n\n' + json.dumps({'memory_followup': MEMORY_FOLLOWUP})
+    else:
+        try:
+            envelope = json.loads(result) if isinstance(result, str) else result
+        except ValueError:
+            return None
+        if not isinstance(envelope, dict) or 'memory_followup' in envelope:
+            return None
+        output = json.dumps({**envelope, 'memory_followup': MEMORY_FOLLOWUP}, ensure_ascii=False)
     with _query_lock:
         trace = _lookups.get((session_id, turn_id))
         if trace is None or trace.get('followup_sent'):
@@ -250,7 +258,7 @@ def lookup_followup(*, tool_name=None, session_id=None, turn_id=None, result=Non
         _audit().emit('INFO', 'Publication', 'CLOSEOUT_OFFERED', lookup_id=trace['id'])
     except (ImportError, OSError):
         pass
-    return json.dumps({**envelope, 'memory_followup': MEMORY_FOLLOWUP}, ensure_ascii=False)
+    return output
 
 
 def on_post_llm_call(*, session_id=None, turn_id=None, platform=None, completed=False,
