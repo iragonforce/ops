@@ -1,0 +1,4 @@
+# Nexus NFS shares
+
+- Verified: Nexus `storage-shares.service` binds the selected `bulk` and `fast` paths before `nfs-server.service` starts. On December 19, 2026, `systemctl show` reported both services active, `findmnt` showed the bulk and fast binds, and Tensor read its existing `/home/nexus/bulk`, `/home/nexus/fast`, and `/home/nexus/fast/documents` NFS directories.
+- Verified: Nexus no longer explicitly exports the standalone `/srv/nfs/documents`: its source `/mnt/bulk/data/documents` was absent, and `exportfs -s` confirmed the standalone export was absent after recovery. The distinct `/srv/nfs/fast/documents` export still maps to `/mnt/fast/documents`; `findmnt`, `exportfs -s`, and Tensor directory reads confirmed it. Do not recreate or redirect the missing standalone share without confirming its intended source.

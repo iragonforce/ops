@@ -14,10 +14,11 @@ set -Eeuo pipefail
 [[ $(findmnt -n -o SOURCE /mnt/bulk) == bulk ]]
 [[ $(findmnt -n -o SOURCE /mnt/fast) == fast ]]
 [[ $(findmnt -n -o SOURCE /mnt/fast/shared) == fast/shared ]]
-for d in media downloads documents projects; do
+for d in media downloads projects; do
  mkdir -p /srv/nfs/$d
  mountpoint -q /srv/nfs/$d || mount --bind /mnt/bulk/data/$d /srv/nfs/$d
 done
+# The standalone bulk documents export is suspended in nexus.exports.
 mkdir -p /srv/nfs/bulk /srv/nfs/fast
 mountpoint -q /srv/nfs/bulk || mount --bind /mnt/bulk/data /srv/nfs/bulk
 mkdir -p /mnt/fast/shared/documents
@@ -34,10 +35,8 @@ else
 fi
 mkdir -p /mnt/fast/shared/screenshots
 mountpoint -q /mnt/fast/shared/screenshots || mount --bind /mnt/fast/screenshots /mnt/fast/shared/screenshots
-mkdir -p /mnt/fast/shared/photos
-mountpoint -q /mnt/fast/shared/photos || mount --bind /mnt/fast/photos /mnt/fast/shared/photos
-mkdir -p /mnt/fast/shared/pics
-mountpoint -q /mnt/fast/shared/pics || mount --bind /mnt/fast/pics /mnt/fast/shared/pics
+# Retired photos bind: original source directory is absent.
+# Retired pics bind: original source directory is absent.
 mkdir -p /mnt/fast/shared/downloads
 mountpoint -q /mnt/fast/shared/downloads || mount --bind /mnt/fast/downloads /mnt/fast/shared/downloads
 mkdir -p /mnt/fast/shared/obsidian-vault
@@ -46,6 +45,5 @@ if [ -d "/mnt/fast/obsidian-vault" ]; then
 else
   echo "WARNING: Missing optional source /mnt/fast/obsidian-vault" >&2
 fi
-mkdir -p /mnt/fast/shared/claude-shared
-mountpoint -q /mnt/fast/shared/claude-shared || mount --bind /mnt/fast/claude-shared /mnt/fast/shared/claude-shared
+# Retired claude-shared bind: original source directory is absent.
 mountpoint -q /srv/nfs/fast || mount --rbind /mnt/fast/shared /srv/nfs/fast
