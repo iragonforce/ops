@@ -1,6 +1,7 @@
 """Continuous Qdrant memory lifecycle and profile boundary checks."""
 import importlib.util
 import inspect
+import json
 import os
 from pathlib import Path
 import sys
@@ -68,6 +69,22 @@ class MemoryLifecycleTests(unittest.TestCase):
             'assistant_response': 'Reviewed docs/changes/2026-11-26-qdrant-session-close.md',
         }
         return self.hooks['post_llm_call'](**{**fields, **kwargs})
+
+    def test_current_lookup_delivers_memory_closeout_once_without_changing_evidence(self):
+        with mock.patch.object(self.plugin, '_audit'):
+            self.plugin._lookups['session', 'turn'] = {
+                'id': 'a' * 32, 'candidates': [], 'fallback': False, 'ops': True,
+            }
+            transform = self.hooks['transform_tool_result']
+            fields = dict(session_id='session', turn_id='turn', tool_name=self.plugin.SEARCH_TOOL,
+                          status='ok', result='{"result":"original evidence","structuredContent":{"status":"ok"}}')
+            result = json.loads(transform(**fields))
+            self.assertEqual(result['result'], 'original evidence')
+            self.assertEqual(result['structuredContent'], {'status': 'ok'})
+            self.assertIn('docs/current/', result['memory_followup'])
+            self.assertIn('read-only', result['memory_followup'])
+            self.assertIsNone(transform(**fields))
+            self.assertIsNone(transform(**{**fields, 'turn_id': 'unrelated'}))
 
     def test_pre_compaction_publishes_before_the_callback_returns(self):
         self.search()

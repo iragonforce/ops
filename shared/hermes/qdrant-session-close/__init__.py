@@ -23,6 +23,16 @@ COMPLETION_PLATFORMS = COMPACTION_PLATFORMS | {'desktop'}
 MAX_TURN_QUERIES = 128
 MAX_QUERY_CHARS = 256
 CURRENT_ORIGINS = ('ops', 'hermes_atomic')
+MEMORY_FOLLOWUP = (
+    'A search does not update memory. If the passages do not answer the question, verify with targeted evidence. '
+    'When that reveals an undocumented, durable, independently verified, public-safe finding, use the owning '
+    'registered repository (iragonforce/ops for shared host facts) to publish a short docs/current/ Markdown '
+    'update with a self-contained - Verified: bullet naming the check and source. Do this before answering, '
+    'even for diagnostics that make no service changes, when the task permits publication. The existing writer '
+    'will embed and index it; not every query needs a new record. Do not publish under an explicit read-only, '
+    'plan-only or no-publication constraint, and never publish private data, transient readings or raw logs. '
+    'Do not duplicate an existing authoritative note or use vector similarity as confidence.'
+)
 GIT_PUSH = re.compile(r'\bgit\b[^\r\n;|&]*\bpush\b')
 GIT_PUSH_UPDATE = re.compile(r'(?m)^To [^\r\n]+\r?\n[ +*]+[^\r\n]+ -> \S+')
 logger = logging.getLogger(__name__)
@@ -221,6 +231,28 @@ def on_pre_compaction(*, session_id=None, turn_id=None, platform=None, messages=
         _enqueue(messages, trigger='pre_compaction', query=query)
 
 
+def lookup_followup(*, tool_name=None, session_id=None, turn_id=None, result=None, **kwargs):
+    """Attach closeout status to the model-facing result, not to indexed evidence."""
+    if tool_name != SEARCH_TOOL or not session_id or not turn_id or not _default_profile():
+        return None
+    try:
+        envelope = json.loads(result) if isinstance(result, str) else result
+    except ValueError:
+        return None
+    if not isinstance(envelope, dict) or 'memory_followup' in envelope:
+        return None
+    with _query_lock:
+        trace = _lookups.get((session_id, turn_id))
+        if trace is None or trace.get('followup_sent'):
+            return None
+        trace['followup_sent'] = True
+    try:
+        _audit().emit('INFO', 'Publication', 'CLOSEOUT_OFFERED', lookup_id=trace['id'])
+    except (ImportError, OSError):
+        pass
+    return json.dumps({**envelope, 'memory_followup': MEMORY_FOLLOWUP}, ensure_ascii=False)
+
+
 def on_post_llm_call(*, session_id=None, turn_id=None, platform=None, completed=False,
                      user_message=None, assistant_response=None, **kwargs):
     if not session_id or not turn_id or platform not in COMPLETION_PLATFORMS or not _default_profile():
@@ -285,5 +317,6 @@ def register(ctx):
     ctx.register_hook('on_session_finalize', on_session_finalize)
     ctx.register_hook('on_session_end', on_session_end)
     ctx.register_hook('post_tool_call', on_post_tool_call)
+    ctx.register_hook('transform_tool_result', lookup_followup)
     ctx.register_hook('post_llm_call', on_post_llm_call)
     ctx.register_hook('pre_compaction', on_pre_compaction)
