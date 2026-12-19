@@ -76,6 +76,36 @@ class MemoryLifecycleTests(unittest.TestCase):
         self.assertEqual(self.calls, [(messages, 'pre_compaction', 'Hermes session close')])
         self.assertEqual(self.marker.read_bytes(), b'1')
 
+    def test_publication_wakes_writer_before_the_turn_finishes(self):
+        with mock.patch.object(self.plugin, '_audit') as audit:
+            self.plugin._lookups['session', 'turn'] = {
+                'id': 'a' * 32, 'candidates': [], 'fallback': True, 'ops': True,
+            }
+            output = 'To github.com:iragonforce/ops.git\n   aaaaaaa..bbbbbbb  HEAD -> consolidate\n'
+            for status, cmd, exit_code, text, expected in (
+                ('ok', 'set -e; git push origin HEAD:consolidate; git ls-remote origin', 0, output, b'1'),
+                ('ok', 'git push --dry-run origin HEAD', 0, output, b''),
+                ('ok', 'git push origin HEAD', 1, output, b''),
+                ('ok', 'git status', 0, 'nothing to commit', b''),
+            ):
+                with self.subTest(command=cmd):
+                    self.marker.write_bytes(b'')
+                    self.hooks['post_tool_call'](tool_name='terminal', session_id='session', turn_id='turn',
+                                                 args={'command': cmd}, status=status,
+                                                 result={'exit_code': exit_code, 'output': text})
+                    self.assertEqual(self.marker.read_bytes(), expected)
+            audit.return_value.emit.assert_called_once_with(
+                'INFO', 'Publication', 'DISCOVERY_REQUESTED', lookup_id='a' * 32)
+
+    def test_completed_desktop_fallback_wakes_discovery_without_source_in_answer(self):
+        with mock.patch.object(self.plugin, '_audit'):
+            self.plugin._lookups['session', 'turn'] = {
+                'id': 'a' * 32, 'candidates': [], 'fallback': True, 'ops': True,
+            }
+            self.finish(platform='local', assistant_response='The published finding was checked.')
+        self.assertEqual(self.marker.read_bytes(), b'1')
+        self.assertEqual(self.calls, [])  # Do not broaden desktop transcript capture.
+
     def test_turn_learning_uses_the_plain_final_pair_and_its_own_query(self):
         self.search(turn_id='other', query='Unrelated Ops investigation')
         self.search()
@@ -117,7 +147,8 @@ class MemoryLifecycleTests(unittest.TestCase):
                     self.plugin.on_post_tool_call(tool_name='terminal', session_id='session', turn_id=turn)
                 self.finish(turn_id=turn, assistant_response=f'See {source}:21.')
             self.assertEqual([call.args[2] for call in emit.call_args_list],
-                             ['CITED_WITHOUT_FALLBACK', 'DISCOVERY_TOOL_OBSERVED', 'ANSWER_AFTER_DISCOVERY'])
+                             ['CITED_WITHOUT_FALLBACK', 'DISCOVERY_TOOL_OBSERVED',
+                              'ANSWER_AFTER_DISCOVERY', 'DISCOVERY_REQUESTED'])
             self.assertEqual(emit.call_args_list[0].kwargs['point_id'], pid)
 
     def test_failed_turn_or_other_profile_publishes_nothing(self):

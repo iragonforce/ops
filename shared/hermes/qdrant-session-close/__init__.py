@@ -4,6 +4,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import re
 import sys
 from threading import Lock
 from uuid import uuid4
@@ -21,6 +22,8 @@ COMPACTION_PLATFORMS = PLATFORMS | {'local'}
 MAX_TURN_QUERIES = 128
 MAX_QUERY_CHARS = 256
 CURRENT_ORIGINS = ('ops', 'hermes_atomic')
+GIT_PUSH = re.compile(r'\bgit\b[^\r\n;|&]*\bpush\b')
+GIT_PUSH_UPDATE = re.compile(r'(?m)^To [^\r\n]+\r?\n[ +*]+[^\r\n]+ -> \S+')
 logger = logging.getLogger(__name__)
 _queries = OrderedDict()
 _lookups = OrderedDict()
@@ -33,13 +36,41 @@ def _default_profile():
 
 def _wake_reconciler():
     if not MARKER.is_file() or MARKER.is_symlink():
-        return
+        return False
     # The path unit observes close-after-write, not a metadata-only utime.
     fd = os.open(MARKER, os.O_WRONLY | getattr(os, 'O_NOFOLLOW', 0))
     try:
         os.write(fd, b'1')
     finally:
         os.close(fd)
+    return True
+
+
+def _publication_hint(args, status, result):
+    """Recognize a positive Git update; the writer still verifies published refs."""
+    command = args.get('command') if isinstance(args, dict) else None
+    if status != 'ok' or not isinstance(command, str) or '--dry-run' in command:
+        return False
+    if not GIT_PUSH.search(command):
+        return False
+    if isinstance(result, str):
+        try:
+            result = json.loads(result)
+        except ValueError:
+            return False
+    if not isinstance(result, dict) or type(result.get('exit_code')) is not int or result['exit_code'] != 0:
+        return False
+    output = result.get('output')
+    return isinstance(output, str) and bool(GIT_PUSH_UPDATE.search(output))
+
+
+def _request_discovery(trace):
+    try:
+        if _wake_reconciler():
+            _audit().emit('INFO', 'Publication', 'DISCOVERY_REQUESTED',
+                          lookup_id=trace['id'] if trace else None)
+    except (ImportError, OSError) as exc:
+        logger.warning('Qdrant memory discovery wake failed (%s)', type(exc).__name__)
 
 
 def _atomic_memory():
@@ -142,13 +173,16 @@ def on_post_tool_call(*, tool_name=None, session_id=None, turn_id=None, status=N
     if tool_name in DISCOVERY_TOOLS:
         with _query_lock:
             trace = _lookups.get(key)
-            if not trace or trace['fallback']:
-                return
-            trace['fallback'] = True
-        try:
-            _audit().emit('INFO', 'Fallback', 'DISCOVERY_TOOL_OBSERVED', lookup_id=trace['id'])
-        except (ImportError, OSError):
-            pass
+            first_fallback = bool(trace and not trace['fallback'])
+            if first_fallback:
+                trace['fallback'] = True
+        if first_fallback and trace is not None:
+            try:
+                _audit().emit('INFO', 'Fallback', 'DISCOVERY_TOOL_OBSERVED', lookup_id=trace['id'])
+            except (ImportError, OSError):
+                pass
+        if tool_name == 'terminal' and _publication_hint(args, status, result):
+            _request_discovery(trace)
         return
     if tool_name != SEARCH_TOOL or status not in ('ok', 'error'):
         return
@@ -218,6 +252,8 @@ def on_post_llm_call(*, session_id=None, turn_id=None, platform=None, completed=
                           points=[p for p, _ in cited])
         except (ImportError, OSError):
             pass
+    if completed is True and trace and trace['fallback']:
+        _request_discovery(trace)
     if completed is not True or query is None or platform not in PLATFORMS:
         return
     messages = [

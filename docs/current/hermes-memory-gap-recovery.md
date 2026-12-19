@@ -41,7 +41,11 @@ accepted bullets per source. Examples and comments do not count as evidence.
 ## Confirm the backfill
 
 1. Publish through the owning repository's authorized Git path. On Nexus the
-   existing writer discovers eligible published revisions; on Ops, verify
+   default Hermes profile wakes the existing writer when a terminal tool
+   reports a successful Git push with a changed ref, or an investigation turn
+   completes after a lookup and fallback (including Desktop). This is only a
+   wake signal: the writer validates the registered published refs itself.
+   On Ops, verify
    the host checkout and `sync-ops` too if scoped search matters. For the host
    preflight run `python3 -B ~/ops/shared/scripts/qdrant-memory.py ops-readiness`.
 2. Inspect Qdrant writer counters and the exact point ID. If an adequate Ops
@@ -49,7 +53,10 @@ accepted bullets per source. Examples and comments do not count as evidence.
    in the default Nexus Hermes environment and wait for the existing writer.
    A request ID is not proof of indexing, and an indexed point is not proof
    of ranking. Check the existing `qdrant-memory.service` journal for the
-   atomic outcome; if Tensor is unavailable the request remains pending.
+   atomic outcome. The writer retries pending embedding receipts every ten
+   seconds within a two-minute sleep budget, including the verification job.
+   If Tensor is still unavailable, durable work remains pending for the next
+   path or timer run. `DISCOVERY_REQUESTED` is a wake, not a verified write.
 3. In fresh default Nexus sessions, look up the original question and a
    natural paraphrase with `current=true`, `limit=3` and the owning repository.
    Require a Git-backed passage that answers each question. Verify its exact

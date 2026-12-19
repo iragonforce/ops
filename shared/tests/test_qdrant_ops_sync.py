@@ -1,6 +1,9 @@
 """Regressions for committed Markdown reconciliation in the existing Nexus writer."""
 
+import contextlib
 import importlib.util
+import io
+import json
 from pathlib import Path
 import subprocess
 import tempfile
@@ -17,6 +20,31 @@ spec.loader.exec_module(core)
 
 
 class OpsSyncTests(unittest.TestCase):
+    def test_atomic_wait_reconciles_two_embedding_stages_without_refetch(self):
+        results = [{'pending': 1, 'upserts': 0}, {'pending': 1, 'upserts': 2},
+                   {'pending': 0, 'completed': 1}]
+        with (mock.patch.object(core.atomic, 'discover_reports', return_value=1) as discover,
+              mock.patch.object(core.atomic, 'registered_projects', return_value={}),
+              mock.patch.object(core.atomic, 'reconcile', side_effect=results) as reconcile,
+              mock.patch.object(core.time, 'sleep') as sleep,
+              contextlib.redirect_stdout(io.StringIO()) as out):
+            core.sync_atomic(discover=True, limit=6, defer_gemini=True, wait_pending=20)
+        discover.assert_called_once()
+        self.assertEqual(reconcile.call_count, 3)
+        self.assertEqual(sleep.call_args_list, [mock.call(10), mock.call(10)])
+        metrics = json.loads(out.getvalue().removeprefix('ATOMIC '))
+        self.assertEqual((metrics['pending'], metrics['upserts'], metrics['completed']), (0, 2, 1))
+
+    def test_atomic_wait_is_bounded_if_tensor_remains_unavailable(self):
+        with (mock.patch.object(core.atomic, 'registered_projects', return_value={}),
+              mock.patch.object(core.atomic, 'reconcile', return_value={'pending': 1}) as reconcile,
+              mock.patch.object(core.time, 'sleep') as sleep,
+              contextlib.redirect_stdout(io.StringIO()) as out):
+            core.sync_atomic(discover=False, limit=6, defer_gemini=True, wait_pending=12)
+        self.assertEqual(reconcile.call_count, 3)
+        self.assertEqual(sleep.call_args_list, [mock.call(10), mock.call(2)])
+        self.assertEqual(json.loads(out.getvalue().removeprefix('ATOMIC '))['pending'], 1)
+
     def test_unit_indexes_docs_before_optional_gemini(self):
         unit = (Path(__file__).parents[2] /
                 'hosts/nexus/files/etc/systemd/system/qdrant-memory.service').read_text()

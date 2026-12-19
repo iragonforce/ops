@@ -807,7 +807,7 @@ def sync_chat(*, dry_run=False, bootstrap=False, limit=12):
     print('CHAT ' + ' '.join(f'{k}={v}' for k, v in sorted(counts.items())), flush=True)
 
 
-def sync_atomic(*, discover, limit, defer_gemini=False):
+def sync_atomic(*, discover, limit, defer_gemini=False, wait_pending=0):
     """Reconcile independent durable tasks even if the public Git fetch fails."""
     metrics = {}
     if discover:
@@ -830,8 +830,24 @@ def sync_atomic(*, discover, limit, defer_gemini=False):
                                              'sources_queued': queued}
             except (OSError, subprocess.SubprocessError, ValueError) as exc:
                 metrics['projects'][name] = {'error': type(exc).__name__}
-    metrics.update(atomic.reconcile(atomic.DEFAULT_REPO, STATE, request, QDRANT, limit=limit,
-                                    projects=projects, defer_gemini=defer_gemini))
+    # Tensor indexing and verification use separate durable jobs. Revisit
+    # them promptly when the queue is moving; never re-fetch Git during a retry.
+    totals = Counter()
+    remaining = wait_pending
+    while True:
+        result = atomic.reconcile(atomic.DEFAULT_REPO, STATE, request, QDRANT, limit=limit,
+                                  projects=projects, defer_gemini=defer_gemini)
+        totals.update({key: value for key, value in result.items()
+                       if key not in ('pending', 'deferred_gemini', 'deferred_project')})
+        if not result.get('pending') or remaining <= 0:
+            break
+        delay = min(10, remaining)
+        time.sleep(delay)
+        remaining -= delay
+    metrics.update(totals)
+    for key in ('pending', 'deferred_gemini', 'deferred_project'):
+        if key in result or (key == 'pending' and remaining != wait_pending):
+            metrics[key] = result.get(key, 0)
     print('ATOMIC ' + json.dumps(metrics, sort_keys=True), flush=True)
 
 
@@ -878,6 +894,8 @@ def main():
     atomic_parser = sub.add_parser('sync-atomic', help='Reconcile durable Git-backed feature-memory requests')
     atomic_parser.add_argument('--discover-reports', action='store_true', help='Queue published project reports and verified current documents')
     atomic_parser.add_argument('--defer-gemini', action='store_true', help='Preserve model-only work while indexing verified Git findings')
+    atomic_parser.add_argument('--wait-pending', type=int, choices=range(181), metavar='0..180', default=0,
+                               help='Retry pending embedding receipts within this sleep budget in seconds')
     atomic_parser.add_argument('--limit', type=int, choices=range(1, 13), default=3)
     report_parser = sub.add_parser('queue-report', help='Queue an exact published Ops Markdown source')
     report_parser.add_argument('path')
@@ -969,7 +987,8 @@ def main():
         elif args.cmd == 'audit':
             return audit_memory(args)
         elif args.cmd == 'sync-atomic':
-            sync_atomic(discover=args.discover_reports, limit=args.limit, defer_gemini=args.defer_gemini)
+            sync_atomic(discover=args.discover_reports, limit=args.limit, defer_gemini=args.defer_gemini,
+                        wait_pending=args.wait_pending)
         elif args.cmd == 'sync-ops':
             sync_ops()
         elif args.cmd == 'update':
