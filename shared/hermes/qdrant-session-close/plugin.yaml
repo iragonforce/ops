@@ -4,6 +4,7 @@ description: Queue Git-backed memory from Hermes and wake the existing Nexus Qdr
 author: Nexus operations
 provides_hooks:
   - on_session_finalize
+  - on_session_end
   - post_tool_call
   - post_llm_call
   - pre_compaction

@@ -19,6 +19,7 @@ DISCOVERY_TOOLS = frozenset({'terminal', 'read_file', 'search_files', 'execute_c
                              'browser_exec', 'web_extract', 'local_intelligence'})
 PLATFORMS = frozenset({'cli', 'tui', 'photon'})
 COMPACTION_PLATFORMS = PLATFORMS | {'local'}
+COMPLETION_PLATFORMS = COMPACTION_PLATFORMS | {'desktop'}
 MAX_TURN_QUERIES = 128
 MAX_QUERY_CHARS = 256
 CURRENT_ORIGINS = ('ops', 'hermes_atomic')
@@ -222,7 +223,7 @@ def on_pre_compaction(*, session_id=None, turn_id=None, platform=None, messages=
 
 def on_post_llm_call(*, session_id=None, turn_id=None, platform=None, completed=False,
                      user_message=None, assistant_response=None, **kwargs):
-    if not session_id or not turn_id or platform not in COMPACTION_PLATFORMS or not _default_profile():
+    if not session_id or not turn_id or platform not in COMPLETION_PLATFORMS or not _default_profile():
         return
     with _query_lock:
         key = (session_id, turn_id)
@@ -266,8 +267,23 @@ def on_post_llm_call(*, session_id=None, turn_id=None, platform=None, completed=
         _enqueue(messages, trigger='investigation', query=query, lookup_id=lookup)
 
 
+def on_session_end(*, session_id=None, turn_id=None, platform=None, completed=False,
+                   failed=False, interrupted=False):
+    # Runtime turn-end backstop when the response hook didn't consume the trace.
+    # Only wake Git discovery; do not inspect the transcript or claim a write.
+    if not session_id or not turn_id or platform not in COMPLETION_PLATFORMS or not _default_profile():
+        return
+    key = (session_id, turn_id)
+    with _query_lock:
+        trace = _lookups.pop(key, None)
+        _queries.pop(key, None)
+    if completed is True and not failed and not interrupted and trace and trace['fallback']:
+        _request_discovery(trace)
+
+
 def register(ctx):
     ctx.register_hook('on_session_finalize', on_session_finalize)
+    ctx.register_hook('on_session_end', on_session_end)
     ctx.register_hook('post_tool_call', on_post_tool_call)
     ctx.register_hook('post_llm_call', on_post_llm_call)
     ctx.register_hook('pre_compaction', on_pre_compaction)

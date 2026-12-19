@@ -102,9 +102,27 @@ class MemoryLifecycleTests(unittest.TestCase):
             self.plugin._lookups['session', 'turn'] = {
                 'id': 'a' * 32, 'candidates': [], 'fallback': True, 'ops': True,
             }
-            self.finish(platform='local', assistant_response='The published finding was checked.')
+            self.finish(platform='desktop', assistant_response='The published finding was checked.')
         self.assertEqual(self.marker.read_bytes(), b'1')
         self.assertEqual(self.calls, [])  # Do not broaden desktop transcript capture.
+
+    def test_session_end_backstops_missing_answer_hook_and_never_wakes_twice(self):
+        with mock.patch.object(self.plugin, '_audit') as audit:
+            for turn, completed, failed, interrupted in (
+                ('good', True, False, False), ('failed', True, True, False),
+                ('interrupted', True, False, True), ('incomplete', False, False, False),
+            ):
+                self.plugin._lookups['session', turn] = {
+                    'id': 'a' * 32, 'candidates': [], 'fallback': True, 'ops': True,
+                }
+                for _ in range(2):
+                    self.hooks['on_session_end'](session_id='session', turn_id=turn, platform='desktop',
+                                                  completed=completed, failed=failed, interrupted=interrupted)
+                self.assertNotIn(('session', turn), self.plugin._lookups)
+            self.assertEqual([x.args[2] for x in audit.return_value.emit.call_args_list],
+                             ['DISCOVERY_REQUESTED'])
+        self.assertEqual(self.marker.read_bytes(), b'1')
+        self.assertEqual(self.calls, [])
 
     def test_turn_learning_uses_the_plain_final_pair_and_its_own_query(self):
         self.search(turn_id='other', query='Unrelated Ops investigation')

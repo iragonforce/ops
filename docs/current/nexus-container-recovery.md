@@ -1,0 +1,3 @@
+# Nexus container restore behavior
+
+- Verified: On Nexus, `container-restore.service` invokes `/usr/local/sbin/container-restore`, which opens its restore list and passes all configured names to a single `docker inspect` via Python `check_output`. An absent container name causes that call to exit nonzero and aborts the entire script before it considers starting any stopped containers. The December 19, 2026 investigation confirmed the tracked script's control flow, the installed unit's `ExecStart`, and the nonzero read-only `docker inspect` result for the configured list. Running containers do not demonstrate that this independent recovery path works.
