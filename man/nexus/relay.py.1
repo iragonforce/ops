@@ -1,22 +1,27 @@
-.TH "RELAY.PY" "1" "2026-11-06" "Homelab ops"
+.TH "RELAY.PY" "1" "2026-12-19" "Homelab ops"
 .SH NAME
 relay.py \- Relay the existing Checkmk monitoring request.
 .SH SYNOPSIS
 .B relay.py
-[arguments]
+{nexus|qubit|tensor|udr7}
+.br
+.B relay.py --from-ssh
 .SH DESCRIPTION
-Relay the existing Checkmk monitoring request.
-Established names and consumer paths are preserved. No hardware or service action was executed for documentation verification.
+Relay a Checkmk request to one of four fixed read-only collectors.
+The site SSH key uses a fixed command with
+.BR --from-ssh .
+The relay matches the entire SSH_ORIGINAL_COMMAND against the collector allowlist
+before using noninteractive sudo to run the same root-owned relay.
+An unexpected agent hostname is rejected before any agent payload is emitted.
 .SH INTERFACE
 .SS /usr/local/libexec/checkmk/relay.py
 Source: hosts/nexus/files/usr/local/libexec/checkmk/relay.py
-.nf
-host=sys.argv[1] if len(sys.argv)==2 else ''
-.fi
-
 .SH DEPENDENCIES
-Use the interpreter in the source shebang and the existing host packages and services referenced in that source. Host configuration and private credentials remain on their original host.
+Python 3, OpenSSH, sudo, the existing platform collectors, and the existing
+dedicated peer SSH identity and pinned host keys. Outbound SSH ignores the
+operator SSH configuration. Credentials remain on their original hosts.
 .SH OPERATIONS
-Before changing behavior, inspect inventory/audit-2026-11-06/nexus.json for recorded consumers and the source above for exact dependency paths. Never invoke a power, desktop, network, credential, notification, or storage operation merely to test it.
+See docs/current/checkmk-agent-routing.md for the fixed-command bindings and
+verification. Do not accept service discovery changes against wrong-host data.
 .SH SOURCE
-Private iragonforce/ops repository. Consult docs/workflow.md for deployment, verification, rollback, and change records.
+Public iragonforce/ops repository. Host SSH key material is not tracked.
