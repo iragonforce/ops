@@ -24,6 +24,21 @@ def lookup(**args):
 
 
 class InteractiveRetrieval(unittest.TestCase):
+    def test_lookup_correlation_distinguishes_miss_from_qdrant_error(self):
+        with patch.object(mcp, 'published_ops_revision', return_value='a' * 40), \
+                patch.object(mcp, 'query_embedding', return_value=[[0.1] * 4096]), \
+                patch.object(mcp, 'post', side_effect=[{'result': {'points': []}},
+                                                       mcp.URLError('private failure')]), \
+                patch.object(mcp.pipeline, 'emit') as emit:
+            miss = mcp.dispatch(lookup())['result']['structuredContent']
+            failed = mcp.dispatch(lookup())['result']['structuredContent']
+        self.assertEqual((miss['status'], failed['status']), ('no_matches', 'qdrant_unavailable'))
+        self.assertNotEqual(miss['lookup_id'], failed['lookup_id'])
+        self.assertEqual([c.args for c in emit.call_args_list], [
+            ('INFO', 'Lookup', 'STARTED'), ('WARNING', 'Lookup', 'NO_MATCHES'),
+            ('INFO', 'Lookup', 'STARTED'), ('ERROR', 'Lookup', 'QDRANT_UNAVAILABLE')])
+        self.assertNotIn('private failure', str(emit.call_args_list))
+
     def test_enabled_fallback_preserves_tensor_preference_and_reserves_time(self):
         vector = [[0.01] * 4096]
         with patch.dict('os.environ', {'QDRANT_MEMORY_QUERY_FALLBACK_URL': 'http://embedding:11434'}), \

@@ -165,9 +165,12 @@ def query_embedding(inputs, *, deadline):
         return interactive_embed(inputs, deadline=deadline)
     try:
         return interactive_embed(inputs, deadline=min(deadline, time.monotonic() + TENSOR_QUERY_SECONDS))
-    except (HandoffError, KeyError):
+    except (HandoffError, KeyError) as exc:
         if audit is not None:
             audit['route'] = 'nexus_cpu'
+            pipeline.emit('WARNING', 'Embedding',
+                          'TENSOR_QUERY_BUDGET_EXPIRED' if isinstance(exc, EmbeddingQueueTimeout)
+                          else 'TENSOR_QUERY_ROUTE_UNAVAILABLE', lookup_id=audit['id'], route='nexus_cpu')
         return nexus_query_embed(inputs, fallback_url.rstrip('/'), deadline=deadline)
 
 
@@ -615,9 +618,10 @@ def search_result(args):
 def audited_search(args):
     """Expose a correlation ID, not the query, to the private lifecycle observer."""
     lookup_id = uuid.uuid4().hex
-    audit = {'candidates': [], 'route': 'unknown'}
+    audit = {'id': lookup_id, 'candidates': [], 'route': 'unknown'}
     token = _lookup.set(audit)
     started = time.monotonic()
+    pipeline.emit('INFO', 'Lookup', 'STARTED', lookup_id=lookup_id)
     try:
         try:
             result = search_result(args)

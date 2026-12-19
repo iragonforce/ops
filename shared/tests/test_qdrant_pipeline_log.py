@@ -70,6 +70,16 @@ class PipelineLogTests(unittest.TestCase):
         audit.emit('INFO', 'Lookup', 'CANDIDATES', state=self.state, lookup_id=LOOKUP)
         self.assertEqual(list(directory.iterdir()), [])
 
+    def test_trace_joins_published_blob_across_revisions(self):
+        audit.initialize(self.state)
+        source = 'docs/current/host-operations.md'
+        blob = '1' * 40
+        for lookup, task, rev in [(LOOKUP, TASK, '2' * 40), (None, 'c' * 32, '3' * 40)]:
+            audit.emit('INFO', 'Publication', 'PUBLISHED_SOURCE_QUEUED', state=self.state,
+                       lookup_id=lookup, task_id=task, source=source, blob=blob, revision=rev)
+        audit.emit('INFO', 'Index', 'POINT_VERIFIED', state=self.state, task_id='c' * 32, point_id=POINT)
+        self.assertEqual(len(audit.trace(audit.entries(self.state), LOOKUP)), 3)
+
     def test_tensor_readback_uses_only_existing_embedding_receipt(self):
         path = self.state / 'broker.sqlite3'
         with sqlite3.connect(path) as con:

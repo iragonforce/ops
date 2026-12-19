@@ -69,8 +69,16 @@ def _enqueue(messages, *, trigger, query=None, lookup_id=None):
             for task_id in requests:
                 task = memory.read_task(memory.DEFAULT_STATE, task_id)
                 revision, source = task['revision'], task['source']
+                blob = task.get('blob')
+                if blob is None:  # old accepted receipt or cached writer code
+                    try:
+                        blob = memory.git(memory.DEFAULT_REPO, 'rev-parse', '--verify',
+                                          f'{revision}:{source}').decode().strip()
+                    except Exception as exc:
+                        logger.debug('Memory audit blob readback failed (%s)', type(exc).__name__)
                 audit.emit('INFO', 'Publication', 'LOOKUP_SOURCE_LINKED', lookup_id=lookup_id,
-                           task_id=task_id, source=source, revision=revision, repository=memory.REPOSITORY)
+                           task_id=task_id, source=source, revision=revision, blob=blob,
+                           repository=memory.REPOSITORY)
     except Exception as exc:
         logger.warning('Qdrant memory lifecycle capture failed (%s)', type(exc).__name__)
 

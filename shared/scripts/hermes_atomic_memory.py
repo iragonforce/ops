@@ -228,7 +228,7 @@ def enqueue(repo, state, source, *, trigger, query=None, revision=None, project=
         provenance = {'repository': project.name, 'branch': project.branch}
     task_id = key(json.dumps(identity), provenance.get('repository', REPOSITORY))
     created = write_once(spool(state), f'{task_id}.request', {
-        'source': source, 'revision': revision, 'trigger': trigger, 'query': query,
+        'source': source, 'revision': revision, 'blob': blob, 'trigger': trigger, 'query': query,
         'observed_at': datetime.now(timezone.utc).isoformat(),
         **provenance,
     })

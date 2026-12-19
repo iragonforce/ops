@@ -160,7 +160,7 @@ def trace(lines, identity):
 def summary(lines):
     counts = Counter()
     outcomes, index, candidate_reuse, jobs, publications, index_delay = {}, {}, {}, {}, {}, {}
-    attempted, fallback, cited, indexed = set(), set(), set(), set()
+    attempted, fallback, cited, indexed, written = set(), set(), set(), set(), set()
     for line in lines:
         code, f = parse(line)
         counts[code] += 1
@@ -173,6 +173,8 @@ def summary(lines):
         task = f.get('task_id')
         if code == 'PUBLISHED_SOURCE_QUEUED' and task:
             publications.setdefault(task, ts)
+        if code == 'POINT_STORED' and point:
+            written.add(point)
         if code == 'POINT_VERIFIED' and point:
             indexed.add(point)
             index.setdefault(point, ts)
@@ -186,12 +188,14 @@ def summary(lines):
             jobs[job] = code
     return dict(lookups=len(attempted), returned_candidates=sum(v == 'CANDIDATES' for v in outcomes.values()),
                 no_matches=sum(v == 'NO_MATCHES' for v in outcomes.values()),
-                lookup_errors=sum(v not in {'CANDIDATES', 'NO_MATCHES', 'METADATA_UNAVAILABLE'}
+                lookup_errors=sum(v not in {'STARTED', 'CANDIDATES', 'NO_MATCHES', 'METADATA_UNAVAILABLE'}
                                   for v in outcomes.values()),
+                lookup_no_result_event=sum(v == 'STARTED' for v in outcomes.values()),
                 lookup_metadata_unavailable=sum(v == 'METADATA_UNAVAILABLE' for v in outcomes.values()),
                 cited_without_fallback=len(cited), discovery_observed=len(fallback),
                 unresolved_lookup_outcomes=len(attempted - cited - fallback),
                 verified_points=len(indexed),
+                points_written=len(written),
                 verified_point_reuses=sum(p in index and index[p] <= t for p, t in candidate_reuse.values()),
                 embedding_jobs_waiting=sum(v in {'QUEUED', 'WAITING'} for v in jobs.values()),
                 embedding_jobs_running=sum(v == 'EMBEDDING_RUNNING' for v in jobs.values()),
