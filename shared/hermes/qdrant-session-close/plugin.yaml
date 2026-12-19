@@ -6,6 +6,5 @@ provides_hooks:
   - on_session_finalize
   - on_session_end
   - post_tool_call
-  - transform_tool_result
   - post_llm_call
   - pre_compaction

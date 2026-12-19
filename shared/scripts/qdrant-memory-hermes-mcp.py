@@ -105,6 +105,12 @@ TOOLS = [
         'name': 'knowledge_search',
         'description': ('Unfiltered searches default to Git-verified current project passages. '
                         'Use explicit origins for historical or source-filtered research, or current=false for unrestricted search. '
+                        'Search does not write memory. If evidence does not answer a current project question, '
+                        'verify the answer with targeted checks. Before answering, publish any new, durable, verified, '
+                        'public-safe finding as one - Verified: bullet in docs/current/ of its authorized registered '
+                        'repository, even for a diagnosis with no changes to services. Nexus indexes that evidence '
+                        'automatically. Never publish private, transient or unverified data or under a read-only, '
+                        'plan-only or no-publication request. Do not duplicate existing evidence. '
                         'Verify live state before making changes.'),
         'inputSchema': SEARCH_SCHEMA,
         'annotations': READONLY,
