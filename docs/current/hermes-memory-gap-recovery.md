@@ -61,3 +61,66 @@ accepted bullets per source. Examples and comments do not count as evidence.
    keeps the larger document index from hiding a new fact; it does not change
    its similarity score or make relevance automatic. Scoped document-only and
    other-repository searches keep their existing behavior.
+
+## Audit the pipeline
+
+- Verified: The Nexus `qdrant-memory.py pipeline-log --trace ID` command connects a lookup, writer request, broker job and Qdrant point without displaying query text; the pipeline log tests exercise the trace, redaction and private file modes.
+
+On the Nexus host, read the default Hermes profile's private audit from
+inside its container. No provider or Qdrant connection is needed to read it:
+
+```sh
+sudo docker exec --user 10000 hermes python3 -B /opt/data/workspace/ops/shared/scripts/qdrant-memory.py pipeline-log --summary --hours 48
+sudo docker exec --user 10000 hermes python3 -B /opt/data/workspace/ops/shared/scripts/qdrant-memory.py pipeline-log --trace ID --hours 48
+```
+
+Use an actual lookup, request, broker job or Qdrant point ID for `ID`.
+`--initialize` enables the audit in the existing memory state directory. The
+host location is `/srv/containers/data/hermes/data/state/qdrant-memory/pipeline-audit/`
+with mode `0700`, two mode-`0600` log files of approximately 2 MiB each, and no
+new services. The displayed date format is `[MM-DD-HH-MM-SS]` in UTC, with an
+epoch timestamp in each record for year boundaries and range filtering. The
+audit starts at activation and does not replay old session transcripts. It is
+best effort: lock contention/I/O failure can omit an event; it does not block
+or retry a lookup. No raw query, transcript, command, provider error body, or
+embedding payload is copied into the log. To identify query text privately,
+match the lookup ID to its MCP result in the existing Hermes session history.
+
+`CANDIDATES` only means the adapter returned passages; `NO_MATCHES` is a
+warning. The default-profile direct-lookup observer separately records
+recognized discovery tools and `CITED_WITHOUT_FALLBACK` when the completed
+answer cites a returned source or point and no such tool followed retrieval.
+It is observed citation/use, not a semantic confidence score, a proof that
+all facts were answered, or a token-savings estimate. Missing/unclassified
+turns do not count as memory use. Scoped MCP calls made by local intelligence
+are logged at the lookup layer, but have no direct chat-outcome attribution.
+Start with `lookups`, `cited_without_fallback`, `discovery_observed` and
+`unresolved_lookup_outcomes` over several ordinary chats; inspect individual
+traces rather than interpreting zero events as proof of success.
+
+A source reference can be linked to eligible Ops investigation capture.
+Autodiscovery and lifecycle capture can make different requests for the same
+Git blob; trace joins them by that published source and blob where available.
+`PUBLISHED_SOURCE_QUEUED` identifies the revision and request, not necessarily
+a new document; `POINT_STORED` is exact readback after an upsert;
+`POINT_VERIFIED` is the writer's completion after its retrieval checks.
+Only later citations of a uniquely attributable verified point count as
+verified point reuses in the retained report. The elapsed time is from
+audited request queueing, not the author's Git commit timestamp.
+
+An embedding `WAITING` state is a warning, not proof of a GPU fault or of
+Tensor's power mode. `RETRIEVAL_TIMEOUT`, `QDRANT_UNAVAILABLE`, and failed
+broker/embedding attempts are errors. An error does not delete a pending
+durable request. To join a Nexus broker receipt to the exact Tensor job:
+
+```sh
+# Nexus host (not inside the Hermes container)
+sudo python3 -B /srv/containers/data/hermes/data/workspace/ops/shared/scripts/qdrant-memory.py pipeline-log --tensor-job BROKER_ID
+# Tensor host; substitute the returned tensor_job_id
+journalctl -t tensor-gpu -g TENSOR_JOB_ID --no-pager
+```
+
+A null Tensor ID means the broker has not obtained a Tensor receipt. Use
+`power-state logs` on Tensor for the reason it is not admitting work and
+`power-state gpu-jobs --kind embedding_batch` for the durable outcome. The
+Nexus audit labels its own observations `[nexus]`, not `[tensor]`.

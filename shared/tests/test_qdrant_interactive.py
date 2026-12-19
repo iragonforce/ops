@@ -141,7 +141,10 @@ class InteractiveRetrieval(unittest.TestCase):
                 reply = mcp.dispatch(lookup(**args))
                 self.assertEqual((reply["jsonrpc"], reply["id"]), ("2.0", "lookup"))
                 self.assertTrue(reply["result"]["isError"])
-                self.assertEqual(reply["result"]["structuredContent"],
+                meta = reply["result"]["structuredContent"]
+                self.assertRegex(meta["lookup_id"], r"^[0-9a-f]{32}$")
+                self.assertEqual(meta["candidates"], [])
+                self.assertEqual({k: meta[k] for k in ('status', 'fallback', 'retry')},
                                  {"status": "git_unavailable", "fallback": "git", "retry": False})
                 embed.assert_not_called()
                 post.assert_not_called()

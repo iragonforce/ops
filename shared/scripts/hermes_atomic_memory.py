@@ -16,6 +16,7 @@ import re
 import subprocess
 import time
 import uuid
+import memory_pipeline_log as pipeline
 
 import hermes_chat_memory as chat
 from tensor_gpu_embedding import digest, nexus_exchange, private_file, read_private, validate_vectors, REVISION
@@ -206,10 +207,11 @@ def write_once(path, name, value):
     try:
         private_file(path, name, json.dumps(value, ensure_ascii=False, sort_keys=True).encode())
     except FileExistsError:
-        pass
+        return False
+    return True
 
 
-def enqueue(repo, state, source, *, trigger, query=None, revision=None, project=None):
+def enqueue(repo, state, source, *, trigger, query=None, revision=None, project=None, lookup_id=None):
     if trigger not in TRIGGERS or not valid_source(source, project=project):
         raise ValueError('invalid memory source or trigger')
     revision = revision or (project.revision() if project else published_revision(repo))
@@ -225,15 +227,19 @@ def enqueue(repo, state, source, *, trigger, query=None, revision=None, project=
         identity.append(project.branch)
         provenance = {'repository': project.name, 'branch': project.branch}
     task_id = key(json.dumps(identity), provenance.get('repository', REPOSITORY))
-    write_once(spool(state), f'{task_id}.request', {
+    created = write_once(spool(state), f'{task_id}.request', {
         'source': source, 'revision': revision, 'trigger': trigger, 'query': query,
         'observed_at': datetime.now(timezone.utc).isoformat(),
         **provenance,
     })
+    if created or lookup_id:
+        pipeline.emit('INFO', 'Publication', 'PUBLISHED_SOURCE_QUEUED' if created else 'EXISTING_REQUEST_LINKED',
+                      state=state, lookup_id=lookup_id, task_id=task_id, source=source, revision=revision,
+                      blob=blob, repository=provenance.get('repository', REPOSITORY))
     return task_id
 
 
-def enqueue_from_messages(messages, *, trigger, query=None):
+def enqueue_from_messages(messages, *, trigger, query=None, lookup_id=None):
     sources = {}
     inspected = 24 if trigger == 'pre_compaction' else 12
     for message in reversed(messages[-inspected:]):
@@ -249,7 +255,7 @@ def enqueue_from_messages(messages, *, trigger, query=None):
     for source in list(sources)[:3]:
         try:
             requests.append(enqueue(DEFAULT_REPO, DEFAULT_STATE, source, trigger=trigger,
-                                    query=query, revision=revision))
+                                    query=query, revision=revision, lookup_id=lookup_id))
         except (ValueError, subprocess.CalledProcessError):
             continue
     return requests
@@ -484,24 +490,38 @@ def outbox(request):
     return nexus_exchange(SOCKET, request)
 
 
-def embedded(inputs, broker, metrics):
+def embedded(inputs, broker, metrics, *, emit=None, stage='index'):
     job = str(uuid.UUID(key(json.dumps(inputs, ensure_ascii=False))))
-    receipt = broker({'op': 'gpu-submit', 'request_id': job, 'kind': 'embedding_batch', 'inputs': inputs})
+    if emit is None:
+        def emit(*args, **kwargs):
+            pass
+    try:
+        receipt = broker({'op': 'gpu-submit', 'request_id': job, 'kind': 'embedding_batch', 'inputs': inputs})
+    except (OSError, TimeoutError):
+        emit('ERROR', 'Embedding', 'BROKER_UNAVAILABLE', job_id=job, stage=stage)
+        raise
     if receipt.get('job_id') != job:
+        emit('ERROR', 'Embedding', 'BROKER_RECEIPT_INVALID', job_id=job, stage=stage)
         raise RuntimeError('invalid Nexus embedding receipt')
+    emit('INFO', 'Embedding', 'QUEUED', job_id=job, stage=stage, state=receipt.get('state'))
     metrics['embedding_receipts'] += 1
     answer = broker({'op': 'result', 'job_id': job})
     if answer.get('job_id') != job:
         raise RuntimeError('embedding receipt could not be read')
     if answer.get('state') in ('pending', 'running', 'retry'):
+        pending = answer['state']
+        emit('INFO' if pending == 'running' else 'WARNING', 'Admission',
+             'EMBEDDING_RUNNING' if pending == 'running' else 'WAITING', job_id=job, stage=stage, state=pending)
         return None
     if answer.get('state') != 'completed':
+        emit('ERROR', 'Embedding', 'EMBEDDING_FAILED', job_id=job, stage=stage, state=answer.get('state'))
         raise RuntimeError('embedding failed')
     value = answer['result']
     if value.get('revision') != REVISION or value.get('digest') != digest(inputs):
         raise RuntimeError('embedding integrity check failed')
     vectors = value['vectors']
     validate_vectors(vectors, len(inputs))
+    emit('INFO', 'Embedding', 'EMBEDDING_READY', job_id=job, stage=stage, state='completed')
     return vectors
 
 
@@ -510,7 +530,7 @@ def stored_points(request, base, ids):
         f'{base}/points', {'ids': ids, 'with_payload': True})['result']}
 
 
-def reconcile_task(task, records, request, base, broker, metrics):
+def reconcile_task(task, records, request, base, broker, metrics, *, emit=None):
     if not records:
         return True
     for start in range(0, len(records), 3):
@@ -520,7 +540,7 @@ def reconcile_task(task, records, request, base, broker, metrics):
         missing = [(pid, payload) for pid, payload in batch if pid not in found]
         if missing:
             inputs = [f'Source: {p["source"]}\nHeading: {p["heading"]}\n{p["text"]}' for _, p in missing]
-            vectors = embedded(inputs, broker, metrics)
+            vectors = embedded(inputs, broker, metrics, emit=emit)
             if vectors is None:
                 return False
             status = request(f'{base}/points?wait=true', {'points': [
@@ -534,6 +554,9 @@ def reconcile_task(task, records, request, base, broker, metrics):
         if any(found.get(pid, {}).get('content_sha256') != p['content_sha256'] for pid, p in batch):
             raise RuntimeError('atomic memory exact point readback differs')
         metrics['exact_readbacks'] += len(batch)
+        if emit:
+            for pid, _ in missing:
+                emit('INFO', 'Index', 'POINT_STORED', point_id=pid)
     queries = [(payload['focus'], {pid}) for pid, payload in records]
     if task['query']:
         queries.append((task['query'], {pid for pid, _ in records}))
@@ -543,7 +566,7 @@ def reconcile_task(task, records, request, base, broker, metrics):
                                   for key in ('repository', 'branch')]
     for start in range(0, len(queries), 3):
         group = queries[start:start + 3]
-        vectors = embedded([query for query, _ in group], broker, metrics)
+        vectors = embedded([query for query, _ in group], broker, metrics, emit=emit, stage='verify')
         if vectors is None:
             return False
         for vector, (_, expected) in zip(vectors, group):
@@ -551,6 +574,8 @@ def reconcile_task(task, records, request, base, broker, metrics):
             points = request(f'{base}/points/query', lookup)['result']['points']
             if not expected.intersection(hit['id'] for hit in points):
                 metrics['retrieval_misses'] += 1
+                if emit:
+                    emit('WARNING', 'Index', 'RETRIEVAL_CHECK_MISS', points=sorted(expected))
                 if not task.get('repository'):
                     return False
                 # A crowded public project can rank older revisions ahead of the
@@ -612,13 +637,23 @@ def reconcile(repo, state, request, qdrant, *, limit=6, gemini=None, broker=None
                 metrics['gemini_seconds'] += round(time.monotonic() - selected_at, 3)
                 metrics.update(usage)
                 write_once(path, selected, records)
-            if reconcile_task(task, records, request, base, broker or outbox, metrics):
+            def emit(level, operation, code, **fields):
+                pipeline.emit(level, operation, code, state=state, task_id=task_id,
+                              source=task['source'], revision=task['revision'],
+                              repository=task.get('repository', REPOSITORY), **fields)
+
+            if reconcile_task(task, records, request, base, broker or outbox, metrics, emit=emit):
                 write_once(path, f'{task_id}.done', {'verified_points': [pid for pid, _ in records]})
                 metrics['completed'] += 1
+                for pid, _ in records:
+                    emit('INFO', 'Index', 'POINT_VERIFIED', point_id=pid)
+                if not records:
+                    emit('INFO', 'Index', 'NO_ELIGIBLE_FACTS')
             else:
                 metrics['pending'] += 1
         except Exception as exc:
             # Provider and transport errors can contain prompt excerpts.
+            pipeline.emit('ERROR', 'Index', 'RECONCILIATION_ERROR', state=state, task_id=task_id)
             metrics['failed'] += 1
             metrics[f'error_{type(exc).__name__}'] += 1
     metrics['seconds'] = round(time.monotonic() - started, 3)

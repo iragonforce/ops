@@ -1,10 +1,12 @@
-"""Queue Git-backed memory requests from the default Hermes profile."""
+"""Queue Git-backed requests and observe retrieval in the default Hermes profile."""
 from collections import OrderedDict
+import json
 import logging
 import os
 from pathlib import Path
 import sys
 from threading import Lock
+from uuid import uuid4
 
 from hermes_constants import get_hermes_home
 
@@ -12,6 +14,8 @@ HOME = Path('/opt/data')
 MARKER = HOME / 'state/qdrant-memory/session-close-trigger'
 SCRIPTS = HOME / 'workspace/ops/shared/scripts'
 SEARCH_TOOL = 'mcp__qdrant_memory__knowledge_search'
+DISCOVERY_TOOLS = frozenset({'terminal', 'read_file', 'search_files', 'execute_code',
+                             'browser_exec', 'web_extract', 'local_intelligence'})
 PLATFORMS = frozenset({'cli', 'tui', 'photon'})
 COMPACTION_PLATFORMS = PLATFORMS | {'local'}
 MAX_TURN_QUERIES = 128
@@ -19,6 +23,7 @@ MAX_QUERY_CHARS = 256
 CURRENT_ORIGINS = ('ops', 'hermes_atomic')
 logger = logging.getLogger(__name__)
 _queries = OrderedDict()
+_lookups = OrderedDict()
 _query_lock = Lock()
 
 
@@ -29,8 +34,7 @@ def _default_profile():
 def _wake_reconciler():
     if not MARKER.is_file() or MARKER.is_symlink():
         return
-    # PathChanged observes close-after-write; utime() alone is metadata-only
-    # and need not wake systemd.path. Keep a single byte, never a transcript.
+    # The path unit observes close-after-write, not a metadata-only utime.
     fd = os.open(MARKER, os.O_WRONLY | getattr(os, 'O_NOFOLLOW', 0))
     try:
         os.write(fd, b'1')
@@ -46,9 +50,16 @@ def _atomic_memory():
     return hermes_atomic_memory
 
 
-def _enqueue(messages, *, trigger, query=None):
+def _audit():
+    _atomic_memory()  # uses the managed scripts directory, not ambient cwd
+    import memory_pipeline_log
+    return memory_pipeline_log
+
+
+def _enqueue(messages, *, trigger, query=None, lookup_id=None):
     try:
-        if _atomic_memory().enqueue_from_messages(messages, trigger=trigger, query=query):
+        fields = {'lookup_id': lookup_id} if lookup_id else {}
+        if _atomic_memory().enqueue_from_messages(messages, trigger=trigger, query=query, **fields):
             _wake_reconciler()
     except Exception as exc:
         logger.warning('Qdrant memory lifecycle capture failed (%s)', type(exc).__name__)
@@ -59,9 +70,69 @@ def on_session_finalize(**kwargs):
         _wake_reconciler()
 
 
-def on_post_tool_call(*, tool_name=None, session_id=None, turn_id=None, status=None, args=None):
-    if (tool_name != SEARCH_TOOL or status not in ('ok', 'error') or not session_id or not turn_id
-            or not _default_profile()):
+def _lookup_metadata(result):
+    if isinstance(result, str) and len(result) <= 128 * 1024:
+        try:
+            result = json.loads(result)
+        except ValueError:
+            offset = result.find('\n{')
+            if offset < 0:
+                return {}
+            try:
+                result, _ = json.JSONDecoder().raw_decode(result[offset + 1:])
+            except ValueError:
+                return {}
+    if not isinstance(result, dict):
+        return {}
+    meta = result.get('structuredContent')
+    return meta if isinstance(meta, dict) else {}
+
+
+def _observe_lookup(key, args, status, result, duration_ms):
+    audit = _audit()
+    meta = _lookup_metadata(result)
+    lookup = meta.get('lookup_id')
+    from_adapter = isinstance(lookup, str) and audit.HEX.fullmatch(lookup)
+    lookup = lookup if from_adapter else uuid4().hex
+    candidates = []
+    if from_adapter and meta.get('status') == 'ok' and isinstance(meta.get('candidates'), list):
+        for row in meta['candidates'][:6]:
+            if not isinstance(row, dict):
+                continue
+            pid, source = row.get('point_id'), row.get('source')
+            if (isinstance(pid, str) and audit.UUID.fullmatch(pid) and isinstance(source, str)
+                    and (audit.SAFE['source'].fullmatch(source) or source == 'AGENTS.md')):
+                candidates.append((pid, source))
+    with _query_lock:
+        if key in _lookups:
+            return
+        _lookups[key] = {'id': lookup, 'candidates': candidates, 'fallback': False,
+                         'ops': args.get('repository') in (None, 'iragonforce/ops')}
+        if len(_lookups) > MAX_TURN_QUERIES:
+            _lookups.popitem(last=False)
+    if not from_adapter:
+        audit.emit('ERROR' if status == 'error' else 'WARNING', 'Lookup',
+                   'TOOL_UNAVAILABLE' if status == 'error' else 'METADATA_UNAVAILABLE',
+                   lookup_id=lookup, elapsed_ms=duration_ms)
+
+
+def on_post_tool_call(*, tool_name=None, session_id=None, turn_id=None, status=None, args=None,
+                      result=None, duration_ms=0, **kwargs):
+    if not session_id or not turn_id or not _default_profile():
+        return
+    key = (session_id, turn_id)
+    if tool_name in DISCOVERY_TOOLS:
+        with _query_lock:
+            trace = _lookups.get(key)
+            if not trace or trace['fallback']:
+                return
+            trace['fallback'] = True
+        try:
+            _audit().emit('INFO', 'Fallback', 'DISCOVERY_TOOL_OBSERVED', lookup_id=trace['id'])
+        except (ImportError, OSError):
+            pass
+        return
+    if tool_name != SEARCH_TOOL or status not in ('ok', 'error'):
         return
     if not isinstance(args, dict) or args.get('current', True) is not True:
         return
@@ -70,6 +141,11 @@ def on_post_tool_call(*, tool_name=None, session_id=None, turn_id=None, status=N
         not isinstance(origins, list) or not origins or any(origin not in CURRENT_ORIGINS for origin in origins)
     ):
         return
+    if result is not None:
+        try:
+            _observe_lookup(key, args, status, result, duration_ms)
+        except (ImportError, OSError, ValueError):
+            pass
     query = args.get('query')
     if not isinstance(query, str) or not query.strip() or len(query) > MAX_QUERY_CHARS:
         return
@@ -80,36 +156,60 @@ def on_post_tool_call(*, tool_name=None, session_id=None, turn_id=None, status=N
     if query is None:
         return
     with _query_lock:
-        _queries.setdefault(turn_id, query)
+        _queries.setdefault(key, query)
         if len(_queries) > MAX_TURN_QUERIES:
             _queries.popitem(last=False)
 
 
-def on_pre_compaction(*, session_id=None, turn_id=None, platform=None, messages=()):
+def on_pre_compaction(*, session_id=None, turn_id=None, platform=None, messages=(), **kwargs):
     if session_id and platform in COMPACTION_PLATFORMS and _default_profile():
         with _query_lock:
-            query = _queries.get(turn_id)
+            query = _queries.get((session_id, turn_id))
         _enqueue(messages, trigger='pre_compaction', query=query)
 
 
 def on_post_llm_call(*, session_id=None, turn_id=None, platform=None, completed=False,
-                     user_message=None, assistant_response=None):
-    if not session_id or not turn_id or platform not in PLATFORMS or not _default_profile():
+                     user_message=None, assistant_response=None, **kwargs):
+    if not session_id or not turn_id or platform not in COMPACTION_PLATFORMS or not _default_profile():
         return
     with _query_lock:
-        query = _queries.pop(turn_id, None)
-    if completed is not True or query is None:
+        key = (session_id, turn_id)
+        query = _queries.pop(key, None)
+        trace = _lookups.pop(key, None)
+    if not trace and (completed is not True or query is None):
         return
     if isinstance(assistant_response, str):
         from agent.agent_runtime_helpers import strip_think_blocks
         assistant_response = strip_think_blocks(None, assistant_response)
+    if trace:
+        text = assistant_response if isinstance(assistant_response, str) else ''
+        cited = [(p, s) for p, s in trace['candidates'] if p in text]
+        if not cited:
+            cited = [(p, s) for p, s in trace['candidates'] if s in text]
+        if completed is not True:
+            level, code = 'WARNING', 'TURN_INCOMPLETE'
+        elif trace['fallback']:
+            level, code = 'INFO', 'ANSWER_AFTER_DISCOVERY'
+        elif cited:
+            level, code = 'INFO', 'CITED_WITHOUT_FALLBACK'
+        else:
+            level, code = 'WARNING', 'ANSWER_UNCLASSIFIED'
+        try:
+            p, s = cited[0] if len(cited) == 1 else (None, None)
+            _audit().emit(level, 'Answer', code, lookup_id=trace['id'], point_id=p, source=s,
+                          points=[p for p, _ in cited])
+        except (ImportError, OSError):
+            pass
+    if completed is not True or query is None or platform not in PLATFORMS:
+        return
     messages = [
         {'role': role, 'content': content}
         for role, content in (('user', user_message), ('assistant', assistant_response))
         if isinstance(content, str) and content.strip()
     ]
     if messages:
-        _enqueue(messages, trigger='investigation', query=query)
+        lookup = trace['id'] if trace and trace['ops'] and trace['fallback'] else None
+        _enqueue(messages, trigger='investigation', query=query, lookup_id=lookup)
 
 
 def register(ctx):

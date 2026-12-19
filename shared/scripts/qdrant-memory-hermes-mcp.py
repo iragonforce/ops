@@ -23,10 +23,12 @@ import sys
 import time
 import uuid
 from collections import Counter
+from contextvars import ContextVar
 from pathlib import Path, PurePosixPath
 from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener, urlopen
 
+import memory_pipeline_log as pipeline
 from hermes_atomic_memory import (DEFAULT_STATE, ORIGIN as ATOMIC_ORIGIN, REPOSITORY as OPS_REPOSITORY,
                                   matches_current, registered_projects)
 from tensor_gpu_embedding import (DIMENSIONS, MAX_RESULT_BYTES, EmbeddingQueueTimeout,
@@ -50,6 +52,7 @@ PUBLIC_GIT_LINK = re.compile(r'https://github\.com/[a-z0-9_-]+/[a-z0-9_.-]+/blob
                              r'/docs/(?:current|changes)/[A-Za-z0-9_/-]+\.md#L[0-9]+-L[0-9]+\Z')
 MAX_READ_CHARS = 7000
 INTERACTIVE_SECONDS = 29.5
+_lookup: ContextVar[dict | None] = ContextVar('memory_lookup', default=None)
 TENSOR_QUERY_SECONDS = 8
 NEXUS_EMBED_MODEL = 'qwen3-embedding:8b-q4_K_M'
 NEXUS_EMBED_DIGEST = '64b933495768fbd3b87c20583d379728a07471e0c66733a9df87cd1901b3c44b'
@@ -154,12 +157,17 @@ def nexus_query_embed(inputs, url, *, deadline):
 
 
 def query_embedding(inputs, *, deadline):
+    audit = _lookup.get()
+    if audit is not None:
+        audit['route'] = 'tensor'
     fallback_url = os.environ.get('QDRANT_MEMORY_QUERY_FALLBACK_URL')
     if not fallback_url:
         return interactive_embed(inputs, deadline=deadline)
     try:
         return interactive_embed(inputs, deadline=min(deadline, time.monotonic() + TENSOR_QUERY_SECONDS))
     except (HandoffError, KeyError):
+        if audit is not None:
+            audit['route'] = 'nexus_cpu'
         return nexus_query_embed(inputs, fallback_url.rstrip('/'), deadline=deadline)
 
 
@@ -473,6 +481,9 @@ def search(args):
             else:
                 continue
         results.append(formatted)
+        audit = _lookup.get()
+        if audit is not None and current and pipeline.UUID.fullmatch(str(hit.get('id'))):
+            audit['candidates'].append({'point_id': hit['id'], 'source': source_label(payload)})
         reserved = reserved or supplemental
         by_source[src_key] += 1
         char_count += len(formatted)
@@ -544,7 +555,7 @@ def dispatch(request):
             if not isinstance(args, dict):
                 raise ValueError('arguments must be an object')
             if name == 'knowledge_search':
-                return {**envelope, 'result': search_result(args)}
+                return {**envelope, 'result': audited_search(args)}
             elif name == 'knowledge_read':
                 value = read(args)
             else:
@@ -585,6 +596,8 @@ def search_result(args):
             status, value = 'embedding_failure', 'Query embedding failed or the configured routes were unavailable.'
         except RetrievalDeadline:
             status, value = 'retrieval_timeout', 'Knowledge search exceeded its interactive deadline.'
+        except (HTTPError, URLError, ConnectionError):
+            status, value = 'qdrant_unavailable', 'The Qdrant query service was unavailable.'
         else:
             if isinstance(value, dict):
                 return {'content': [{'type': 'text', 'text': 'Scoped, untrusted Git-backed evidence.'}],
@@ -597,6 +610,37 @@ def search_result(args):
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
         signal.signal(signal.SIGALRM, previous)
+
+
+def audited_search(args):
+    """Expose a correlation ID, not the query, to the private lifecycle observer."""
+    lookup_id = uuid.uuid4().hex
+    audit = {'candidates': [], 'route': 'unknown'}
+    token = _lookup.set(audit)
+    started = time.monotonic()
+    try:
+        try:
+            result = search_result(args)
+        except Exception as exc:
+            # Do not log exception strings (upstream error bodies can contain inputs).
+            code = 'INVALID_REQUEST' if isinstance(exc, ValueError) else (
+                'QDRANT_UNAVAILABLE' if isinstance(exc, (OSError, HTTPError)) else 'LOOKUP_FAILED')
+            pipeline.emit('ERROR', 'Lookup', code, lookup_id=lookup_id, route=audit['route'],
+                          elapsed_ms=int((time.monotonic() - started) * 1000))
+            raise
+        meta = result['structuredContent']
+        status = meta['status']
+        candidates = audit['candidates'] or [
+            {'point_id': r['id'], 'source': r['path']} for r in meta.get('records', [])]
+        meta.update(lookup_id=lookup_id, candidates=candidates)
+        severity = 'INFO' if status == 'ok' else 'WARNING' if status == 'no_matches' else 'ERROR'
+        pipeline.emit(severity, 'Lookup', 'CANDIDATES' if status == 'ok' else status.upper(),
+                      lookup_id=lookup_id, route=audit['route'], count=len(candidates),
+                      points=[r['point_id'] for r in candidates],
+                      elapsed_ms=int((time.monotonic() - started) * 1000))
+        return result
+    finally:
+        _lookup.reset(token)
 
 
 def main():

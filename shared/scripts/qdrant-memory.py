@@ -27,6 +27,7 @@ import json
 import os
 from pathlib import Path
 import re
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -38,6 +39,7 @@ from urllib.request import Request, urlopen
 # The remote receiver also imports this file directly via importlib.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from heading_chunk_filter import heading_only, merge_heading_only_chunks
+import memory_pipeline_log as pipeline
 import hermes_chat_memory as chat
 import hermes_atomic_memory as atomic
 
@@ -857,6 +859,14 @@ def main():
     sub.add_parser('init', help='Initialize the private watched inbox with a marker')
     sub.add_parser('status', help='Display Qdrant point counts by origin')
     sub.add_parser('ops-readiness', help='Check local ops Markdown eligibility without running reconciliation')
+    log_parser = sub.add_parser('pipeline-log', help='Read the private Nexus Qdrant pipeline audit')
+    log_mode = log_parser.add_mutually_exclusive_group()
+    log_mode.add_argument('--initialize', action='store_true', help='Enable the private audit directory')
+    log_mode.add_argument('--summary', action='store_true', help='Count observed outcomes in the retained window')
+    log_mode.add_argument('--trace', metavar='ID', help='Follow a lookup, request, job or point identifier')
+    log_mode.add_argument('--tensor-job', metavar='BROKER_ID', help='Resolve a Tensor receipt on the Nexus host')
+    log_parser.add_argument('--hours', type=int, choices=range(1, 721), metavar='1..720', default=24)
+    log_parser.add_argument('--limit', type=int, choices=range(1, 2001), metavar='1..2000', default=100)
     hermes_parser = sub.add_parser('sync-hermes', help='Reconcile historical main-profile compaction findings')
     hermes_parser.add_argument('--dry-run', action='store_true')
     hermes_parser.add_argument('--limit', type=int, help='Pilot only the first N completed compactions')
@@ -896,6 +906,32 @@ def main():
         return
     if args.cmd == 'status':
         show_status()
+        return
+    if args.cmd == 'pipeline-log':
+        if args.initialize:
+            print(pipeline.initialize(STATE))
+            return
+        if args.tensor_job:
+            try:
+                print(json.dumps(pipeline.tensor_receipt(args.tensor_job)))
+            except ValueError as exc:
+                ap.error(str(exc))
+            except sqlite3.Error:
+                ap.error('Nexus broker receipt database unavailable; run on Nexus host with authorized access')
+            return
+        rows = pipeline.entries(STATE, args.hours)
+        if args.summary:
+            print(json.dumps(pipeline.summary(rows), indent=2))
+            return
+        if args.trace:
+            try:
+                rows = pipeline.trace(rows, args.trace)
+            except ValueError as exc:
+                ap.error(str(exc))
+        if not rows:
+            print('No retained pipeline events in the requested window.')
+        for row in rows[-args.limit:]:
+            print(row)
         return
     if args.cmd == 'queue-report':
         print(atomic.enqueue(atomic.DEFAULT_REPO, STATE, args.path, trigger='project_report'))
