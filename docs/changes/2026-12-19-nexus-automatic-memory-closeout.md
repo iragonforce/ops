@@ -1,0 +1,11 @@
+# Nexus automatic diagnostic memory closeout — December 19, 2026
+
+The default Nexus Hermes `SOUL.md` now makes publishing an eligible finding part of finishing the diagnostic, even when no infrastructure changes. The previous Desktop fix could wake the writer, but a diagnostic answer by itself did not supply indexable evidence. The change does not widen capture to raw chat, private details, transient readings, unregistered projects, or tasks with explicit read-only or no-publication constraints.
+
+## Verification
+
+- Verified: The manifest-guarded deployment installed the tracked `SOUL.md` from `466c055dd4cac9e673aef54345e483898c239f15`; `cmp` passed, the target was `0600` with owner `10000:10000`, and the runtime prompt loader returned the new closeout rule. No gateway or writer restart was used.
+- Verified: A fresh Desktop diagnostic had no instruction to save memory and did not start any live containers. Its first search did not answer the retry-exhaustion question, so Hermes checked the installed script and exercised its behavior with mocked Docker and sleep. The diagnostic itself committed and published the new `docs/current/nexus-container-recovery.md:8` bullet at `441d3d60d8d2944db899dc4b271d564e89948984` before answering.
+- Verified: Lookup `d268421557f6480b9e2afe94f84e4385` requested discovery on publication. The existing path trigger queued request `bd7957d095f1505dae06eab0dde383f5`, Tensor completed embedding and verification, and the writer emitted `POINT_VERIFIED` for new point `99cd1507-a70f-5875-8423-2b9faf8563cb` 25 seconds after the discovery wake. Reading the exact Qdrant point returned the exact published source line. A separate fresh Hermes session answered the paraphrased question from that point using one Qdrant search and no Git or SSH.
+
+Inspect via `qdrant-memory.py pipeline-log --trace ID` on the default Nexus Hermes profile. This verifies one unattended capture-to-retrieval path; there is no promise of a new point for every chat or immediate indexing while Tensor is unavailable. To roll back, restore the prior tracked `SOUL.md` through the manifest-guarded installer, preserving the current deployed digest for preflight and all existing Qdrant points and receipts. Fresh chats load the restored instructions.

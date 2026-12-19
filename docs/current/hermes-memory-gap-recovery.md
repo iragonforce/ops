@@ -41,7 +41,7 @@ accepted bullets per source. Examples and comments do not count as evidence.
 ## Confirm the backfill
 
 - Verified: On Nexus, replaying a successful changed-ref Git push result through the installed default-profile `qdrant-session-close` hook woke an idle `qdrant-memory.service` through its existing path unit; `systemctl show` returned a new invocation ID and the loaded `--wait-pending 120` option.
-- Verified: The Nexus default-profile Desktop completion hook wakes the Git writer after a lookup and fallback. A fresh Desktop gateway investigation logged `ANSWER_AFTER_DISCOVERY` and `DISCOVERY_REQUESTED` without publishing its new finding; neither event proves capture, and an unpublished answer is not indexed by the Git writer.
+- Verified: The default Nexus Hermes profile requires an eligible new finding to be published before a diagnostic answer. A fresh Desktop session verified and published a previously undocumented `container-restore` behavior with no prompt to save it; the writer indexed `docs/current/nexus-container-recovery.md:8` without a manual start, and a separate session answered from that exact Qdrant point without Git or SSH. See `docs/changes/2026-12-19-nexus-automatic-memory-closeout.md` for the acceptance checks.
 
 1. Publish through the owning repository's authorized Git path. On Nexus the
    default Hermes profile wakes the existing writer when a terminal tool

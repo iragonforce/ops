@@ -14085,13 +14085,13 @@
       "host": "nexus",
       "target": "/srv/containers/data/hermes/data/SOUL.md",
       "source": "hosts/nexus/files/srv/containers/data/hermes/data/SOUL.md",
-      "baseline_sha256": "ebd4c14b12c59179dc6b2de035f55552f7999b3d92c58fc7d782cfa5e7feb627",
+      "baseline_sha256": "2a4080bd58d411ced764f1962c43c5909a6319f935dd42a96a231a35c7d7ba92",
       "mode": 384,
       "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "allow_create": false,
-      "deployed_sha256": "2a4080bd58d411ced764f1962c43c5909a6319f935dd42a96a231a35c7d7ba92",
-      "verified_at": "2026-12-14"
+      "deployed_sha256": "472fa3958ab142356ebc559c8ae2076bf61baa1f5df8de04547ed07991df4bf6",
+      "verified_at": "2026-12-19"
     },
     {
       "host": "nexus",
