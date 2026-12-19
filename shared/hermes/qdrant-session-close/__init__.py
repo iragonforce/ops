@@ -58,9 +58,19 @@ def _audit():
 
 def _enqueue(messages, *, trigger, query=None, lookup_id=None):
     try:
-        fields = {'lookup_id': lookup_id} if lookup_id else {}
-        if _atomic_memory().enqueue_from_messages(messages, trigger=trigger, query=query, **fields):
+        memory = _atomic_memory()
+        requests = memory.enqueue_from_messages(messages, trigger=trigger, query=query)
+        if requests:
             _wake_reconciler()
+        if lookup_id:
+            # The gateway may already hold the old atomic module after a plugin
+            # reload. Link its compatible request receipts without reloading it.
+            audit = _audit()
+            for task_id in requests:
+                task = memory.read_task(memory.DEFAULT_STATE, task_id)
+                revision, source = task['revision'], task['source']
+                audit.emit('INFO', 'Publication', 'LOOKUP_SOURCE_LINKED', lookup_id=lookup_id,
+                           task_id=task_id, source=source, revision=revision, repository=memory.REPOSITORY)
     except Exception as exc:
         logger.warning('Qdrant memory lifecycle capture failed (%s)', type(exc).__name__)
 

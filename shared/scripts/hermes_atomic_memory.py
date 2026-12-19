@@ -211,7 +211,7 @@ def write_once(path, name, value):
     return True
 
 
-def enqueue(repo, state, source, *, trigger, query=None, revision=None, project=None, lookup_id=None):
+def enqueue(repo, state, source, *, trigger, query=None, revision=None, project=None):
     if trigger not in TRIGGERS or not valid_source(source, project=project):
         raise ValueError('invalid memory source or trigger')
     revision = revision or (project.revision() if project else published_revision(repo))
@@ -232,14 +232,14 @@ def enqueue(repo, state, source, *, trigger, query=None, revision=None, project=
         'observed_at': datetime.now(timezone.utc).isoformat(),
         **provenance,
     })
-    if created or lookup_id:
-        pipeline.emit('INFO', 'Publication', 'PUBLISHED_SOURCE_QUEUED' if created else 'EXISTING_REQUEST_LINKED',
-                      state=state, lookup_id=lookup_id, task_id=task_id, source=source, revision=revision,
+    if created:
+        pipeline.emit('INFO', 'Publication', 'PUBLISHED_SOURCE_QUEUED',
+                      state=state, task_id=task_id, source=source, revision=revision,
                       blob=blob, repository=provenance.get('repository', REPOSITORY))
     return task_id
 
 
-def enqueue_from_messages(messages, *, trigger, query=None, lookup_id=None):
+def enqueue_from_messages(messages, *, trigger, query=None):
     sources = {}
     inspected = 24 if trigger == 'pre_compaction' else 12
     for message in reversed(messages[-inspected:]):
@@ -255,7 +255,7 @@ def enqueue_from_messages(messages, *, trigger, query=None, lookup_id=None):
     for source in list(sources)[:3]:
         try:
             requests.append(enqueue(DEFAULT_REPO, DEFAULT_STATE, source, trigger=trigger,
-                                    query=query, revision=revision, lookup_id=lookup_id))
+                                    query=query, revision=revision))
         except (ValueError, subprocess.CalledProcessError):
             continue
     return requests

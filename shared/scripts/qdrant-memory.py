@@ -909,7 +909,7 @@ def main():
         return
     if args.cmd == 'pipeline-log':
         if args.initialize:
-            print(pipeline.initialize(STATE))
+            print(pipeline.initialize())
             return
         if args.tensor_job:
             try:
@@ -919,7 +919,7 @@ def main():
             except sqlite3.Error:
                 ap.error('Nexus broker receipt database unavailable; run on Nexus host with authorized access')
             return
-        rows = pipeline.entries(STATE, args.hours)
+        rows = pipeline.entries(hours=args.hours)
         if args.summary:
             print(json.dumps(pipeline.summary(rows), indent=2))
             return

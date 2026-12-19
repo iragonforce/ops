@@ -134,7 +134,8 @@ def trace(lines, identity):
     parsed = [(line, parse(line)[1]) for line in lines]
     keys = {'lookup_id', 'task_id', 'job_id', 'point_id'}
     def source(f):
-        return (f.get('repository', 'iragonforce/ops'), f.get('source'), f.get('blob') or f.get('revision'))
+        return {(f.get('repository', 'iragonforce/ops'), f['source'], f[k])
+                for k in ('blob', 'revision') if f.get('source') and f.get(k)}
     if not (HEX.fullmatch(identity) or UUID.fullmatch(identity)):
         raise ValueError('trace ID must be a lookup, task, job or point ID')
     # Direction matters: a later lookup that cites this point must not pull in
@@ -147,12 +148,11 @@ def trace(lines, identity):
             if ']Index : ' in line and f.get('point_id'):
                 linked.add(f['point_id'])
             s = source(f)
-            if ids & linked or (s[1] and s[2] and s in publications):
+            if ids & linked or s & publications:
                 ids.update(linked)
                 if f.get('point_id'):
                     ids.add(f['point_id'])
-                if s[1] and s[2]:
-                    publications.add(s)
+                publications.update(s)
     return [line for line, f in parsed if ids & {f[k] for k in keys if k in f}
             or ids.intersection(f.get('points', '').split(','))]
 

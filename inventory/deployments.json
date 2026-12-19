@@ -14711,7 +14711,7 @@
       "gid": 10000,
       "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
-      "deployed_sha256": "d4037f9aa1389b3377dfe69482fabcf1eb7f5af7271b6eeba2883cdb09c1225e",
+      "deployed_sha256": "41e270cf8e6b74f4246af440176baf273bf4c8af116611470742113901586a4d",
       "verified_at": "2026-12-19"
     },
     {
