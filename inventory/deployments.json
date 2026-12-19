@@ -14711,7 +14711,7 @@
       "gid": 10000,
       "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
-      "deployed_sha256": "3ba2f0d98ba01a077b5b6ac79ce46e307f1d3ce75f5902b2565d2ff7873a502d",
+      "deployed_sha256": "4841ebfbb8e989e9ed7833616fa1e958a07e1ad4412399f6646cb79d8d4c7e3d",
       "verified_at": "2026-12-19"
     },
     {
@@ -14725,7 +14725,7 @@
       "gid": 10000,
       "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
-      "deployed_sha256": "451597834d6521bbf831b239e4d8d8b4de32af2732b7d251d691e7d778344b9c",
+      "deployed_sha256": "04986f61346e6a6761f91fbf1e45f9a6c151eb0e847d2e75685082d4e6487276",
       "verified_at": "2026-12-19"
     },
     {

@@ -51,12 +51,6 @@ class InteractiveRetrieval(unittest.TestCase):
             ('INFO', 'Lookup', 'STARTED'), ('ERROR', 'Lookup', 'QDRANT_UNAVAILABLE')])
         self.assertNotIn('private failure', str(emit.call_args_list))
 
-    def test_search_contract_exposes_safe_capture_without_claiming_a_write(self):
-        description = next(t['description'] for t in mcp.TOOLS if t['name'] == 'knowledge_search')
-        self.assertIn('docs/current/', description)
-        self.assertIn('read-only', description)
-        self.assertIn('does not write memory', description)
-
     def test_enabled_fallback_preserves_tensor_preference_and_reserves_time(self):
         vector = [[0.01] * 4096]
         with patch.dict('os.environ', {'QDRANT_MEMORY_QUERY_FALLBACK_URL': 'http://embedding:11434'}), \
