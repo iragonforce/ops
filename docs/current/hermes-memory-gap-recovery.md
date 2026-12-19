@@ -40,6 +40,8 @@ accepted bullets per source. Examples and comments do not count as evidence.
 
 ## Confirm the backfill
 
+- Verified: On Nexus, replaying a successful changed-ref Git push result through the installed default-profile `qdrant-session-close` hook woke an idle `qdrant-memory.service` through its existing path unit; `systemctl show` returned a new invocation ID and the loaded `--wait-pending 120` option.
+
 1. Publish through the owning repository's authorized Git path. On Nexus the
    default Hermes profile wakes the existing writer when a terminal tool
    reports a successful Git push with a changed ref, or an investigation turn

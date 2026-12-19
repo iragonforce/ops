@@ -14683,8 +14683,8 @@
       "gid": 0,
       "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
-      "deployed_sha256": "4c484591ff6cb0e7ef0a37bcc0067ad9d26ffb10fd49b29a07bf1ea459d95612",
-      "verified_at": "2026-12-07"
+      "deployed_sha256": "1386f0c9e8d2935cd023dce44df6e847bbf0fcc845eb0ca038789ccfa174ac95",
+      "verified_at": "2026-12-19"
     },
     {
       "host": "nexus",
@@ -14711,7 +14711,7 @@
       "gid": 10000,
       "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
-      "deployed_sha256": "8ebdb04a9bf7aacdbf8b835482b18ad35f8c7e9d75425f2be9d7cd5f4051b7c5",
+      "deployed_sha256": "9efa737595f0f2b6e2f25edfec51df23d0af536135eba7b3c32fc9c47d1d60e0",
       "verified_at": "2026-12-19"
     },
     {
