@@ -22,7 +22,7 @@ SAFE = {
     'source': re.compile(r'(?:docs/(?:current|changes)|shared/scripts|hosts)/[A-Za-z0-9_./@-]{1,220}'),
     'revision': re.compile(r'[0-9a-f]{40}'), 'repository': re.compile(r'[a-z0-9-]+/[a-z0-9_.-]+'),
     'elapsed_ms': re.compile(r'[0-9]{1,9}'), 'count': re.compile(r'[0-9]{1,5}'),
-    'route': re.compile(r'tensor|nexus_cpu|unknown'), 'state': re.compile(r'pending|running|retry|completed|failed|cancelled'),
+    'route': re.compile(r'tensor|nexus_cpu|unknown'), 'job_state': re.compile(r'pending|running|retry|completed|failed|cancelled'),
     'stage': re.compile(r'index|verify'), 'blob': re.compile(r'[0-9a-f]{40}'),
 }
 
@@ -124,7 +124,7 @@ def tensor_receipt(job_id, path=BROKER_DB):
     if row is None:
         return None
     remote_id, state = row
-    if (remote_id is not None and not UUID.fullmatch(remote_id)) or not SAFE['state'].fullmatch(state):
+    if (remote_id is not None and not UUID.fullmatch(remote_id)) or not SAFE['job_state'].fullmatch(state):
         raise ValueError('invalid broker receipt metadata')
     return {'job_id': job_id, 'tensor_job_id': remote_id, 'state': state}
 
@@ -186,7 +186,9 @@ def summary(lines):
             jobs[job] = code
     return dict(lookups=len(attempted), returned_candidates=sum(v == 'CANDIDATES' for v in outcomes.values()),
                 no_matches=sum(v == 'NO_MATCHES' for v in outcomes.values()),
-                lookup_errors=sum(v not in {'CANDIDATES', 'NO_MATCHES'} for v in outcomes.values()),
+                lookup_errors=sum(v not in {'CANDIDATES', 'NO_MATCHES', 'METADATA_UNAVAILABLE'}
+                                  for v in outcomes.values()),
+                lookup_metadata_unavailable=sum(v == 'METADATA_UNAVAILABLE' for v in outcomes.values()),
                 cited_without_fallback=len(cited), discovery_observed=len(fallback),
                 unresolved_lookup_outcomes=len(attempted - cited - fallback),
                 verified_points=len(indexed),

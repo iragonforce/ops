@@ -503,7 +503,7 @@ def embedded(inputs, broker, metrics, *, emit=None, stage='index'):
     if receipt.get('job_id') != job:
         emit('ERROR', 'Embedding', 'BROKER_RECEIPT_INVALID', job_id=job, stage=stage)
         raise RuntimeError('invalid Nexus embedding receipt')
-    emit('INFO', 'Embedding', 'QUEUED', job_id=job, stage=stage, state=receipt.get('state'))
+    emit('INFO', 'Embedding', 'QUEUED', job_id=job, stage=stage, job_state=receipt.get('state'))
     metrics['embedding_receipts'] += 1
     answer = broker({'op': 'result', 'job_id': job})
     if answer.get('job_id') != job:
@@ -511,17 +511,17 @@ def embedded(inputs, broker, metrics, *, emit=None, stage='index'):
     if answer.get('state') in ('pending', 'running', 'retry'):
         pending = answer['state']
         emit('INFO' if pending == 'running' else 'WARNING', 'Admission',
-             'EMBEDDING_RUNNING' if pending == 'running' else 'WAITING', job_id=job, stage=stage, state=pending)
+             'EMBEDDING_RUNNING' if pending == 'running' else 'WAITING', job_id=job, stage=stage, job_state=pending)
         return None
     if answer.get('state') != 'completed':
-        emit('ERROR', 'Embedding', 'EMBEDDING_FAILED', job_id=job, stage=stage, state=answer.get('state'))
+        emit('ERROR', 'Embedding', 'EMBEDDING_FAILED', job_id=job, stage=stage, job_state=answer.get('state'))
         raise RuntimeError('embedding failed')
     value = answer['result']
     if value.get('revision') != REVISION or value.get('digest') != digest(inputs):
         raise RuntimeError('embedding integrity check failed')
     vectors = value['vectors']
     validate_vectors(vectors, len(inputs))
-    emit('INFO', 'Embedding', 'EMBEDDING_READY', job_id=job, stage=stage, state='completed')
+    emit('INFO', 'Embedding', 'EMBEDDING_READY', job_id=job, stage=stage, job_state='completed')
     return vectors
 
 

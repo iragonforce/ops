@@ -140,6 +140,48 @@ class AtomicMemoryTests(unittest.TestCase):
         self.assertFalse(memory.matches_current(payload, self.rev, {}, repo=self.repo))
         self.assertTrue(memory.matches_current(records[1][1], self.rev, {}, repo=self.repo))
 
+    def test_audit_traces_a_durable_wait_into_verified_indexing(self):
+        self.state.mkdir()
+        memory.pipeline.initialize(self.state)
+        (self.repo / REPORT).write_text('# Backups\n\n- Verified: Nexus checks the weekly backup schedule before reporting it.\n')
+        self.publish()
+        task_id = memory.enqueue(self.repo, self.state, REPORT, trigger='project_report')
+        points = {}
+
+        def qdrant(url, data, method=None):
+            if url.endswith('/points'):
+                return {'result': [points[p] for p in data['ids'] if p in points]}
+            if url.endswith('/points?wait=true'):
+                points.update({p['id']: p for p in data['points']})
+                return {'status': 'ok', 'result': {'status': 'completed'}}
+            self.assertTrue(url.endswith('/points/query'))
+            return {'result': {'points': list(points.values())}}
+
+        submitted = {}
+
+        def broker(msg):
+            if msg['op'] == 'gpu-submit':
+                submitted[msg['request_id']] = msg['inputs']
+                return {'job_id': msg['request_id'], 'state': 'pending'}
+            job = msg['job_id']
+            inputs = submitted[job]
+            if not ready:
+                return {'job_id': job, 'state': 'pending'}
+            return {'job_id': job, 'state': 'completed', 'result': {
+                'revision': memory.REVISION, 'digest': memory.digest(inputs),
+                'vectors': [[0.1] * 4096 for _ in inputs]}}
+
+        ready = False
+        options = dict(broker=broker, defer_gemini=True)
+        result = memory.reconcile(self.repo, self.state, qdrant, 'http://qdrant', **options)
+        self.assertEqual(result.get('pending'), 1)
+        ready = True
+        result = memory.reconcile(self.repo, self.state, qdrant, 'http://qdrant', **options)
+        self.assertEqual(result.get('completed'), 1)
+        trace = memory.pipeline.trace(memory.pipeline.entries(self.state, 1), task_id)
+        for status in ('PUBLISHED_SOURCE_QUEUED', 'WAITING', 'EMBEDDING_READY', 'POINT_VERIFIED'):
+            self.assertTrue(any(f' : {status} ' in row for row in trace), status)
+
     def test_unavailable_broker_preserves_selection_and_replays_only_one_model_call(self):
         task_id = memory.enqueue(self.repo, self.state, REPORT, trigger='project_report')
         selection = {'facts': [{'line_start': 5, 'line_end': 5,
