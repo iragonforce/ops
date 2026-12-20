@@ -76,6 +76,43 @@ class MemoryLifecycleTests(unittest.TestCase):
         self.assertEqual(self.calls, [(messages, 'pre_compaction', 'Hermes session close')])
         self.assertEqual(self.marker.read_bytes(), b'1')
 
+    def test_followup_reopens_memory_closeout_and_links_publication(self):
+        prior = 'b' * 32
+        history = [
+            {'role': 'user', 'content': 'Diagnose the problem.'},
+            {'role': 'tool', 'name': self.plugin.SEARCH_TOOL,
+             'content': {'structuredContent': {'lookup_id': prior, 'status': 'no_matches'}}},
+            {'role': 'tool', 'name': 'terminal', 'content': 'PRIVATE fixture'},
+            {'role': 'assistant', 'content': 'Try the workaround.'},
+            {'role': 'user', 'content': 'That worked, thanks.'},
+        ]
+        with mock.patch.object(self.plugin, '_audit') as audit:
+            reminder = self.hooks['pre_llm_call'](session_id='session', turn_id='confirm',
+                                                  platform='desktop', conversation_history=history)
+            self.assertIn('before acknowledging', reminder['context'])
+            self.assertNotIn('PRIVATE fixture', reminder['context'])
+            self.assertEqual(self.marker.read_bytes(), b'')
+            self.hooks['post_tool_call'](session_id='session', turn_id='confirm', tool_name='terminal',
+                                        status='ok', args={'command': 'git push origin HEAD:consolidate'},
+                                        result={'exit_code': 0, 'output': 'To github.com:iragonforce/ops.git\n'
+                                                                        '   aaaaaaa..bbbbbbb  HEAD -> consolidate\n'})
+            changes = [x for x in audit.return_value.emit.call_args_list if x.args[2] == 'DISCOVERY_REQUESTED']
+            self.assertEqual(changes[0].kwargs['lookup_id'], prior)
+            self.assertEqual(self.marker.read_bytes(), b'1')
+
+    def test_followup_does_not_cross_turn_boundaries_or_create_a_request(self):
+        lookup = {'role': 'tool', 'name': self.plugin.SEARCH_TOOL, 'content': {}}
+        read = {'role': 'tool', 'name': 'terminal', 'content': 'private'}
+        user = {'role': 'user', 'content': 'Thanks.'}
+        for history in ([user], [user, lookup, user, read, user], [user, lookup, user],
+                        [user, lookup, read, user, user, user, user]):
+            with self.subTest(history=history):
+                value = self.hooks['pre_llm_call'](session_id='session', turn_id='followup',
+                                                   platform='desktop', conversation_history=history)
+                self.assertIsNone(value)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.marker.read_bytes(), b'')
+
     def test_publication_wakes_writer_before_the_turn_finishes(self):
         with mock.patch.object(self.plugin, '_audit') as audit:
             self.plugin._lookups['session', 'turn'] = {

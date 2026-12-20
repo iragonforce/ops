@@ -22,12 +22,15 @@ COMPACTION_PLATFORMS = PLATFORMS | {'local'}
 COMPLETION_PLATFORMS = COMPACTION_PLATFORMS | {'desktop'}
 MAX_TURN_QUERIES = 128
 MAX_QUERY_CHARS = 256
+FOLLOWUP_TURNS = 3
+FOLLOWUP_ROWS = 160
 CURRENT_ORIGINS = ('ops', 'hermes_atomic')
 GIT_PUSH = re.compile(r'\bgit\b[^\r\n;|&]*\bpush\b')
 GIT_PUSH_UPDATE = re.compile(r'(?m)^To [^\r\n]+\r?\n[ +*]+[^\r\n]+ -> \S+')
 logger = logging.getLogger(__name__)
 _queries = OrderedDict()
 _lookups = OrderedDict()
+_followups = OrderedDict()
 _query_lock = Lock()
 
 
@@ -166,6 +169,61 @@ def _observe_lookup(key, args, status, result, duration_ms):
                    lookup_id=lookup, elapsed_ms=duration_ms)
 
 
+def _preceding_investigation(history):
+    """Find a recent completed-turn lookup followed by a read, without copying evidence."""
+    if not isinstance(history, (list, tuple)) or not history or not isinstance(history[-1], dict):
+        return None
+    if history[-1].get('role') != 'user':
+        return None
+    turns = 0
+    fallback = answered = False
+    for row in reversed(history[-(FOLLOWUP_ROWS + 1):-1]):
+        if not isinstance(row, dict):
+            continue
+        role = row.get('role')
+        if role == 'user':
+            turns += 1
+            if turns >= FOLLOWUP_TURNS:
+                break
+            fallback = answered = False
+        elif role == 'assistant' and not row.get('tool_calls') and row.get('content'):
+            answered = True
+        elif role == 'tool' and answered:
+            tool = row.get('name') or row.get('tool_name')
+            if tool == SEARCH_TOOL and fallback:
+                lookup = _lookup_metadata(row.get('content')).get('lookup_id')
+                return {'id': lookup if isinstance(lookup, str) and re.fullmatch('[0-9a-f]{32}', lookup) else None}
+            if isinstance(tool, str) and tool in DISCOVERY_TOOLS:
+                fallback = True
+    return None
+
+
+def on_pre_llm_call(*, session_id=None, turn_id=None, platform=None, conversation_history=None, **kwargs):
+    if not session_id or not turn_id or platform not in COMPLETION_PLATFORMS or not _default_profile():
+        return None
+    prior = _preceding_investigation(conversation_history)
+    if prior is None:
+        return None
+    with _query_lock:
+        key = (session_id, turn_id)
+        if key not in _followups:
+            _followups[key] = prior
+            if len(_followups) > MAX_TURN_QUERIES:
+                _followups.popitem(last=False)
+    try:
+        _audit().emit('INFO', 'Publication', 'FOLLOWUP_REVIEW', lookup_id=prior['id'])
+    except (ImportError, OSError):
+        pass
+    return {'context': (
+        'Nexus memory closeout: If this follow-up confirms, refutes, or supplies the missing verification '
+        'for the recent investigation, apply the existing required memory closeout before acknowledging it, '
+        'even if the user only reports that a test or workaround worked. Verify applicable public evidence, '
+        'then publish a new durable public-safe finding only when authorized. Do not repeat the lookup for '
+        'the same investigation, publish private observations or raw chat, or override read-only, plan-only, '
+        'or no-publication constraints. If unrelated, inconclusive or already recorded, do not write memory.'
+    )}
+
+
 def on_post_tool_call(*, tool_name=None, session_id=None, turn_id=None, status=None, args=None,
                       result=None, duration_ms=0, **kwargs):
     if not session_id or not turn_id or not _default_profile():
@@ -174,6 +232,7 @@ def on_post_tool_call(*, tool_name=None, session_id=None, turn_id=None, status=N
     if tool_name in DISCOVERY_TOOLS:
         with _query_lock:
             trace = _lookups.get(key)
+            prior = _followups.get(key)
             first_fallback = bool(trace and not trace['fallback'])
             if first_fallback:
                 trace['fallback'] = True
@@ -183,7 +242,7 @@ def on_post_tool_call(*, tool_name=None, session_id=None, turn_id=None, status=N
             except (ImportError, OSError):
                 pass
         if tool_name == 'terminal' and _publication_hint(args, status, result):
-            _request_discovery(trace)
+            _request_discovery(trace or prior)
         return
     if tool_name != SEARCH_TOOL or status not in ('ok', 'error'):
         return
@@ -229,6 +288,7 @@ def on_post_llm_call(*, session_id=None, turn_id=None, platform=None, completed=
         key = (session_id, turn_id)
         query = _queries.pop(key, None)
         trace = _lookups.pop(key, None)
+        _followups.pop(key, None)
     if not trace and (completed is not True or query is None):
         return
     if isinstance(assistant_response, str):
@@ -277,6 +337,7 @@ def on_session_end(*, session_id=None, turn_id=None, platform=None, completed=Fa
     with _query_lock:
         trace = _lookups.pop(key, None)
         _queries.pop(key, None)
+        _followups.pop(key, None)
     if completed is True and not failed and not interrupted and trace and trace['fallback']:
         _request_discovery(trace)
 
@@ -285,5 +346,6 @@ def register(ctx):
     ctx.register_hook('on_session_finalize', on_session_finalize)
     ctx.register_hook('on_session_end', on_session_end)
     ctx.register_hook('post_tool_call', on_post_tool_call)
+    ctx.register_hook('pre_llm_call', on_pre_llm_call)
     ctx.register_hook('post_llm_call', on_post_llm_call)
     ctx.register_hook('pre_compaction', on_pre_compaction)
