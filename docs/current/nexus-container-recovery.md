@@ -6,3 +6,7 @@
 ## Retry exhaustion
 
 - Verified: On Nexus, an existing listed container reported stopped in every round gets 12 total `docker start` calls per `container-restore` invocation, not an initial call plus 12 retries. After the twelfth five-second wait, the script does not inspect again; it exits with status `1` and writes `Containers remain stopped after retries` to stderr. Nexus `container-restore.service` points to `/usr/local/sbin/container-restore`, which matched `hosts/nexus/files/usr/local/sbin/container-restore:11-17` at Ops revision `466c055dd4cac9e673aef54345e483898c239f15`. Mocked Docker and sleep calls confirmed the counts and exit behavior for both zero and nonzero `docker start` return codes without starting any live containers.
+
+## Docker start timeout
+
+- Verified: On Nexus, if `docker start` raises `subprocess.TimeoutExpired` at the configured 60-second timeout, `container-restore` exits that invocation before attempting the remaining stopped containers, sleeping, or retrying. The call has no exception handler in `hosts/nexus/files/usr/local/sbin/container-restore:11-17` at Ops revision `20cb4bfe43e124f502147f7244bd03f080b515eb`. A mock-only check of that revision supplied two stopped containers and made the first start raise `TimeoutExpired`; it verified that the exception escaped, only the first start was attempted, `docker inspect` was called once, and sleep was not called.
