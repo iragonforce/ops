@@ -1,0 +1,5 @@
+# Tensor Wallpaper Engine: picker and playback
+
+- Verified: Tensor’s Wallpaper Engine (Linux) desktop entry calls `hosts/tensor/files/.local/bin/wallpaper-engine-browser`. At 66fa7d5 it checks two known UI signatures before replacing the picker hooks. A local JavaScript syntax check, repeat transform, desktop-entry launch and renderer journal readback verified the installed build. An unknown build still requires review.
+- Verified: On Tensor, focusing fullscreen Hermes on the portrait output paused motion on the uncovered ultrawide with `--fullscreen-pause-only-active`. Repeated hashes of the same unobstructed wallpaper region were identical before the app-ID exception and differed after. `hosts/tensor/files/.local/bin/wallpaper-engine-sync` at 66fa7d5 excludes only `com.nousresearch.hermes` from this pause trigger; mapped layers alone do not establish motion.
+- Verified: `shared/tests/test_tensor_gpu_wallpaper_picker.py` exercises one retry after 30 seconds for a rejected selection while the prior surface remains alive. A new selection resets the retry state. See `reconcile` in `hosts/tensor/files/.local/bin/wallpaper-engine-sync` at 66fa7d5.
