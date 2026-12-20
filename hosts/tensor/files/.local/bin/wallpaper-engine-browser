@@ -15,38 +15,41 @@ import time
 home = Path.home()
 install = home / 'data/steamapps/common/wallpaper_engine'
 scripts = install / 'ui/dist/scripts/scripts.js'
-marker = 'W.browserSettings.linuxwallpaperselections[t]={file:e.file}'
-original = 'j.callDeferred("browseWallpaperObject","selectWallpaper",e.file,t,e.overridetype)'
-replacement = ('W.browserSettings.linuxwallpaperselections='
-               'W.browserSettings.linuxwallpaperselections||{},'
-               + marker + ',' + original)
+
+
+def patch_picker(source):
+    """Support known Steam UI builds. Reject ambiguous or partial hooks."""
+    keep = 'case"dbl":/* linux-picker-keep-open */break'
+    native = 'void 0/* linux-native-renderer-only */'
+    for owner, bridge, item in [('D', 'L', 'r'), ('W', 'j', 'o')]:
+        settings = owner + '.browserSettings.linuxwallpaperselections'
+        save = f'{settings}={settings}||{{}},{settings}[t]={{file:e.file}},' + native
+        select = bridge + '.callDeferred("browseWallpaperObject","selectWallpaper",e.file,t,e.overridetype)'
+        close = f'case"dbl":{item}&&"folder"==={item}.type||{owner}.callbackOk(!0)'
+        if source.count(keep) == source.count(save) == 1:
+            return source
+        if (source.count(select) == source.count(close) == 1
+                and owner + '.browserSettings' in source
+                and native not in source and keep not in source
+                and '.linuxwallpaperselections[t]' not in source):
+            return source.replace(select, save).replace(close, keep)
+    raise SystemExit('Wallpaper Engine UI changed; picker hooks not applied.')
+
+
 source = scripts.read_text()
-changed = False
-if marker not in source:
-    if source.count(original) != 1:
-        raise SystemExit('Wallpaper Engine UI changed; the Linux selection hook needs updating.')
-    source = source.replace(original, replacement)
-    changed = True
-
-# The Windows browser normally closes on a wallpaper double-click.
-# Selection already applies through the Linux hook; keep the picker available.
-close_on_double = 'case"dbl":o&&"folder"===o.type||W.callbackOk(!0)'
-keep_open = 'case"dbl":/* linux-picker-keep-open */break'
-if keep_open not in source:
-    if source.count(close_on_double) != 1:
-        raise SystemExit('Wallpaper Engine UI changed; the picker hook needs updating.')
-    source = source.replace(close_on_double, keep_open)
-    changed = True
-if changed:
-    scripts.write_text(source)
-
-# Windows playback can fail under Proton. The saved Linux choice is sufficient.
-native_disabled = 'void 0/* linux-native-renderer-only */'
-if native_disabled not in source:
-    if source.count(original) != 1:
-        raise SystemExit('Wallpaper Engine UI changed; the playback hook needs updating.')
-    source = source.replace(original, native_disabled)
-    scripts.write_text(source)
+updated = patch_picker(source)
+if updated != source:
+    import tempfile
+    with tempfile.NamedTemporaryFile('w', dir=scripts.parent, delete=False) as out:
+        out.write(updated)
+    candidate = Path(out.name)
+    try:
+        candidate.chmod(scripts.stat().st_mode & 0o777)
+        if scripts.read_text() != source:
+            raise SystemExit('Wallpaper Engine updated during launch; try again.')
+        candidate.replace(scripts)
+    finally:
+        candidate.unlink(missing_ok=True)
 
 subprocess.run(['systemctl', '--user', 'start', 'wallpaper-engine-sync.service'], check=True)
 # Steam stays running after launching a game. Waiting for the Steam client here

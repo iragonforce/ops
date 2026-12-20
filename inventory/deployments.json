@@ -5594,8 +5594,8 @@
       "purpose": "Browse the existing Wallpaper Engine catalog and selection.",
       "group": "scripts",
       "help_added": true,
-      "deployed_sha256": "3a216104d0511acd3100ee7f4f5c80e930dd14da450e7610ea772f903481f21f",
-      "verified_at": "2026-11-06"
+      "deployed_sha256": "90fb461c2e5f1332fe69f09eb98ae54e51782865f03c34bcc6707b52be90ac29",
+      "verified_at": "2026-12-20"
     },
     {
       "host": "tensor",
@@ -5608,8 +5608,8 @@
       "purpose": "Synchronize the configured Wallpaper Engine assets and selection.",
       "group": "scripts",
       "help_added": true,
-      "deployed_sha256": "593cb2a68ccb0d1369e9ba59db8dc7ce8d8e9e8e3e984a926072834a12f51010",
-      "verified_at": "2026-12-14"
+      "deployed_sha256": "11e374a0640f4529aa001d3d1ff4b3a65effcce1ac64c8f5adf4791896906066",
+      "verified_at": "2026-12-20"
     },
     {
       "host": "tensor",
