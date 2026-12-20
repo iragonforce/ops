@@ -40,6 +40,8 @@ accepted bullets per source. Examples and comments do not count as evidence.
 
 ## Confirm the backfill
 
+- Verified: The default Nexus Hermes lifecycle hook checks recent diagnostic context on a follow-up even if the follow-up made no new Qdrant lookup. A live Desktop test logged `FOLLOWUP_REVIEW` for the original lookup, published the newly confirmed fact in the confirmation turn, and indexed it without a manual writer start. `FOLLOWUP_REVIEW` alone is not a write. See `docs/changes/2026-12-20-nexus-memory-confirmed-followups.md`.
+
 - Verified: On Nexus, replaying a successful changed-ref Git push result through the installed default-profile `qdrant-session-close` hook woke an idle `qdrant-memory.service` through its existing path unit; `systemctl show` returned a new invocation ID and the loaded `--wait-pending 120` option.
 - Verified: The default Nexus Hermes profile requires an eligible new finding to be published before a diagnostic answer. A fresh Desktop session verified and published a previously undocumented `container-restore` behavior with no prompt to save it; the writer indexed `docs/current/nexus-container-recovery.md:8` without a manual start, and a separate session answered from that exact Qdrant point without Git or SSH. See `docs/changes/2026-12-19-nexus-automatic-memory-closeout.md` for the acceptance checks.
 

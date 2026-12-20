@@ -14085,13 +14085,13 @@
       "host": "nexus",
       "target": "/srv/containers/data/hermes/data/SOUL.md",
       "source": "hosts/nexus/files/srv/containers/data/hermes/data/SOUL.md",
-      "baseline_sha256": "2a4080bd58d411ced764f1962c43c5909a6319f935dd42a96a231a35c7d7ba92",
+      "baseline_sha256": "472fa3958ab142356ebc559c8ae2076bf61baa1f5df8de04547ed07991df4bf6",
       "mode": 384,
       "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "allow_create": false,
-      "deployed_sha256": "472fa3958ab142356ebc559c8ae2076bf61baa1f5df8de04547ed07991df4bf6",
-      "verified_at": "2026-12-19"
+      "deployed_sha256": "2e09f62ca8dcd9e0c30c3b2eb6d5f74799c303e32f3ed674e90c202e98e30867",
+      "verified_at": "2026-12-20"
     },
     {
       "host": "nexus",
@@ -14711,8 +14711,8 @@
       "gid": 10000,
       "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
-      "deployed_sha256": "4841ebfbb8e989e9ed7833616fa1e958a07e1ad4412399f6646cb79d8d4c7e3d",
-      "verified_at": "2026-12-19"
+      "deployed_sha256": "fecef783612b4b7ee64fd4ddb463b423f968f007c4edce3d7520d7d1617a31cd",
+      "verified_at": "2026-12-20"
     },
     {
       "host": "nexus",
@@ -14725,8 +14725,8 @@
       "gid": 10000,
       "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
-      "deployed_sha256": "04986f61346e6a6761f91fbf1e45f9a6c151eb0e847d2e75685082d4e6487276",
-      "verified_at": "2026-12-19"
+      "deployed_sha256": "c6cf8646da382089b74bdd52ecae5597f53b294216a8f9743450316661506dfb",
+      "verified_at": "2026-12-20"
     },
     {
       "host": "tensor",
