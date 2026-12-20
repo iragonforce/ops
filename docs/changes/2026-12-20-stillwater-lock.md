@@ -1,0 +1,3 @@
+# 2026-12-20 — Tensor lock appearance
+
+Aligned the lock field with the Stillwater desktop without changing input, authentication, display management or idle logic. Verified remote implementation 07aa5300dc27fcd7a67a0903c547adb355044135 on consolidate. Compared the unchanged live baseline before deployment, then checked the installed `hyprlock.conf` SHA-256 against the source, validated inventory JSON and reviewed the visual-only diff. No lock was forced. For rollback restore only the previous lock file after checking its digest, and revert the inventory entry. See `docs/current/tensor-lock-appearance.md` and the Tensor desktop report at c28149c.
