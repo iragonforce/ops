@@ -4387,7 +4387,9 @@
       "source": "hosts/tensor/files/.config/hypr/hyprlock.conf",
       "baseline_sha256": "c1a40c47a7d408bb33c9f55e304e75dd9c8a7de903526cabedac1b944a00c164",
       "mode": 420,
-      "deployed": false,
+      "deployed": true,
+      "deployed_sha256": "6737fdd57464e5a7acad978670a99607c2ed16785b03b9dc0a0d7dd3b39fed04",
+      "verified_at": "2026-12-20",
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest"
     },
     {
