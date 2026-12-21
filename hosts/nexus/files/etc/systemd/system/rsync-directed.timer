@@ -1,0 +1,11 @@
+[Unit]
+Description=Check directed rsync pairs five seconds after the previous cycle
+
+[Timer]
+OnBootSec=15s
+OnUnitInactiveSec=5s
+AccuracySec=1s
+Unit=rsync-directed.service
+
+[Install]
+WantedBy=timers.target
