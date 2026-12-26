@@ -17,6 +17,12 @@ qdrant-memory \- reconcile the existing Nexus Qdrant knowledge collection
 .B qdrant-memory.py sync-ops [--dry-run]
 .br
 .B qdrant-memory.py update TARGET [--dry-run]
+.br
+.B qdrant-memory.py project-coverage --repository OWNER/NAME --revision SHA [--apply --expect-missing COUNT]
+.SH PROJECT COVERAGE
+Compare the registered published tip's current verified Markdown facts against exact point IDs.
+Without --apply this does not enqueue or embed. Under the writer lock --apply requires the
+reviewed missing count and no conflicts. Repair requests preserve earlier completion receipts.
 .SH DESCRIPTION
 The existing inbox and repository indexers use the same Qdrant collection and
 Tensor Ollama embeddings. The separate

@@ -869,9 +869,39 @@ def audit_memory(args):
     return 2 if metrics.get('model_status') in ('provider_error', 'invalid_response') else 0
 
 
+def project_coverage(args):
+    projects = atomic.registered_projects(atomic.DEFAULT_REPO, STATE)
+    project = projects.get(args.repository)
+    if not project or project.revision() != args.revision:
+        raise ValueError('registered published tip required')
+    names = atomic.git(project.repo, 'ls-tree', '-r', '--name-only', '-z', args.revision,
+                       '--', 'docs/current').decode().split('\0')
+    rows = [atomic.coverage(project, name, args.revision, request, f'{QDRANT}/collections/{COLLECTION}')
+            for name in names if name.endswith('.md')]
+    eligible = sum(row['eligible'] for row in rows)
+    missing = sum(len(row['missing']) for row in rows)
+    conflicts = sum(len(row['conflicts']) for row in rows)
+    requests = []
+    if args.apply:
+        if conflicts or missing != args.expect_missing or project.revision() != args.revision:
+            raise ValueError('coverage changed or conflicted; review before queuing')
+        for row in rows:
+            if row['missing']:
+                requests.append(atomic.enqueue(project.repo, STATE, row['source'], trigger='project_report',
+                                               revision=args.revision, project=project, repair=True))
+    return dict(repository=args.repository, branch=project.branch, revision=args.revision,
+                eligible=eligible, present=eligible - missing - conflicts, missing=missing,
+                conflicts=conflicts, by_source=rows, requests=requests)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     sub = ap.add_subparsers(dest='cmd', required=True)
+    cov = sub.add_parser('project-coverage', help='Compare published current facts to exact Qdrant records')
+    cov.add_argument('--repository', required=True)
+    cov.add_argument('--revision', required=True)
+    cov.add_argument('--expect-missing', type=int)
+    cov.add_argument('--apply', action='store_true')
     sub.add_parser('init', help='Initialize the private watched inbox with a marker')
     sub.add_parser('status', help='Display Qdrant point counts by origin')
     sub.add_parser('ops-readiness', help='Check local ops Markdown eligibility without running reconciliation')
@@ -920,6 +950,14 @@ def main():
     args = ap.parse_args()
     if args.cmd == 'sync-inbox' and args.prune_manifest and (args.dry_run or args.allow_empty):
         ap.error('--prune-manifest requires apply mode without --allow-empty')
+    if args.cmd == 'project-coverage':
+        if args.apply:
+            with os.fdopen(lock(), 'r+'):
+                result = project_coverage(args)
+        else:
+            result = project_coverage(args)
+        print(json.dumps(result, sort_keys=True))
+        return
     if args.cmd == 'init':
         init_inbox()
         return

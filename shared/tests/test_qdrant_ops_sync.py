@@ -20,6 +20,26 @@ spec.loader.exec_module(core)
 
 
 class OpsSyncTests(unittest.TestCase):
+    def test_coverage_cli_dry_by_default(self):
+        project = mock.Mock()
+        project.revision.return_value = 'a' * 40
+        project.branch = 'main'
+        args = mock.Mock(repository='example/repo', revision='a' * 40, apply=False, expect_missing=None)
+        item = {'source': 'docs/current/check.md', 'eligible': 2, 'missing': ['p'], 'conflicts': []}
+        with (mock.patch.object(core.atomic, 'registered_projects', return_value={args.repository: project}),
+              mock.patch.object(core.atomic, 'git', return_value=b'docs/current/check.md\0'),
+              mock.patch.object(core.atomic, 'coverage', return_value=item, create=True),
+              mock.patch.object(core.atomic, 'enqueue', return_value='repair') as enqueue):
+            self.assertEqual(core.project_coverage(args)['present'], 1)
+            args.apply = True
+            for args.expect_missing in (None, 0):
+                with self.assertRaises(ValueError):
+                    core.project_coverage(args)
+            enqueue.assert_not_called()
+            args.expect_missing = 1
+            self.assertEqual(core.project_coverage(args)['requests'], ['repair'])
+            self.assertTrue(enqueue.call_args.kwargs['repair'])
+
     def test_atomic_wait_reconciles_two_embedding_stages_without_refetch(self):
         results = [{'pending': 1, 'upserts': 0}, {'pending': 1, 'upserts': 2},
                    {'pending': 0, 'completed': 1}]
