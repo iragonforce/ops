@@ -168,6 +168,7 @@ def trace(lines, identity):
 
 
 def summary(lines):
+    lines = list(lines)
     counts = Counter()
     outcomes, index, candidate_reuse, jobs, publications, index_delay = {}, {}, {}, {}, {}, {}
     attempted, fallback, cited, indexed, written = set(), set(), set(), set(), set()
@@ -196,7 +197,19 @@ def summary(lines):
                 candidate_reuse[lookup] = (point, ts)
         if job and code in {'QUEUED', 'WAITING', 'EMBEDDING_RUNNING', 'EMBEDDING_READY', 'EMBEDDING_FAILED'}:
             jobs[job] = code
-    return dict(lookups=len(attempted), returned_candidates=sum(v == 'CANDIDATES' for v in outcomes.values()),
+    routes, answered = {}, {}
+    for line in lines:
+        code, fields = parse(line)
+        uid = fields.get('lookup_id')
+        if uid and code in {'CANDIDATES', 'NO_MATCHES'}:
+            routes[uid] = fields.get('route', 'unknown')
+        if uid and code in {'CITED_WITHOUT_FALLBACK', 'ANSWER_AFTER_DISCOVERY', 'ANSWER_UNCLASSIFIED'}:
+            answered[uid] = code
+    by_route = dict(Counter(routes.values()))
+    completed_outcomes = dict(Counter(answered.values()))
+    unanswered = len(attempted.difference(answered))
+    return dict(by_route=by_route, completed_outcomes=completed_outcomes, unanswered=unanswered,
+                lookups=len(attempted), returned_candidates=sum(v == 'CANDIDATES' for v in outcomes.values()),
                 no_matches=sum(v == 'NO_MATCHES' for v in outcomes.values()),
                 lookup_errors=sum(v not in {'STARTED', 'CANDIDATES', 'NO_MATCHES', 'METADATA_UNAVAILABLE'}
                                   for v in outcomes.values()),

@@ -69,8 +69,12 @@ def _publication_hint(args, status, result):
 
 
 def _request_discovery(trace):
+    if trace and trace.get('woken'):
+        return
     try:
         if _wake_reconciler():
+            if trace:
+                trace['woken'] = True
             _audit().emit('INFO', 'Publication', 'DISCOVERY_REQUESTED',
                           lookup_id=trace['id'] if trace else None)
     except (ImportError, OSError) as exc:
@@ -160,6 +164,7 @@ def _observe_lookup(key, args, status, result, duration_ms):
         if key in _lookups:
             return
         _lookups[key] = {'id': lookup, 'candidates': candidates, 'fallback': False,
+                         'repository': args.get('repository') or 'iragonforce/ops',
                          'ops': args.get('repository') in (None, 'iragonforce/ops')}
         if len(_lookups) > MAX_TURN_QUERIES:
             _lookups.popitem(last=False)
@@ -236,9 +241,12 @@ def on_post_tool_call(*, tool_name=None, session_id=None, turn_id=None, status=N
             first_fallback = bool(trace and not trace['fallback'])
             if first_fallback:
                 trace['fallback'] = True
+                trace['review'] = not trace['candidates']
         if first_fallback and trace is not None:
             try:
                 _audit().emit('INFO', 'Fallback', 'DISCOVERY_TOOL_OBSERVED', lookup_id=trace['id'])
+                if trace.get('review'):
+                    _audit().emit('WARNING', 'Fallback', 'GAP_REVIEW_REQUIRED', lookup_id=trace['id'])
             except (ImportError, OSError):
                 pass
         if tool_name == 'terminal' and _publication_hint(args, status, result):
@@ -277,7 +285,44 @@ def on_pre_compaction(*, session_id=None, turn_id=None, platform=None, messages=
     if session_id and not str(session_id).startswith('embed-') and platform in COMPACTION_PLATFORMS and _default_profile():
         with _query_lock:
             query = _queries.get((session_id, turn_id))
+            trace = _lookups.get((session_id, turn_id))
+        if trace and trace['fallback']:
+            _request_discovery(trace)
         _enqueue(messages, trigger='pre_compaction', query=query)
+
+
+def _gap_outcome(trace, text):
+    """Accept only an exact published GitHub line in the scoped repository, never timing."""
+    if not trace.get('review'):
+        return
+    try:
+        audit = _audit()
+        pattern = r'https://github\.com/([a-z0-9_./-]+)/blob/([a-f0-9]{40})/(docs/current/[\w./-]+\.md)#L([1-9]\d{0,5})\b'
+        for repo, rev, source, line in re.findall(pattern, text[:16000])[:4]:
+            if repo != trace.get('repository'):
+                continue
+            memory = _atomic_memory()
+            project = None
+            if repo != memory.REPOSITORY:
+                project = memory.registered_projects(memory.DEFAULT_REPO, memory.DEFAULT_STATE).get(repo)
+                if not project:
+                    continue
+            root = project.repo if project else memory.DEFAULT_REPO
+            if (project.revision() if project else memory.published_revision(root)) != rev:
+                continue
+            task = {'revision': rev, 'source': source, 'observed_at': ''}
+            for pid, payload in memory.deterministic_records(project, task, repo=root):
+                if payload['line_start'] == int(line):
+                    blob = memory.git(root, 'rev-parse', '--verify', rev + ':' + source).decode().strip()
+                    audit.emit('INFO', 'Publication', 'GAP_SOURCE_LINKED', lookup_id=trace['id'],
+                               repository=repo, source=source, revision=rev, point_id=pid, blob=blob)
+                    return
+    except Exception as exc:
+        logger.debug('Gap source unavailable (%s)', type(exc).__name__)
+    try:
+        _audit().emit('WARNING', 'Fallback', 'GAP_UNRESOLVED', lookup_id=trace['id'])
+    except (ImportError, OSError):
+        pass
 
 
 def on_post_llm_call(*, session_id=None, turn_id=None, platform=None, completed=False,
@@ -315,6 +360,7 @@ def on_post_llm_call(*, session_id=None, turn_id=None, platform=None, completed=
             pass
     if completed is True and trace and trace['fallback']:
         _request_discovery(trace)
+        _gap_outcome(trace, text)
     if completed is not True or query is None or platform not in PLATFORMS:
         return
     messages = [
@@ -340,6 +386,7 @@ def on_session_end(*, session_id=None, turn_id=None, platform=None, completed=Fa
         _followups.pop(key, None)
     if completed is True and not failed and not interrupted and trace and trace['fallback']:
         _request_discovery(trace)
+        _gap_outcome(trace, '')
 
 
 def register(ctx):

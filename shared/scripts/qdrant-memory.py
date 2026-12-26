@@ -410,6 +410,34 @@ def subprocess_index(cmd, dry_run):
     subprocess.run(cmd, check=True)
 
 
+def ops_docs_root():
+    raw = os.environ.get('QDRANT_MEMORY_OPS_DOCS_ROOT')
+    root = Path(raw) if raw else HOME / 'ops'
+    if not root.is_absolute() or root.is_symlink() or root.resolve() != root:
+        raise RuntimeError('unsafe Ops document root')
+    return root
+
+
+OPS_REMOTES = {'https://github.com/iragonforce/ops', 'git@github.com:iragonforce/ops',
+               'ssh://git@github.com/iragonforce/ops'}
+
+
+def refresh_ops_docs(*, check_only=False):
+    if 'QDRANT_MEMORY_OPS_DOCS_ROOT' not in os.environ:
+        return
+    if (ops_docs_root() != HOME / 'worktrees/ops/qdrant-published-docs' or
+            ops_git('symbolic-ref', 'HEAD').strip() != b'refs/heads/runtime/qdrant-published-docs' or
+            ops_git('remote', 'get-url', 'origin').decode().strip().removesuffix('.git') not in OPS_REMOTES or
+            ops_git('status', '--porcelain', '--untracked-files=all') or ops_markdown_dirty()):
+        raise RuntimeError('STOP: untrusted or dirty published document tree')
+    ref = 'refs/remotes/origin/consolidate'
+    if not check_only:
+        ops_git('fetch', '--no-tags', '--quiet', 'origin', 'refs/heads/consolidate:' + ref)
+        ops_git('merge', '--ff-only', ref)
+    if ops_git('rev-parse', 'HEAD') != ops_git('rev-parse', ref) or ops_markdown_dirty():
+        raise RuntimeError('STOP: published snapshot is stale')
+
+
 def update_ops(dry_run):
     indexer = INDEXERS / 'homelab-index-ops.py'
     spec = importlib.util.spec_from_file_location('qdrant_ops_indexer', indexer)
@@ -422,7 +450,7 @@ def update_ops(dry_run):
     if not dry_run:
         verify_collection()
         old = existing_points('ops')
-        new_ids = {pid for pid, _ in module.chunks(HOME / 'ops')}
+        new_ids = {pid for pid, _ in module.chunks(ops_docs_root())}
         if not new_ids:
             raise RuntimeError('STOP: ops chunk scan empty')
         stale = set(old) - new_ids
@@ -430,11 +458,12 @@ def update_ops(dry_run):
         print(f'ops preflight: existing={len(old)} desired={len(new_ids)} stale={len(stale)} max_stale={threshold}')
         if len(stale) > threshold:
             raise RuntimeError('STOP: ops indexer would delete too many previous points; review before applying')
-    subprocess_index([sys.executable, '-u', str(indexer), '--dry-run' if dry_run else '--apply'], dry_run)
+    subprocess_index([sys.executable, '-u', str(indexer), '--root', str(ops_docs_root()),
+                      '--dry-run' if dry_run else '--apply'], dry_run)
 
 
 def ops_git(*args):
-    root = HOME / 'ops'
+    root = ops_docs_root()
     try:
         result = subprocess.run(['git', '--no-optional-locks', '-C', str(root), *args],
                                 capture_output=True, timeout=20)
@@ -452,13 +481,14 @@ def ops_markdown_dirty():
 
 
 def validate_ops_checkout():
-    root = HOME / 'ops'
+    root = ops_docs_root()
     if Path(os.fsdecode(ops_git('rev-parse', '--show-toplevel')).strip()).resolve() != root.resolve():
         raise RuntimeError('STOP: ops checkout root differs; no Markdown indexed')
 
 
 def show_ops_readiness():
     validate_ops_checkout()
+    refresh_ops_docs(check_only=True)
     head = ops_git('rev-parse', 'HEAD').decode('ascii').strip()
     if ops_markdown_dirty():
         print(f'OPS {head}: uncommitted Markdown; retry after commit')
@@ -469,6 +499,7 @@ def show_ops_readiness():
 
 def sync_ops(dry_run=False):
     validate_ops_checkout()
+    refresh_ops_docs(check_only=dry_run)
     # The indexer reads working-tree Markdown, not Git blobs. Do not publish
     # uncommitted or untracked project drafts into the public search index.
     if ops_markdown_dirty():

@@ -45,6 +45,9 @@ class MemoryLifecycleTests(unittest.TestCase):
         imports.start()
         self.addCleanup(imports.stop)
 
+        quiet = mock.patch.dict(os.environ, {'QDRANT_MEMORY_STATE': temporary.name})
+        quiet.start()
+        self.addCleanup(quiet.stop)
         self.hooks = {}
 
         def register(name, callback):
@@ -68,6 +71,18 @@ class MemoryLifecycleTests(unittest.TestCase):
             'assistant_response': 'Reviewed docs/changes/2026-11-26-qdrant-session-close.md',
         }
         return self.hooks['post_llm_call'](**{**fields, **kwargs})
+
+    def test_unpublished_gap_is_not_closed_by_wake(self):
+        with mock.patch.object(self.plugin, '_audit') as audit:
+            self.search()
+            self.hooks['post_tool_call'](session_id='session', turn_id='turn', tool_name='execute_code')
+            self.hooks['pre_compaction'](session_id='session', turn_id='turn', platform='local')
+            self.finish(platform='desktop', assistant_response='No published source.')
+            codes = [x.args[2] for x in audit.return_value.emit.call_args_list]
+            self.assertIn('GAP_REVIEW_REQUIRED', codes)
+            self.assertIn('GAP_UNRESOLVED', codes)
+            self.assertEqual(codes.count('DISCOVERY_REQUESTED'), 1)
+            self.assertNotIn('GAP_SOURCE_LINKED', codes)
 
     def test_activity_sessions_never_trigger_memory(self):
         self.plugin.on_session_finalize(session_id='embed-test')

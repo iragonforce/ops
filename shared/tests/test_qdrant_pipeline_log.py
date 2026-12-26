@@ -22,6 +22,20 @@ class PipelineLogTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.state = Path(temp.name)
 
+    def test_routes_and_answer_outcomes_are_distinct(self):
+        audit.initialize(self.state)
+        for uid, route, answer in [(LOOKUP, 'tensor', 'CITED_WITHOUT_FALLBACK'),
+                                   (TASK, 'nexus_cpu', 'ANSWER_AFTER_DISCOVERY')]:
+            audit.emit('INFO', 'Lookup', 'CANDIDATES', state=self.state, lookup_id=uid, route=route)
+            audit.emit('INFO', 'Answer', answer, state=self.state, lookup_id=uid)
+        audit.emit('ERROR', 'Lookup', 'TIMEOUT', state=self.state, lookup_id='f' * 32)
+        for event in ['WAITING', 'WAITING', 'EMBEDDING_READY']:
+            audit.emit('INFO', 'Embedding', event, state=self.state, job_id=JOB)
+        result = audit.summary(iter(audit.entries(self.state, 1)))
+        self.assertEqual(result['by_route'], {'tensor': 1, 'nexus_cpu': 1})
+        self.assertEqual(result['completed_outcomes']['ANSWER_AFTER_DISCOVERY'], 1)
+        self.assertEqual((result['unanswered'], result['embedding_jobs_waiting']), (1, 0))
+
     def test_opt_in_permissions_and_redacted_fields(self):
         audit.emit('INFO', 'Lookup', 'CANDIDATES', state=self.state, lookup_id=LOOKUP)
         self.assertEqual(list(self.state.iterdir()), [])

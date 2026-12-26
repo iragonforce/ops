@@ -20,6 +20,22 @@ spec.loader.exec_module(core)
 
 
 class OpsSyncTests(unittest.TestCase):
+    def test_snapshot_refresh_preserves_dirty_owner_tree(self):
+        tree = self.home / 'worktrees/ops/qdrant-published-docs'
+        self.git('worktree', 'add', '-b', 'runtime/qdrant-published-docs', str(tree))
+        self.git('remote', 'add', 'origin', str(self.repo))
+        self.git('branch', '-M', 'consolidate')
+        self.doc.write_text('# Published update')
+        self.git('commit', '-am', 'publish')
+        self.doc.write_text('unpublished')
+        with mock.patch.dict('os.environ', {'QDRANT_MEMORY_OPS_DOCS_ROOT': str(tree)}),              mock.patch.object(core, 'OPS_REMOTES', {str(self.repo)}, create=True):
+            core.refresh_ops_docs()
+            self.assertEqual((tree / 'docs/current/project.md').read_text(), '# Published update')
+            self.assertEqual(self.doc.read_text(), 'unpublished')
+            (tree / 'draft.md').write_text('draft')
+            with self.assertRaises(RuntimeError):
+                core.refresh_ops_docs()
+
     def test_coverage_cli_dry_by_default(self):
         project = mock.Mock()
         project.revision.return_value = 'a' * 40
