@@ -36,6 +36,13 @@ class ActivityTests(unittest.TestCase):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.store = Store()
 
+    def test_isolated_submit_import(self):
+        import sys
+        import tensor_gpu_embedding as worker
+        with patch.dict(sys.modules, {'embedding_activity': None}), patch.object(worker, '_module') as load:
+            worker.report_embedding(worker.DEFAULT_DB, str(uuid.uuid4()), False, 'queued', 0, ['test'])
+            load.return_value.notify.assert_called_once()
+
     def test_execution_path(self):
         import tensor_gpu_embedding as worker
         db = self.home / 'queue.sqlite3'

@@ -116,7 +116,7 @@ DEFAULT_DB = queue_module.DEFAULT_DIR / 'queue.sqlite3'
 def report_embedding(db, job_id, interactive, state, attempt, inputs):
     if db != DEFAULT_DB:
         return
-    import embedding_activity
+    embedding_activity = sys.modules.get('embedding_activity') or _module('embedding_activity', 'embedding_activity.py')
     stage = 'query' if interactive else ('index' if all(x.startswith('Source: ') for x in inputs) else 'verify')
     embedding_activity.notify('tensor', job_id, stage, state, attempt, len(inputs), MODEL)
 
