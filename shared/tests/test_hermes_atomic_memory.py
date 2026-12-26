@@ -43,6 +43,20 @@ class AtomicMemoryTests(unittest.TestCase):
         self.rev = self.git('rev-parse', 'HEAD')
         self.git('update-ref', memory.PUBLISHED_REF, self.rev)
 
+    def test_all_published_facts(self):
+        facts = [f'- Verified: Nexus backup validation number {n} passed the isolated restore check.'
+                 for n in range(20)]
+        text = '\n'.join(['# Checks', *facts, facts[0], '```', facts[0] + ' hidden', '```'])
+        (self.repo / REPORT).write_text(text + '\n')
+        self.publish()
+        task_id = memory.enqueue(self.repo, self.state, REPORT, trigger='project_report')
+        task = memory.read_task(self.state, task_id)
+        records = memory.deterministic_records(None, task, repo=self.repo)
+        self.assertEqual(len(records), 20)
+        self.assertEqual({p['text'] for _, p in records}, set(facts))
+        self.assertEqual(len({pid for pid, _ in records}), 20)
+        self.assertEqual(records, memory.deterministic_records(None, task, repo=self.repo))
+
     def test_ops_verified_markdown_is_selected_while_gemini_is_deferred(self):
         line = '- Verified: Nexus Hermes checks the published backup schedule before reporting the cadence.'
         fenced = '- Verified: This example must never become a durable backup fact.'

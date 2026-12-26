@@ -419,7 +419,7 @@ def deterministic_records(project, task, *, repo=None):
             phrase = ' '.join(phrase.split())
             focus = safe_query(f'{name} {phrase}'[:240]) or safe_query(f'{name} {heading}')
             candidates.append({'line_start': number, 'line_end': number, 'focus': focus, 'status': 'verified'})
-    return build_records(task, lines, candidates, project=project)[:6]
+    return build_records(task, lines, candidates, project=project)
 
 
 def build_records(task, lines, candidates, *, project=None):
