@@ -35,8 +35,16 @@ For a settled decision, state what was decided, why, and the authoritative
 source; don't imply implementation without evidence. Replace an obsolete
 current fact rather than adding a contradictory one. Keep historical reports
 in `docs/changes/` and pending work distinct from verified results. For atomic
-extraction use a focused document of at most 24,000 bytes and up to six
-accepted bullets per source. Examples and comments do not count as evidence.
+extraction use a focused document of at most 24,000 bytes. Examples and
+comments do not count as evidence.
+
+### Diagnose missing facts in a completed source
+
+- Verified: On Nexus, deterministic Qdrant extraction keeps only the first six accepted facts per source revision, not six per timer run. `shared/scripts/hermes_atomic_memory.py` (`deterministic_records`, `reconcile`) saves that selection and skips completed requests. Replaying the selector against `iragonforce/tensor` at `bd03d66f554d180a794c589bd1418881957905f0` selected six of twenty eligible bullets in `docs/current/tensor-desktops-and-audio.md`.
+
+Compare the selected records with the published bullets before assuming a
+ranking or GPU problem. Keep each topic in a focused source with at most six
+accepted bullets. Retrying an unchanged request does not page through the rest.
 
 ## Confirm the backfill
 
