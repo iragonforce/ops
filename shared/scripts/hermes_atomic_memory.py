@@ -211,7 +211,7 @@ def write_once(path, name, value):
     return True
 
 
-def enqueue(repo, state, source, *, trigger, query=None, revision=None, project=None):
+def enqueue(repo, state, source, *, trigger, query=None, revision=None, project=None, repair=False):
     if trigger not in TRIGGERS or not valid_source(source, project=project):
         raise ValueError('invalid memory source or trigger')
     revision = revision or (project.revision() if project else published_revision(repo))
@@ -226,6 +226,11 @@ def enqueue(repo, state, source, *, trigger, query=None, revision=None, project=
     if project:
         identity.append(project.branch)
         provenance = {'repository': project.name, 'branch': project.branch}
+    if repair:
+        if not project or trigger != 'project_report' or query is not None or not source.startswith('docs/current/'):
+            raise ValueError('restricted repair scope')
+        identity.extend(['all-verified-v2', revision])
+        provenance['repair'] = 'all-verified-v2'
     task_id = key(json.dumps(identity), provenance.get('repository', REPOSITORY))
     created = write_once(spool(state), f'{task_id}.request', {
         'source': source, 'revision': revision, 'blob': blob, 'trigger': trigger, 'query': query,
@@ -530,7 +535,64 @@ def stored_points(request, base, ids):
         f'{base}/points', {'ids': ids, 'with_payload': True})['result']}
 
 
-def reconcile_task(task, records, request, base, broker, metrics, *, emit=None):
+def record_groups(records):
+    for offset in range(0, len(records), 6):
+        yield offset, records[offset:offset + 6]
+
+def selection_digest(records):
+    pairs = [(pid, data['content_sha256']) for pid, data in records]
+    return hashlib.sha256(json.dumps(pairs, separators=(',', ':')).encode()).hexdigest()
+
+
+def coverage(project, source, revision, request, base):
+    if not source.startswith('docs/current/') or project.revision() != revision:
+        raise ValueError('current registered revision required')
+    task = {'revision': revision, 'source': source, 'observed_at': datetime.now(timezone.utc).isoformat()}
+    selected = deterministic_records(project, task)
+    cache, missing, conflicts = {}, [], []
+    for _, group in record_groups(selected):
+        found = stored_points(request, base, [pid for pid, _ in group])
+        for pid, payload in group:
+            if pid not in found:
+                missing.append(pid)
+            elif (found[pid].get('content_sha256') != payload['content_sha256'] or
+                  not matches_current(found[pid], revision, cache, project=project)):
+                conflicts.append(pid)
+    return {'source': source, 'eligible': len(selected), 'missing': missing, 'conflicts': conflicts}
+
+
+def reconcile_page(path, task_id, task, records, request, base, broker, metrics, emit):
+    """Advance a bounded verification page. Only the caller commits completion."""
+    if len(records) <= 6 or task.get('query') or task['trigger'] != 'project_report':
+        return reconcile_task(task, records, request, base, broker, metrics, emit=emit)
+    cursor = path / (task_id + '.progress')
+    digest_value = selection_digest(records)
+    offset = 0
+    if cursor.exists():
+        progress = json.loads(read_private(path, cursor.name))
+        offset = progress['offset']
+        if (progress['digest'] != digest_value or type(offset) is not int or
+                not 0 <= offset < len(records) or offset % 6):
+            raise ValueError('invalid atomic checkpoint')
+    group = records[offset:offset + 6]
+    if not reconcile_task(task, group, request, base, broker, metrics, emit=emit,
+                          publication_ids=[pid for pid, _ in records]):
+        return False
+    if offset + len(group) < len(records):
+        save_cursor(path, cursor, {'offset': offset + len(group), 'digest': digest_value})
+        return False
+    for start, batch in record_groups(records):
+        found = stored_points(request, base, [pid for pid, _ in batch])
+        for pid, payload in batch:
+            if pid not in found:
+                save_cursor(path, cursor, {'offset': start, 'digest': digest_value})
+                return False
+            if found[pid].get('content_sha256') != payload['content_sha256']:
+                raise RuntimeError('atomic completion readback differs')
+    return True
+
+
+def reconcile_task(task, records, request, base, broker, metrics, *, emit=None, publication_ids=None):
     if not records:
         return True
     for start in range(0, len(records), 3):
@@ -581,7 +643,7 @@ def reconcile_task(task, records, request, base, broker, metrics, *, emit=None):
                 # A crowded public project can rank older revisions ahead of the
                 # new fact. Record the open miss and verify with this publication's IDs.
                 publication_filter = {'must': [*origin_filter['must'],
-                                                {'has_id': [pid for pid, _ in records]}]}
+                                                {'has_id': publication_ids or [pid for pid, _ in records]}]}
                 points = request(f'{base}/points/query', {**lookup, 'filter': publication_filter})['result']['points']
                 if not expected.intersection(hit['id'] for hit in points):
                     return False
@@ -611,6 +673,9 @@ def reconcile(repo, state, request, qdrant, *, limit=6, gemini=None, broker=None
                 if project is None or project.branch != task.get('branch'):
                     metrics['deferred_project'] += 1
                     continue
+            if task.get('repair') and (not project or project.revision() != task['revision']):
+                metrics['deferred_project'] += 1
+                continue
             selected = f'{task_id}.selected'
             needs_selection = not (path / selected).exists()
             records = []
@@ -625,7 +690,8 @@ def reconcile(repo, state, request, qdrant, *, limit=6, gemini=None, broker=None
                 records = json.loads(read_private(path, selected))
             elif records:
                 metrics['deterministic_selections'] += 1
-                write_once(path, selected, records)
+                if write_once(path, selected, records):
+                    metrics['selected_facts'] += len(records)
             else:
                 usage = {}
                 def select(instructions, data):
@@ -642,9 +708,10 @@ def reconcile(repo, state, request, qdrant, *, limit=6, gemini=None, broker=None
                               source=task['source'], revision=task['revision'],
                               repository=task.get('repository', REPOSITORY), **fields)
 
-            if reconcile_task(task, records, request, base, broker or outbox, metrics, emit=emit):
+            if reconcile_page(path, task_id, task, records, request, base, broker or outbox, metrics, emit):
                 write_once(path, f'{task_id}.done', {'verified_points': [pid for pid, _ in records]})
                 metrics['completed'] += 1
+                metrics['verified_facts'] += len(records)
                 for pid, _ in records:
                     emit('INFO', 'Index', 'POINT_VERIFIED', point_id=pid)
                 if not records:

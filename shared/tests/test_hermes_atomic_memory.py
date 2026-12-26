@@ -57,6 +57,59 @@ class AtomicMemoryTests(unittest.TestCase):
         self.assertEqual(len({pid for pid, _ in records}), 20)
         self.assertEqual(records, memory.deterministic_records(None, task, repo=self.repo))
 
+    def test_resume_verified_groups(self):
+        self.git('update-ref', 'refs/remotes/origin/main', self.rev)
+        project = memory.Project('iragonforce/example', 'main', self.repo)
+        (self.repo / REPORT).write_text('# Checks\n' + ''.join(
+            f'- Verified: Backup schedule {n} has passed weekly validation on Nexus.\n' for n in range(20)))
+        self.publish()
+        self.git('update-ref', project.ref, self.rev)
+        tid = memory.enqueue(self.repo, self.state, REPORT, trigger='project_report', project=project)
+        path = memory.spool(self.state)
+        points, sizes = {}, []
+
+        def reconcile(task, records, *args, **kwargs):
+            sizes.append(len(records))
+            for pid, data in records:
+                points[pid] = {'id': pid, 'payload': data}
+            return len(sizes) != 2
+
+        def get(url, data):
+            return {'result': [points[pid] for pid in data['ids'] if pid in points]}
+
+        with patch.object(memory, 'reconcile_task', side_effect=reconcile), \
+                patch.object(memory.chat, 'gemini_json', side_effect=AssertionError):
+            for i in range(5):
+                stats = memory.reconcile(self.repo, self.state, get, 'http://qdrant',
+                                         projects={project.name: project}, defer_gemini=True)
+                if not i:
+                    self.assertEqual(stats.get('selected_facts'), 20)
+                self.assertEqual((path / (tid + '.done')).exists(), i == 4)
+        self.assertEqual(sizes, [6, 6, 6, 6, 2])
+        self.assertEqual(stats['verified_facts'], 20)
+        self.assertEqual(len(json.loads((path / (tid + '.done')).read_text())['verified_points']), 20)
+
+    def test_coverage_and_legacy_repair(self):
+        (self.repo / REPORT).write_text('# Test\n- Verified: Nexus runs an isolated backup validation weekly.\n')
+        self.publish()
+        self.git('update-ref', 'refs/remotes/origin/main', self.rev)
+        project = memory.Project('iragonforce/example', 'main', self.repo)
+        opts = dict(trigger='project_report', project=project)
+        old = memory.enqueue(self.repo, self.state, REPORT, **opts)
+        memory.write_once(memory.spool(self.state), old + '.done', {'verified_points': []})
+        repair = memory.enqueue(self.repo, self.state, REPORT, repair=True, **opts)
+        self.assertNotEqual(old, repair)
+        self.assertEqual(repair, memory.enqueue(self.repo, self.state, REPORT, repair=True, **opts))
+        pid, data = memory.deterministic_records(project, memory.read_task(self.state, repair))[0]
+        rows = []
+        def status():
+            return memory.coverage(project, REPORT, self.rev, lambda *a: {'result': rows}, 'test')
+        self.assertEqual(status()['missing'], [pid])
+        rows.append({'id': pid, 'payload': dict(data, line_start=123)})
+        self.assertFalse(status()['conflicts'])
+        rows[0]['payload']['text'] = 'tampered'
+        self.assertEqual(status()['conflicts'], [pid])
+
     def test_ops_verified_markdown_is_selected_while_gemini_is_deferred(self):
         line = '- Verified: Nexus Hermes checks the published backup schedule before reporting the cadence.'
         fenced = '- Verified: This example must never become a durable backup fact.'
