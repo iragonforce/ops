@@ -67,7 +67,7 @@ def settled_turns(database, after_id, *, now=None, limit=12):
               AND a.active = 1 AND COALESCE(a.compacted, 0) = 0
               AND COALESCE(a._compressed_summary, 0) = 0
               AND a.display_kind IS NULL AND a.tool_calls IS NULL
-              AND s.profile_name = 'default' AND s.source IN (?, ?, ?)
+              AND s.id NOT LIKE 'embed-%' AND s.profile_name = 'default' AND s.source IN (?, ?, ?)
               AND NOT EXISTS (
                 SELECT 1 FROM messages f WHERE f.session_id = a.session_id
                   AND f.id > a.id AND f.active = 1 AND f.display_kind = 'failed_turn'
@@ -104,7 +104,7 @@ def closed_turns(database, cursor, *, limit=12):
         conn.execute('BEGIN')
         sessions = conn.execute('''
             SELECT id, ended_at FROM sessions
-            WHERE profile_name = 'default' AND source IN (?, ?, ?)
+            WHERE id NOT LIKE 'embed-%' AND profile_name = 'default' AND source IN (?, ?, ?)
               AND end_reason IN (?, ?, ?, ?, ?, ?, ?)
               AND (ended_at > ? OR (ended_at = ? AND id > ?)
                    OR (ended_at = ? AND id = ? AND ? < ?))

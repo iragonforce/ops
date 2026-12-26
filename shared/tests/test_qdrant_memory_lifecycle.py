@@ -69,6 +69,10 @@ class MemoryLifecycleTests(unittest.TestCase):
         }
         return self.hooks['post_llm_call'](**{**fields, **kwargs})
 
+    def test_activity_sessions_never_trigger_memory(self):
+        self.plugin.on_session_finalize(session_id='embed-test')
+        self.assertEqual(self.marker.read_bytes(), b'')
+
     def test_pre_compaction_publishes_before_the_callback_returns(self):
         self.search()
         messages = [{'role': 'assistant', 'content': 'Verified docs/current/hermes-qdrant-memory.md'}]

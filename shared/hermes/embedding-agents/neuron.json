@@ -1,0 +1,1 @@
+{"host": "qubit", "profile": "neuron", "embedding_model": "qwen3-embedding:8b-fp16", "dimensions": 4096}

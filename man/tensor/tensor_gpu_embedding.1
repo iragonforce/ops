@@ -4,6 +4,13 @@ tensor_gpu_embedding.py \- stage protected embedding batches in the existing Ten
 .SH SYNOPSIS
 .B python3 ~/ops/shared/scripts/tensor_gpu_embedding.py
 .RI [ --db " FILE" ] " submit | result | worker | wake"
+.SH ACTIVITY
+The default queue requires the approved Qwen FP16 artifact and disables input truncation.
+With the profile-owned embedding-agent.json installed, embedding_activity.py records only
+job UUID, route, batch size, stage, attempt, model and status in the local cortex profile.
+The bundled Hermes interpreter uses its selected dependency generation. Delivery failures
+remain in the private embedding-events spool for replay on the next event. Do not expose
+the profile database to the broker. Remove the settings file to stop new activity delivery.
 .SH DESCRIPTION
 The submit command accepts JSON containing model and up to three inputs on
 standard input. It stores private input bytes beside the existing queue and

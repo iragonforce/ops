@@ -140,19 +140,30 @@ def nexus_embedding_request(url, payload, *, deadline):
 
 
 def nexus_query_embed(inputs, url, *, deadline):
+    audit = _lookup.get()
+    def report(state):
+        if audit and os.environ.get('QDRANT_MEMORY_STATE', '/opt/data/state/qdrant-memory') == '/opt/data/state/qdrant-memory':
+            import embedding_activity
+            embedding_activity.notify('nexus', str(uuid.UUID(audit['id'])), 'query', state, 1, len(inputs), NEXUS_EMBED_MODEL)
+    started = False
     try:
         tags = nexus_embedding_request(f'{url}/api/tags', None, deadline=deadline)
         if not any(model.get('name') == NEXUS_EMBED_MODEL and model.get('digest') == NEXUS_EMBED_DIGEST
                    for model in tags['models']):
             raise HandoffError('Nexus query embedding model did not match the verified artifact')
+        report('running')
+        started = True
         result = nexus_embedding_request(f'{url}/api/embed', {
             'model': NEXUS_EMBED_MODEL, 'input': inputs, 'truncate': False,
             'options': {'num_ctx': 8192, 'num_thread': 4, 'num_gpu': 0},
         }, deadline=deadline)
         vectors = result['embeddings']
         validate_vectors(vectors, len(inputs))
+        report('completed')
         return vectors
-    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, HandoffError):
+        if started:
+            report('failed')
         raise HandoffError('Nexus query embedding unavailable') from None
 
 

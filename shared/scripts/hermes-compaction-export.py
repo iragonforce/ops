@@ -99,7 +99,7 @@ def fetch_candidates(database, strict=True):
             row[0] for row in connection.execute("""
                 SELECT id
                 FROM sessions
-                WHERE end_reason = 'compression'
+                WHERE id NOT LIKE 'embed-%' AND end_reason = 'compression'
             """)
         }
 
@@ -108,7 +108,7 @@ def fetch_candidates(database, strict=True):
             FROM sessions p
             JOIN sessions c ON c.parent_session_id = p.id
             JOIN messages m ON m.session_id = c.id
-            WHERE p.end_reason = 'compression'
+            WHERE p.id NOT LIKE 'embed-%' AND c.id NOT LIKE 'embed-%' AND p.end_reason = 'compression'
               AND m._compressed_summary = 1
             ORDER BY p.ended_at, p.id, c.started_at, m.id
         """).fetchall()
@@ -254,7 +254,7 @@ def observation_dates(database):
         connection.execute("PRAGMA query_only=ON")
         return {session: datetime.fromtimestamp(ended, timezone.utc).date().isoformat()
                 for session, ended in connection.execute(
-                    "SELECT id, ended_at FROM sessions WHERE end_reason='compression' AND ended_at IS NOT NULL")}
+                    "SELECT id, ended_at FROM sessions WHERE id NOT LIKE 'embed-%' AND end_reason='compression' AND ended_at IS NOT NULL")}
 
 
 def audit(candidates):

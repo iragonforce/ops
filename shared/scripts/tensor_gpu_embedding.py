@@ -110,6 +110,17 @@ def read_private(directory, name):
         os.close(fd)
 
 
+DEFAULT_DB = queue_module.DEFAULT_DIR / 'queue.sqlite3'
+
+
+def report_embedding(db, job_id, interactive, state, attempt, inputs):
+    if db != DEFAULT_DB:
+        return
+    import embedding_activity
+    stage = 'query' if interactive else ('index' if all(x.startswith('Source: ') for x in inputs) else 'verify')
+    embedding_activity.notify('tensor', job_id, stage, state, attempt, len(inputs), MODEL)
+
+
 def submit(db, inputs, *, interactive=False):
     encoded = canonical(inputs)
     if len(encoded) > MAX_WIRE_BYTES:
@@ -128,6 +139,8 @@ def submit(db, inputs, *, interactive=False):
             row = queue.db.execute('SELECT payload_ref FROM jobs WHERE id=?', (job_id,)).fetchone()
             if row is None or read_private(db.parent, row['payload_ref']) != encoded:
                 raise HandoffError('Existing batch payload mismatch')
+        else:
+            report_embedding(db, job_id, interactive, 'queued', 0, inputs)
         return job_id
 
 
@@ -326,6 +339,10 @@ def run_admitted(db, claim, embed):
         if set(inputs) != {'model', 'inputs'} or inputs['model'] != MODEL or digest(inputs['inputs']) != row['input_digest']:
             raise HandoffError('Embedding input integrity mismatch')
         ref = 'result-' + row['id']
+        def report(state):
+            report_embedding(db, row['id'], row['source'] == queue_module.INTERACTIVE_EMBED_SOURCE,
+                             state, claim['attempt'], inputs['inputs'])
+        report('running')
         try:
             vectors = embed(inputs['inputs'], MODEL)
             validate_vectors(vectors, len(inputs['inputs']))
@@ -342,7 +359,9 @@ def run_admitted(db, claim, embed):
                              lease_token=claim['lease_token'], error='embedding_failed')
             except QueueError:
                 pass  # Lease expired: recovery controls the next attempt.
+            report('failed')
             raise HandoffError('Embedding attempt failed; queued retry retained') from None
+        report('completed')
 
 
 def _module(name, filename):
@@ -386,13 +405,14 @@ def embedding_service_available():
     try:
         with opener.open('http://127.0.0.1:11434/api/tags', timeout=3) as response:
             models = json.loads(response.read(1024 * 1024))['models']
-        return any(isinstance(model, dict) and model.get('name') == MODEL for model in models)
+        return any(isinstance(model, dict) and model.get('name') == MODEL and
+                   model.get('digest') == 'ac75e0ba7be9ca0405166252fd768b33308bb0fbcf425a661819b016e4efb051' for model in models)
     except (OSError, ValueError, KeyError, TypeError):
         return False
 
 
 def _embed_local(inputs, model):
-    encoded = json.dumps({'model': model, 'input': inputs, 'keep_alive': 0}).encode()
+    encoded = json.dumps({'model': model, 'input': inputs, 'keep_alive': 0, 'truncate': False}).encode()
     opener = build_opener(ProxyHandler({}))
     try:
         with opener.open(Request('http://127.0.0.1:11434/api/embed', data=encoded,

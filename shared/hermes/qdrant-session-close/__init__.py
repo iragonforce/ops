@@ -119,7 +119,7 @@ def _enqueue(messages, *, trigger, query=None, lookup_id=None):
 
 
 def on_session_finalize(**kwargs):
-    if kwargs.get('session_id') and _default_profile():
+    if kwargs.get('session_id') and not str(kwargs['session_id']).startswith('embed-') and _default_profile():
         _wake_reconciler()
 
 
@@ -199,7 +199,7 @@ def _preceding_investigation(history):
 
 
 def on_pre_llm_call(*, session_id=None, turn_id=None, platform=None, conversation_history=None, **kwargs):
-    if not session_id or not turn_id or platform not in COMPLETION_PLATFORMS or not _default_profile():
+    if not session_id or str(session_id).startswith('embed-') or not turn_id or platform not in COMPLETION_PLATFORMS or not _default_profile():
         return None
     prior = _preceding_investigation(conversation_history)
     if prior is None:
@@ -226,7 +226,7 @@ def on_pre_llm_call(*, session_id=None, turn_id=None, platform=None, conversatio
 
 def on_post_tool_call(*, tool_name=None, session_id=None, turn_id=None, status=None, args=None,
                       result=None, duration_ms=0, **kwargs):
-    if not session_id or not turn_id or not _default_profile():
+    if not session_id or str(session_id).startswith('embed-') or not turn_id or not _default_profile():
         return
     key = (session_id, turn_id)
     if tool_name in DISCOVERY_TOOLS:
@@ -274,7 +274,7 @@ def on_post_tool_call(*, tool_name=None, session_id=None, turn_id=None, status=N
 
 
 def on_pre_compaction(*, session_id=None, turn_id=None, platform=None, messages=(), **kwargs):
-    if session_id and platform in COMPACTION_PLATFORMS and _default_profile():
+    if session_id and not str(session_id).startswith('embed-') and platform in COMPACTION_PLATFORMS and _default_profile():
         with _query_lock:
             query = _queries.get((session_id, turn_id))
         _enqueue(messages, trigger='pre_compaction', query=query)
@@ -282,7 +282,7 @@ def on_pre_compaction(*, session_id=None, turn_id=None, platform=None, messages=
 
 def on_post_llm_call(*, session_id=None, turn_id=None, platform=None, completed=False,
                      user_message=None, assistant_response=None, **kwargs):
-    if not session_id or not turn_id or platform not in COMPLETION_PLATFORMS or not _default_profile():
+    if not session_id or str(session_id).startswith('embed-') or not turn_id or platform not in COMPLETION_PLATFORMS or not _default_profile():
         return
     with _query_lock:
         key = (session_id, turn_id)
@@ -331,7 +331,7 @@ def on_session_end(*, session_id=None, turn_id=None, platform=None, completed=Fa
                    failed=False, interrupted=False):
     # Runtime turn-end backstop when the response hook didn't consume the trace.
     # Only wake Git discovery; do not inspect the transcript or claim a write.
-    if not session_id or not turn_id or platform not in COMPLETION_PLATFORMS or not _default_profile():
+    if not session_id or str(session_id).startswith('embed-') or not turn_id or platform not in COMPLETION_PLATFORMS or not _default_profile():
         return
     key = (session_id, turn_id)
     with _query_lock:
