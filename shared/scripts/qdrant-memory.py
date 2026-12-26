@@ -838,12 +838,15 @@ def sync_chat(*, dry_run=False, bootstrap=False, limit=12):
     print('CHAT ' + ' '.join(f'{k}={v}' for k, v in sorted(counts.items())), flush=True)
 
 
-def sync_atomic(*, discover, limit, defer_gemini=False, wait_pending=0):
+def sync_atomic(*, discover, limit, defer_gemini=False, wait_pending=0, deterministic_only=False):
     """Reconcile independent durable tasks even if the public Git fetch fails."""
     metrics = {}
+    if deterministic_only:
+        atomic.write_once(STATE, 'deterministic-only', True)
+        defer_gemini = True
     if discover:
         try:
-            metrics['reports_queued'] = atomic.discover_reports(atomic.DEFAULT_REPO, STATE, refresh=True)
+            metrics['reports_queued'] = atomic.discover_reports(atomic.DEFAULT_REPO, STATE, refresh=True, deterministic_only=deterministic_only)
         except (OSError, subprocess.SubprocessError, ValueError) as exc:
             metrics['report_discovery_error'] = type(exc).__name__
     projects = {}
@@ -856,7 +859,7 @@ def sync_atomic(*, discover, limit, defer_gemini=False, wait_pending=0):
         for name, project in projects.items():
             try:
                 atomic.refresh_project(project)
-                queued = atomic.discover_project(project, STATE)
+                queued = atomic.discover_project(project, STATE, deterministic_only=deterministic_only)
                 metrics['projects'][name] = {'branch': project.branch, 'revision': project.revision(),
                                              'sources_queued': queued}
             except (OSError, subprocess.SubprocessError, ValueError) as exc:
@@ -900,6 +903,41 @@ def audit_memory(args):
     return 2 if metrics.get('model_status') in ('provider_error', 'invalid_response') else 0
 
 
+def deferred_atomic(args):
+    name = args.manifest
+    if name and not re.fullmatch('[a-z0-9][a-z0-9-]{0,45}', name):
+        raise ValueError('invalid manifest name')
+    change = args.apply or args.restore
+    if change and (not name or not args.sha256 or not args.expect or args.before):
+        raise ValueError('manifest, count and digest required')
+    archive = atomic.retirement_dir(STATE) if name else None
+    def scan(before):
+        return atomic.deferred_rows(atomic.DEFAULT_REPO, STATE, atomic.registered_projects(atomic.DEFAULT_REPO, STATE),
+                                    before, request, f'{QDRANT}/collections/{COLLECTION}')
+    if change:
+        manifest = json.loads(atomic.read_private(archive, name + '.json'))
+        rows = manifest['rows']
+        if len(rows) != args.expect or atomic.manifest_digest(rows) != args.sha256:
+            raise ValueError('manifest changed')
+        if args.apply:
+            active = {r['task_id']: r for r in scan(manifest['before'])}
+            for row in rows:
+                tid = row['task_id']
+                if (STATE / 'atomic-memory' / (tid + '.request')).exists() and active.get(tid) != row:
+                    raise ValueError('eligibility changed')
+        atomic.move_deferred(STATE, rows, restore=args.restore)
+    else:
+        before = args.before or atomic.datetime.now(atomic.timezone.utc).isoformat()
+        rows = scan(before)
+        if name:
+            manifest = dict(before=before, rows=rows)
+            if not atomic.write_once(archive, name + '.json', manifest):
+                if json.loads(atomic.read_private(archive, name + '.json')) != manifest:
+                    raise ValueError('manifest exists with different contents')
+    return dict(count=len(rows), sha256=atomic.manifest_digest(rows),
+                groups=dict(Counter(r['repository'] + ':' + r['trigger'] for r in rows)))
+
+
 def project_coverage(args):
     projects = atomic.registered_projects(atomic.DEFAULT_REPO, STATE)
     project = projects.get(args.repository)
@@ -928,6 +966,14 @@ def project_coverage(args):
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     sub = ap.add_subparsers(dest='cmd', required=True)
+    deferred = sub.add_parser('deferred-atomic', help='Review or reversibly retire exact deferred requests')
+    deferred.add_argument('--before')
+    deferred.add_argument('--manifest')
+    deferred.add_argument('--sha256')
+    deferred.add_argument('--expect', type=int)
+    operation = deferred.add_mutually_exclusive_group()
+    operation.add_argument('--apply', action='store_true')
+    operation.add_argument('--restore', action='store_true')
     cov = sub.add_parser('project-coverage', help='Compare published current facts to exact Qdrant records')
     cov.add_argument('--repository', required=True)
     cov.add_argument('--revision', required=True)
@@ -954,6 +1000,7 @@ def main():
     chat_parser.add_argument('--limit', type=int, default=12, help='Maximum settled chat turns per invocation (1–30)')
     atomic_parser = sub.add_parser('sync-atomic', help='Reconcile durable Git-backed feature-memory requests')
     atomic_parser.add_argument('--discover-reports', action='store_true', help='Queue published project reports and verified current documents')
+    atomic_parser.add_argument('--deterministic-only', action='store_true', help='Only queue explicit verified Git facts and enable reference-only lifecycle capture')
     atomic_parser.add_argument('--defer-gemini', action='store_true', help='Preserve model-only work while indexing verified Git findings')
     atomic_parser.add_argument('--wait-pending', type=int, choices=range(181), metavar='0..180', default=0,
                                help='Retry pending embedding receipts within this sleep budget in seconds')
@@ -981,6 +1028,14 @@ def main():
     args = ap.parse_args()
     if args.cmd == 'sync-inbox' and args.prune_manifest and (args.dry_run or args.allow_empty):
         ap.error('--prune-manifest requires apply mode without --allow-empty')
+    if args.cmd == 'deferred-atomic':
+        if args.manifest or args.apply or args.restore:
+            with os.fdopen(lock(), 'r+'):
+                result = deferred_atomic(args)
+        else:
+            result = deferred_atomic(args)
+        print(json.dumps(result, sort_keys=True))
+        return
     if args.cmd == 'project-coverage':
         if args.apply:
             with os.fdopen(lock(), 'r+'):
@@ -1057,7 +1112,7 @@ def main():
             return audit_memory(args)
         elif args.cmd == 'sync-atomic':
             sync_atomic(discover=args.discover_reports, limit=args.limit, defer_gemini=args.defer_gemini,
-                        wait_pending=args.wait_pending)
+                        wait_pending=args.wait_pending, deterministic_only=args.deterministic_only)
         elif args.cmd == 'sync-ops':
             sync_ops()
         elif args.cmd == 'update':

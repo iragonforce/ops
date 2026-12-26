@@ -36,6 +36,12 @@ class OpsSyncTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 core.refresh_ops_docs()
 
+    def test_manifest_gate(self):
+        with mock.patch.object(core, 'STATE', self.home):
+            args = mock.Mock(manifest='../invalid', apply=True, restore=False, expect=59, sha256='bad')
+            with self.assertRaises(ValueError):
+                core.deferred_atomic(args)
+
     def test_coverage_cli_dry_by_default(self):
         project = mock.Mock()
         project.revision.return_value = 'a' * 40

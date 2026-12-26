@@ -19,6 +19,13 @@ qdrant-memory \- reconcile the existing Nexus Qdrant knowledge collection
 .B qdrant-memory.py update TARGET [--dry-run]
 .br
 .B qdrant-memory.py project-coverage --repository OWNER/NAME --revision SHA [--apply --expect-missing COUNT]
+.SH DEFERRED REQUESTS
+Use deferred-atomic --before ISO_TIMESTAMP for counts. Add --manifest NAME to save an
+owner-only manifest. Use --manifest NAME --sha256 HASH --expect COUNT with either --apply
+or --restore to move reviewed requests between active and protected retired directories.
+No vector is removed. sync-atomic --deterministic-only skips sources without verified facts
+and writes STATE/deterministic-only to opt lifecycle capture into the same policy. To revert,
+restore the prior service command and move that marker out of STATE. Keep retirement receipts.
 .SH PUBLISHED DOCUMENTS
 QDRANT_MEMORY_OPS_DOCS_ROOT selects the dedicated runtime/qdrant-published-docs worktree.
 Only sync-ops refreshes it, by a clean fast-forward. Readiness checks the local tracking

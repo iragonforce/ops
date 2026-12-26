@@ -43,6 +43,34 @@ class AtomicMemoryTests(unittest.TestCase):
         self.rev = self.git('rev-parse', 'HEAD')
         self.git('update-ref', memory.PUBLISHED_REF, self.rev)
 
+    def test_retirement_exact_and_reversible(self):
+        opts = dict(trigger='project_report')
+        tid = memory.enqueue(self.repo, self.state, REPORT, **opts)
+        folder = memory.spool(self.state)
+        row = memory.deferred_rows(self.repo, self.state, {}, '2099-01-01T00:00:00Z', None, '')
+        self.assertEqual([r['task_id'] for r in row], [tid])
+        selected = folder / (tid + '.selected')
+        selected.touch()
+        with self.assertRaises(ValueError):
+            memory.move_deferred(self.state, row)
+        selected.unlink()
+        memory.move_deferred(self.state, row)
+        memory.move_deferred(self.state, row)
+        self.assertIsNone(memory.enqueue(self.repo, self.state, REPORT, **opts))
+        self.assertFalse((folder / (tid + '.request')).exists())
+        memory.move_deferred(self.state, row, restore=True)
+        self.assertTrue((folder / (tid + '.request')).is_file())
+
+    def test_deterministic_only_queues_no_empty_requests(self):
+        self.assertIsNone(memory.enqueue(self.repo, self.state, REPORT, trigger='project_report', deterministic_only=True))
+        self.assertFalse(list(memory.spool(self.state).glob('*.request')))
+        (self.repo / REPORT).write_text('# Check\n- Verified: Nexus backup restore validation completed without error.\n')
+        self.publish()
+        first = memory.enqueue(self.repo, self.state, REPORT, trigger='investigation', deterministic_only=True)
+        self.assertTrue(first)
+        self.assertEqual(first, memory.enqueue(self.repo, self.state, REPORT, trigger='project_report'))
+        self.assertEqual(memory.deferred_rows(self.repo, self.state, {}, '2099-01-01T00:00:00Z', None, ''), [])
+
     def test_all_published_facts(self):
         facts = [f'- Verified: Nexus backup validation number {n} passed the isolated restore check.'
                  for n in range(20)]

@@ -211,7 +211,109 @@ def write_once(path, name, value):
     return True
 
 
-def enqueue(repo, state, source, *, trigger, query=None, revision=None, project=None, repair=False):
+def manifest_digest(rows):
+    ordered = sorted(rows, key=lambda row: row['task_id'])
+    data = json.dumps(ordered, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
+    return hashlib.sha256(data).hexdigest()
+
+
+def retirement_dir(state):
+    path = state / 'atomic-memory-retired'
+    path.mkdir(mode=0o700, exist_ok=True)
+    if path.is_symlink() or path.stat().st_uid != os.geteuid() or path.stat().st_mode & 0o077:
+        raise ValueError('unsafe retirement directory')
+    return path
+
+
+def unselected(path, tid):
+    return not any(os.path.lexists(path / (tid + suffix)) for suffix in ('.selected', '.progress', '.done'))
+
+
+def deferred_rows(repo, state, projects, before, request, base):
+    cutoff = datetime.fromisoformat(before)
+    if cutoff.tzinfo is None:
+        raise ValueError('timezone required')
+    path = state / 'atomic-memory'
+    if path.is_symlink() or path.stat().st_uid != os.geteuid() or path.stat().st_mode & 0o077:
+        raise ValueError('unsafe spool')
+    rows, covered = [], {}
+    for file in sorted(path.glob('*.request')):
+        tid = file.stem
+        if not re.fullmatch('[a-f0-9]{32}', tid) or not unselected(path, tid) or not file.is_file() or file.is_symlink():
+            continue
+        data = read_private(path, file.name)
+        task = json.loads(data)
+        if datetime.fromisoformat(task['observed_at']) >= cutoff or 'repair' in task:
+            continue
+        name = task.get('repository', REPOSITORY)
+        project = projects.get(name)
+        if name != REPOSITORY and (not project or task.get('branch') != project.branch):
+            continue
+        root = project.repo if project else repo
+        source, revision, trigger = task['source'], task['revision'], task['trigger']
+        if trigger not in ('investigation', 'project_report') or not valid_source(source, project=project) or not SHA.fullmatch(revision):
+            continue
+        if not project:
+            git(root, 'merge-base', '--is-ancestor', revision, published_revision(repo))
+        blob = git(root, 'rev-parse', '--verify', revision + ':' + source).decode().strip()
+        identity = [source, blob, trigger, task['query']] + ([project.branch] if project else [])
+        if task.get('blob', blob) != blob or key(json.dumps(identity), name) != tid:
+            continue
+        if project or trigger == 'project_report':
+            if deterministic_records(project, task, repo=root):
+                continue
+        else:
+            if source not in covered:
+                latest = dict(task, revision=published_revision(repo))
+                records = deterministic_records(None, latest, repo=repo)
+                found = stored_points(request, base, [pid for pid, _ in records]) if records else {}
+                covered[source] = all(found.get(pid, {}).get('content_sha256') == v['content_sha256'] and
+                                      found[pid].get('text') == v['text'] for pid, v in records)
+            if not covered[source]:
+                continue
+        rows.append(dict(task_id=tid, sha256=hashlib.sha256(data).hexdigest(), repository=name, trigger=trigger))
+    return rows
+
+
+def move_deferred(state, rows, *, restore=False):
+    active, archive = spool(state), retirement_dir(state)
+    src, dst = (archive, active) if restore else (active, archive)
+    if len({r['task_id'] for r in rows}) != len(rows) or src.stat().st_dev != dst.stat().st_dev:
+        raise ValueError('invalid retirement set')
+    def check(row):
+        tid = row['task_id']
+        if not re.fullmatch('[0-9a-f]{32}', tid) or not unselected(active, tid):
+            raise ValueError('selection or progress changed')
+        name = tid + '.request'
+        files = [d / name for d in (src, dst) if os.path.lexists(d / name)]
+        if not files or any(f.is_symlink() or not f.is_file() or not f.samefile(files[0]) or
+                            hashlib.sha256(read_private(f.parent, name)).hexdigest() != row['sha256'] for f in files):
+            raise ValueError('request changed or destination collision')
+        return name
+    for row in rows:
+        check(row)
+    def sync(folder):
+        fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    for row in rows:
+        name = check(row)
+        if not (src / name).exists():
+            continue
+        if not (dst / name).exists():
+            os.link(src / name, dst / name, follow_symlinks=False)
+        sync(dst)
+        check(row)
+        if not (src / name).samefile(dst / name):
+            raise ValueError('retirement link changed')
+        (src / name).unlink()
+        sync(src)
+    write_once(archive, manifest_digest(rows) + ('.restored' if restore else '.retired'), {'count': len(rows)})
+
+
+def enqueue(repo, state, source, *, trigger, query=None, revision=None, project=None, repair=False, deterministic_only=False):
     if trigger not in TRIGGERS or not valid_source(source, project=project):
         raise ValueError('invalid memory source or trigger')
     revision = revision or (project.revision() if project else published_revision(repo))
@@ -220,6 +322,13 @@ def enqueue(repo, state, source, *, trigger, query=None, revision=None, project=
     blob = git(repo, 'rev-parse', '--verify', f'{revision}:{source}').decode().strip()
     if not SHA.fullmatch(blob):
         raise ValueError('invalid published evidence blob')
+    if deterministic_only:
+        trigger, query = 'project_report', None
+        task = dict(source=source, revision=revision, observed_at=datetime.now(timezone.utc).isoformat())
+        if not deterministic_records(project, task, repo=repo):
+            if write_once(spool(state), key(source + blob, project.name if project else REPOSITORY) + '.empty', {'blob': blob}):
+                pipeline.emit('INFO', 'Index', 'NO_ELIGIBLE_FACTS', state=state, source=source, blob=blob)
+            return None
     query = safe_query(query)
     identity = [source, blob, trigger, query]
     provenance = {}
@@ -232,6 +341,8 @@ def enqueue(repo, state, source, *, trigger, query=None, revision=None, project=
         identity.extend(['all-verified-v2', revision])
         provenance['repair'] = 'all-verified-v2'
     task_id = key(json.dumps(identity), provenance.get('repository', REPOSITORY))
+    if os.path.lexists(state / 'atomic-memory-retired' / (task_id + '.request')):
+        return None
     created = write_once(spool(state), f'{task_id}.request', {
         'source': source, 'revision': revision, 'blob': blob, 'trigger': trigger, 'query': query,
         'observed_at': datetime.now(timezone.utc).isoformat(),
@@ -259,14 +370,16 @@ def enqueue_from_messages(messages, *, trigger, query=None):
     requests = []
     for source in list(sources)[:3]:
         try:
-            requests.append(enqueue(DEFAULT_REPO, DEFAULT_STATE, source, trigger=trigger,
-                                    query=query, revision=revision))
+            task_id = enqueue(DEFAULT_REPO, DEFAULT_STATE, source, trigger=trigger, query=query,
+                              revision=revision, deterministic_only=(DEFAULT_STATE / 'deterministic-only').is_file())
+            if task_id:
+                requests.append(task_id)
         except (ValueError, subprocess.CalledProcessError):
             continue
     return requests
 
 
-def discover_reports(repo, state, *, refresh=False):
+def discover_reports(repo, state, *, refresh=False, deterministic_only=False):
     """Queue published dated reports and current documents with verified findings."""
     revision = published_revision(repo)
     if refresh:
@@ -304,8 +417,8 @@ def discover_reports(repo, state, *, refresh=False):
                 continue
         elif not re.fullmatch(r'docs/changes/\d{4}-\d{2}-\d{2}-.+\.md', source):
             continue
-        enqueue(repo, state, source, trigger='project_report', revision=revision)
-        queued += 1
+        if enqueue(repo, state, source, trigger='project_report', revision=revision, deterministic_only=deterministic_only):
+            queued += 1
     save_cursor(path, cursor, revision)
     return queued
 
@@ -321,7 +434,7 @@ def save_cursor(path, cursor, revision):
         os.close(fd)
 
 
-def discover_project(project, state):
+def discover_project(project, state, *, deterministic_only=False):
     """Stage committed project sources and advance only after the requests exist."""
     revision = project.revision()
     path = spool(state)
@@ -347,8 +460,9 @@ def discover_project(project, state):
             read_lines(project.repo, revision, source, project=project)
         except ValueError:
             continue
-        enqueue(project.repo, state, source, trigger='project_report', revision=revision, project=project)
-        count += 1
+        if enqueue(project.repo, state, source, trigger='project_report', revision=revision, project=project,
+                   deterministic_only=deterministic_only):
+            count += 1
     save_cursor(path, cursor, revision)
     return count
 
