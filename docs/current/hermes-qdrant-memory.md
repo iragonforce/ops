@@ -227,7 +227,7 @@ The default profile's lifecycle observer stages published public Git
 references on a completed investigation or immediately before normal local
 compaction. It excludes tool output and reasoning, stores no transcript,
 and wakes the existing Nexus path unit. The existing hourly timer reconciles
-missed events. Hydrogen High selects short exact evidence spans. An explicit
+missed events. The scheduled atomic lane selects explicit verified bullets. An explicit
 unfinished status stays distinct from completed work. Historical reports
 remain available through `origins=["hermes_atomic"]` while current mode
 uses current documents and tracked implementation sources.
@@ -236,12 +236,30 @@ The existing Qdrant service reconciles private mode-0600 requests using the
 Nexus Tensor broker. A request survives an unreachable Tensor without
 blocking the Hermes turn. Repeated work keeps deterministic point and
 embedding IDs. A writer completion requires a Qdrant acknowledgement,
-exact point readback, and focused vector retrieval. If the original search
-was eligible for capture, the writer also repeats it against feature memory.
+exact point readback, and focused vector retrieval. These checks do not prove
+that a fresh user query will rank the source in its first three results.
+Deterministic lifecycle capture uses the published blob, not the original
+query. A source-only receipt for a legacy request is not a replay of a query.
 The public Ops report cursor follows new or changed dated `docs/changes/`
 reports and current documents containing explicit verified evidence.
 Use `qdrant-memory.py queue-report PATH` inside the default Hermes runtime
 to submit an exact published Ops source for reconciliation.
+
+### Lookup and embedding activity
+
+See [shortcut and recovery checks](hermes-memory-gap-recovery.md) for verified behavior.
+
+The lookup rule is a coordinator instruction, not a universal interception of
+every tool. The installed pre-tool context identifies a turn but does not
+provide a trusted registered-project binding. Do not infer it from the cwd.
+A candidate or a citation does not by itself establish answer correctness.
+
+Open the executing host's local profile and look for its UTC daily
+`Embeddings` chat: `cortex` on Tensor, `neuron` on Qubit, `Nexus` on the
+default profile. The chat appears on activity, not on profile creation.
+Reconciliation can recover confirmed Nexus CPU query completions from the
+private audit window without repeating inference. These chats contain job
+metadata, not model input, vectors or a shared copy of another profile.
 
 ### Closing a project retrieval gap
 

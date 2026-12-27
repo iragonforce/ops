@@ -43,6 +43,9 @@ comments do not count as evidence.
 - Verified: Nexus selects all eligible verified Markdown bullets, not just the first six. `shared/tests/test_hermes_atomic_memory.py` checks selection and restart across verification pages. `project-coverage` and direct point readback on `iragonforce/tensor` at `bd03d66f554d180a794c589bd1418881957905f0` confirmed 64 of 64 eligible facts after four repairs, including 20 from `docs/current/tensor-desktops-and-audio.md`.
 - Verified: Nexus indexes committed Ops Markdown from a dedicated published worktree. The `45-published-docs.conf` service run used `--root` on `runtime/qdrant-published-docs`; readiness rejected a stale revision, and the next clean reconciliation reported zero changed passages.
 
+- Verified: On Nexus a cited answer with no detected discovery returns before investigation capture. `shared/tests/test_qdrant_memory_lifecycle.py` covers this shortcut, and a fresh CLI acceptance lookup cited `docs/current/hermes-memory-gap-recovery.md:43` without a second request after deployment of `08c4ad3`.
+- Verified: The Nexus deterministic writer can finish a legacy investigation against explicit published facts without submitting the original query. `shared/tests/test_hermes_atomic_memory.py` exercises restart; live readback matched all seven IDs from the existing publication.
+
 Use `project-coverage --repository OWNER/NAME --revision SHA` on a registered
 project tip. Compare eligible, missing and conflicting IDs before reviewing an
 explicit repair. Existing selections do not expand retroactively. The writer
