@@ -21,6 +21,30 @@ class RouteTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             choose_route('IDLE', True, True, owner='remote_cloud')
 
+    def test_single_writer_all_sources(self):
+        import os
+        import tensor_gpu_embedding as worker
+        values = ['東' * 8000, '🍁' * 8000, 'a', 'b', 'c']
+        sent = []
+        def submit(batch, command, **opts):
+            self.assertLessEqual(len(worker.canonical(batch)), worker.MAX_WIRE_BYTES)
+            sent.append(batch)
+            return [[float(values.index(x) + 1)] * worker.DIMENSIONS for x in batch]
+        with (patch.dict(os.environ, {'QDRANT_MEMORY_EMBED_COMMAND': '["fixture"]'}),
+              patch.object(worker, 'remote_embed', submit)):
+            result = worker.writer_embed(values, self.fail)
+            self.assertEqual([v[0] for v in result], [1, 2, 3, 4, 5])
+            self.assertEqual(sent, [values[:1], values[1:4], values[4:]])
+            sent.clear()
+            with self.assertRaises(worker.HandoffError):
+                worker.writer_embed(values + ['a' * 8001], self.fail)
+            self.assertFalse(sent)
+        import runpy
+        for filename in ('qdrant-memory.py', 'git-snapshot-index.py', 'homelab-index-ops.py', 'obsidian-index.py'):
+            with self.subTest(filename=filename):
+                module = runpy.run_path(str(Path(worker.__file__).with_name(filename)))
+                self.assertIs(module['writer_embed'], worker.writer_embed)
+
     def test_atomic_retries_do_not_submit_twice(self):
         from collections import Counter
         import hermes_atomic_memory as memory

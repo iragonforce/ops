@@ -625,10 +625,25 @@ def remote_embed(inputs, command, *, timeout=30, retry_dir=None):
     raise HandoffError('Embedding queued; writer must retry without checkpoint advance')
 
 
+def wire_batches(inputs):
+    """Validate every item before dispatch; count UTF-8 and JSON escaping on the wire."""
+    if not isinstance(inputs, list) or not inputs:
+        raise HandoffError('Empty embedding batch')
+    batches = []
+    for value in inputs:
+        if len(canonical([value])) > MAX_WIRE_BYTES:
+            raise HandoffError('Oversize embedding input')
+        if (not batches or len(batches[-1]) == MAX_INPUTS or
+                len(canonical(batches[-1] + [value])) > MAX_WIRE_BYTES):
+            batches.append([])
+        batches[-1].append(value)
+    return batches
+
 def writer_embed(inputs, direct):
+    batches = wire_batches(inputs)
     raw = os.environ.get('QDRANT_MEMORY_EMBED_COMMAND')
     if raw is None:
-        return direct(inputs)
+        return [vector for batch in batches for vector in direct(batch)]
     try:
         # Hermes `config set` treats a bare JSON array as a YAML list; the
         # `json:` prefix keeps an MCP env value a string without changing the
@@ -638,7 +653,9 @@ def writer_embed(inputs, direct):
         if not 1 <= timeout <= 3600:
             raise ValueError('Invalid embedding wait')
         recovery = os.environ.get('QDRANT_MEMORY_EMBED_RECOVERY_DIR')
-        return remote_embed(inputs, command, timeout=timeout, retry_dir=Path(recovery) if recovery else None)
+        retry_dir = Path(recovery) if recovery else None
+        return [vector for batch in batches
+                for vector in remote_embed(batch, command, timeout=timeout, retry_dir=retry_dir)]
     except (ValueError, TypeError, KeyError, HandoffError):
         raise HandoffError('Queued embedding unavailable; writer checkpoint unchanged') from None
 

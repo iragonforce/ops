@@ -19,7 +19,7 @@ import uuid
 import memory_pipeline_log as pipeline
 
 import hermes_chat_memory as chat
-from tensor_gpu_embedding import digest, nexus_exchange, private_file, read_private, validate_vectors, REVISION
+from tensor_gpu_embedding import digest, nexus_exchange, private_file, read_private, validate_vectors, REVISION, wire_batches
 
 ORIGIN = 'hermes_atomic'
 REPOSITORY = 'iragonforce/ops'
@@ -610,6 +610,15 @@ def outbox(request):
 
 
 def embedded(inputs, broker, metrics, *, emit=None, stage='index'):
+    batches = wire_batches(inputs)
+    if len(batches) > 1:
+        vectors = []
+        for batch in batches:
+            result = embedded(batch, broker, metrics, emit=emit, stage=stage)
+            if result is None:
+                return None
+            vectors.extend(result)
+        return vectors
     job = str(uuid.UUID(key(json.dumps(inputs, ensure_ascii=False))))
     if emit is None:
         def emit(*args, **kwargs):

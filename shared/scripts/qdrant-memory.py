@@ -42,6 +42,7 @@ from heading_chunk_filter import heading_only, merge_heading_only_chunks
 import memory_pipeline_log as pipeline
 import hermes_chat_memory as chat
 import hermes_atomic_memory as atomic
+from tensor_gpu_embedding import writer_embed
 
 HOME = Path('/home/iragonforce')
 INBOX = Path(os.environ.get('QDRANT_MEMORY_INBOX', str(HOME / 'qdrant-inbox')))
@@ -287,11 +288,9 @@ def upsert(records):
     for start in range(0, len(records), BATCH):
         batch = records[start:start + BATCH]
         inputs = [f'Source: {p["source"]}\nHeading: {p["heading"]}\n{p["text"]}' for _, p in batch]
-        embeddings = request(f'{OLLAMA}/api/embed', {
-            'model': MODEL,
-            'input': inputs,
-            'keep_alive': '10m',
-        })['embeddings']
+        embeddings = writer_embed(inputs, lambda values: request(f'{OLLAMA}/api/embed', {
+            'model': MODEL, 'input': values, 'keep_alive': '10m',
+        })['embeddings'])
         if len(embeddings) != len(batch) or any(len(v) != DIMENSIONS for v in embeddings):
             raise RuntimeError('STOP: unexpected Ollama embedding dimensions/count')
         result = request(f'{QDRANT}/collections/{COLLECTION}/points?wait=true', {
