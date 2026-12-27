@@ -205,6 +205,17 @@ class MemoryLifecycleTests(unittest.TestCase):
         self.finish()
         self.assertEqual(self.calls[0][1:], ('investigation', 'Hermes session close'))
 
+    def test_shortcut_does_not_stage_another_investigation(self):
+        source = 'docs/current/hermes-qdrant-memory.md'
+        meta = {'structuredContent': {'lookup_id': 'a' * 32, 'status': 'ok', 'candidates': [
+            {'point_id': 'aabbccdd-1122-3344-5566-778899001122', 'source': source}]}}
+        self.plugin.on_post_tool_call(tool_name=self.plugin.SEARCH_TOOL, session_id='session',
+                                      turn_id='turn', status='ok', result=meta,
+                                      args={'current': True, 'query': 'Hermes session close'})
+        self.finish(assistant_response=f'See {source}:21.')
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.marker.read_bytes(), b'')
+
     def test_audit_distinguishes_a_citation_from_discovery(self):
         sys.path.insert(0, str(PLUGIN.parents[2] / 'scripts'))
         self.addCleanup(sys.path.pop, 0)

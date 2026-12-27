@@ -358,6 +358,9 @@ def on_post_llm_call(*, session_id=None, turn_id=None, platform=None, completed=
                           points=[p for p, _ in cited])
         except (ImportError, OSError):
             pass
+    # A cited shortcut consumed existing evidence. It did not create another investigation.
+    if trace and code == 'CITED_WITHOUT_FALLBACK':
+        return
     if completed is True and trace and trace['fallback']:
         _request_discovery(trace)
         _gap_outcome(trace, text)

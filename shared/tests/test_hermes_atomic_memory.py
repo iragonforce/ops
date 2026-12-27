@@ -202,6 +202,23 @@ class AtomicMemoryTests(unittest.TestCase):
         self.assertEqual({memory.read_task(self.state, p.stem)['source'] for p in requests},
                          {REPORT, report})
 
+    def test_legacy_capture_uses_only_verified_evidence_in_deterministic_mode(self):
+        (self.repo / REPORT).write_text('# Backups\n\n- Verified: The Nexus backup timer runs weekly.\n')
+        self.publish()
+        tid = memory.enqueue(self.repo, self.state, REPORT, trigger='investigation', query='Nexus backup schedule')
+        root = memory.spool(self.state)
+        (self.state / 'deterministic-only').touch()
+        with patch.object(memory, 'reconcile_task', side_effect=[False, True]) as check:
+            first = memory.reconcile(self.repo, self.state, None, 'http://qdrant', defer_gemini=True)
+            self.assertEqual(first['pending'], 1)
+            self.assertFalse((root / (tid + '.done')).exists())
+            stats = memory.reconcile(self.repo, self.state, None, 'http://qdrant', defer_gemini=True)
+        self.assertEqual(stats['completed'], 1)
+        self.assertEqual(stats.get('gemini_calls', 0), 0)
+        self.assertIsNone(check.call_args.args[0]['query'])
+        self.assertEqual(memory.read_task(self.state, tid)['query'], 'Nexus backup schedule')
+        self.assertEqual(len(json.loads((root / (tid + '.done')).read_bytes())['verified_points']), 1)
+
     def test_references_only_and_idempotent_capture(self):
         messages = [
             {'role': 'tool', 'content': 'docs/current/irrelevant.md'},

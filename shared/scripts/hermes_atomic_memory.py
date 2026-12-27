@@ -797,6 +797,17 @@ def reconcile(repo, state, request, qdrant, *, limit=6, gemini=None, broker=None
                 continue
             selected = f'{task_id}.selected'
             needs_selection = not (path / selected).exists()
+            # Older capture processes may still emit query-bearing requests. Pin
+            # source-only selection across restarts without changing prior selections.
+            if not project and task['trigger'] in ('investigation', 'pre_compaction'):
+                marker = f'{task_id}.source-only'
+                if needs_selection and defer_gemini and (state / 'deterministic-only').is_file():
+                    if deterministic_records(None, task, repo=repo):
+                        write_once(path, marker, {'revision': task['revision']})
+                if (path / marker).exists():
+                    if json.loads(read_private(path, marker)) != {'revision': task['revision']}:
+                        raise ValueError('source-only revision mismatch')
+                    task = dict(task, trigger='project_report', query=None)
             records = []
             if needs_selection and (project or task['trigger'] == 'project_report'):
                 records = deterministic_records(project, task, repo=repo)
