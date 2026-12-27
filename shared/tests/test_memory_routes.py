@@ -21,6 +21,38 @@ class RouteTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             choose_route('IDLE', True, True, owner='remote_cloud')
 
+    def test_atomic_retries_do_not_submit_twice(self):
+        from collections import Counter
+        import hermes_atomic_memory as memory
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        saved = {}
+        requests = []
+        def exchange(path, request):
+            op = request['op']
+            requests.append(op)
+            job = request.get('job_id') or request.get('request_id')
+            if op == 'embedding-owner':
+                return dict(job_id=job, owner='tensor' if saved else 'absent')
+            if op == 'gpu-submit':
+                saved.update(job_id=job, state='completed', result=dict(revision=routes.REVISION,
+                             digest=routes.digest(request['inputs']), vectors=[[0.3]*4096]))
+                raise TimeoutError()
+            self.assertEqual(op, 'result')
+            return saved
+        with (patch.object(memory, 'DEFAULT_STATE', root), patch.object(memory, 'nexus_exchange', exchange),
+              patch.object(routes, 'tensor_admission', return_value='USER') as admission):
+            def run():
+                return memory.embedded(['verified'], memory.outbox, Counter())
+            self.assertIsNone(run())
+            self.assertNotIn('gpu-submit', requests)
+            admission.return_value = 'IDLE'
+            with self.assertRaises(TimeoutError):
+                run()
+            admission.return_value = 'USER'
+            self.assertEqual(run(), [[0.3]*4096])
+            self.assertEqual(requests.count('gpu-submit'), 1)
+            self.assertEqual(len(list((root / 'embedding-routes').glob('*.json'))), 1)
+
     def test_worker_restart_and_request_boundary(self):
         from importlib.util import module_from_spec, spec_from_file_location
         path = Path(__file__).parents[1] / 'scripts/qwen-embedding-worker.py'

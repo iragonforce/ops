@@ -615,16 +615,21 @@ def embedded(inputs, broker, metrics, *, emit=None, stage='index'):
         def emit(*args, **kwargs):
             pass
     try:
-        receipt = broker({'op': 'gpu-submit', 'request_id': job, 'kind': 'embedding_batch', 'inputs': inputs})
+        if broker is outbox:
+            from memory_routes import coordinated
+            receipt = coordinated(DEFAULT_STATE, job, inputs, stage, broker)
+        else:
+            receipt = broker({'op': 'gpu-submit', 'request_id': job, 'kind': 'embedding_batch', 'inputs': inputs})
     except (OSError, TimeoutError):
         emit('ERROR', 'Embedding', 'BROKER_UNAVAILABLE', job_id=job, stage=stage)
         raise
     if receipt.get('job_id') != job:
         emit('ERROR', 'Embedding', 'BROKER_RECEIPT_INVALID', job_id=job, stage=stage)
         raise RuntimeError('invalid Nexus embedding receipt')
-    emit('INFO', 'Embedding', 'QUEUED', job_id=job, stage=stage, job_state=receipt.get('state'))
+    emit('INFO', 'Embedding', 'ROUTE_CHECKED' if broker is outbox else 'QUEUED',
+         job_id=job, stage=stage, job_state=receipt.get('state'))
     metrics['embedding_receipts'] += 1
-    answer = broker({'op': 'result', 'job_id': job})
+    answer = receipt if broker is outbox else broker({'op': 'result', 'job_id': job})
     if answer.get('job_id') != job:
         raise RuntimeError('embedding receipt could not be read')
     if answer.get('state') in ('pending', 'running', 'retry'):

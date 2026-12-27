@@ -134,6 +134,43 @@ def route(folder, data, prior, tensor_state, qubit_ready, nexus_ready, send):
         return reply
 
 
+def tensor_admission():
+    """Coordinator-only status probe. No user data or command supplied by a caller."""
+    import subprocess
+    try:
+        result = subprocess.run(['/usr/bin/ssh', '-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
+                                 '-o', 'ConnectTimeout=4', 'tensor', '/usr/bin/python3', '-B',
+                                 '.local/share/tensor-gpu/tensor_gpu_embedding.py', 'gpu-state'],
+                                stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=8)
+    except (OSError, subprocess.SubprocessError):
+        return 'UNKNOWN'
+    return {b'IDLE': 'IDLE', b'USER': 'USER', b'ACTIVE': 'ACTIVE'}.get(result.stdout.strip(), 'UNKNOWN')
+
+
+def coordinated(state, job, inputs, stage, broker):
+    """Reserve before dispatch. Only qualified transports can be enabled here."""
+    data = envelope(job, inputs, stage)
+    receipt = broker({'op': 'embedding-owner', 'job_id': job})
+    if receipt.get('job_id') != job or receipt.get('owner') not in ('absent', 'tensor'):
+        raise ValueError('embedding ownership unavailable')
+    prior = receipt['owner']
+    status = tensor_admission() if prior == 'absent' else 'UNKNOWN'
+
+    def send(owner, message):
+        if owner != 'tensor':
+            raise ValueError('unqualified embedding transport')
+        if prior == 'absent':
+            if status != 'IDLE':
+                return {'job_id': job, 'state': 'pending'}
+            # An authenticated absence allows replay of the same UUID only to its pinned owner.
+            ack = broker({'op': 'gpu-submit', 'request_id': job, 'kind': 'embedding_batch', 'inputs': inputs})
+            if ack.get('job_id') != job:
+                raise ValueError('invalid Tensor acknowledgement')
+        return broker({'op': 'result', 'job_id': job})
+
+    # No qualified Mac identity or separate FP16 CPU provider yet. Do not reuse the Q4 query path.
+    return route(state / 'embedding-routes', data, prior, status, False, False, send)
+
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
