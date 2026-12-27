@@ -1,5 +1,7 @@
 # Hermes specialist pilot
 
+Embedding status profiles are not delegates. See [routes](hermes-qdrant-memory.md).
+
 The Nexus coordinator runs the patched Hermes v0.23.6 image with
 `openai-codex/gpt-6-sol` as default. Native analyst dispatch restrictions
 passed the offline CLI and TUI tests. Advanced Delegation is active

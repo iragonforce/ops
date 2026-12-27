@@ -6,9 +6,11 @@ Verified 2026-11-06 unless marked otherwise. Task-specific physical acceptance r
 
 | Host | Role | Agent state | Access |
 |---|---|---|---|
-| qubit | macOS control machine | Codex CLI 0.167.0; Nexus Hermes SSH launcher; no local Hermes home | Existing strict-key SSH route works |
+| qubit | macOS control machine | Codex CLI 0.167.0; Nexus Hermes SSH launcher; local Hermes `neuron` profile (embedding admission disabled) | Existing strict-key SSH route works |
 | tensor | Arch desktop | Native Hermes defaults to local llama.cpp with `qwen3.8-27b-iq3` (verified 2026-11-30) | SSH command channel restored by owner; no agent-side repair |
 | nexus | Debian 13 NAS/Docker/KVM | Codex CLI 0.166.0; Hermes v0.21.6 Coordinator, native Kanban and openai-codex provider; redundant Qwen Hermes and Paperclip retired | Local execution host for this implementation |
+
+See [Qdrant coverage and recovery](hermes-memory-gap-recovery.md) for the current Git-backed writer, and [query routes](hermes-qdrant-memory.md) for fallback limits.
 
 ## Main Hermes
 

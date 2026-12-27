@@ -2,11 +2,11 @@
 
 Ordinary Nexus Hermes uses the Git-owned MCP search adapter at
 `/opt/data/workspace/ops/shared/scripts/qdrant-memory-hermes-mcp.py`.
-Search gives the existing Tensor FIFO up to eight seconds to return an
-interactive query embedding. If Tensor declines, cannot be reached, or is
-busy beyond that budget, search sends the same query to the Nexus CPU model
-on the Qdrant Compose network. The CPU fallback checks the approved Ollama
-artifact digest and the 4,096-dimensional response before querying Qdrant.
+Search gives the existing Tensor FIFO up to eight seconds with the fallback
+enabled. An explicit USER refusal can use the verified Nexus Q4 query model.
+After an uncertain submission or reply the adapter falls back to Git rather
+than starting another inference. It reserves three seconds for retrieval and
+Git. The CPU route checks the approved digest and 4,096-dimensional response.
 The 29.5-second deadline covers both routes, Qdrant and Git verification.
 If both routes fail, the coordinator continues with Git under its existing
 one-search policy.
@@ -33,13 +33,18 @@ reports in `docs/changes/` and technical records in `docs/current/`. Each
 repository and branch has its own revision cursor. Existing Ops requests,
 selection files, IDs and cursors retain their format.
 
-An exact `- Verified: ...` Markdown bullet can produce an atomic record
-without Gemini. Give it a descriptive heading and a self-contained test or
-source-backed assertion. Other sources remain queued for Hydrogen selection.
-The existing service currently uses `--defer-gemini` while quota is exhausted.
-Remove that flag via the managed drop-in when capacity returns. The same
-service can continue previously selected work and deterministic Git work
-during the quota interruption.
+The deployed atomic service uses `--deterministic-only`. Exact visible
+`- Verified: ...` bullets in eligible sources produce records. Other blobs
+are skipped, not parked for Gemini. Existing selections retain their IDs;
+`deferred-atomic` supports reviewed, reversible retirement. This setting does
+not change the separate historical chat and compaction selectors.
+
+See [coverage and recovery](hermes-memory-gap-recovery.md) for the current
+verification procedure. Tensor is the only enabled document embedding host.
+The coordinator checks broker ownership before dispatch and leaves new work
+pending when admission is unavailable. The Nexus CPU query model does not
+qualify as an FP16 document writer. The Qubit and Nexus FP16 capacity gates
+are closed; local worker probes do not prove an inference took place.
 
 Project points include the public repository, branch, exact Git SHA and
 source lines. Search with `repository` to focus on one authorized project.
@@ -114,7 +119,7 @@ The default Nexus coordinator uses one early current-mode search for nontrivial 
 
 ### Check ops-readiness before reconciliation
 
-On Nexus, run `python3 -B ~/ops/shared/scripts/qdrant-memory.py ops-readiness` to check the local checkout against the Git and Markdown preflight used by `sync-ops`. The command reports the local Git SHA after validating the checkout. It neither acquires the writer lock nor contacts Qdrant. Eligibility applies only to the local checkout at the time of the check.
+For the scheduled Nexus document lane use `QDRANT_MEMORY_OPS_DOCS_ROOT=$HOME/worktrees/ops/qdrant-published-docs python3 -B ~/worktrees/ops/qdrant-writer-release/shared/scripts/qdrant-memory.py ops-readiness`. It checks the dedicated tree against the local tracking ref, not the remote. Only a real sync fetches and fast-forwards. Do not repair a dirty operator checkout to unblock this lane. The following legacy exit codes apply without the dedicated override:
 
 - `0` — Eligible for local Markdown reconciliation. Unrelated non-Markdown edits are allowed.
 - `1` — Invalid checkout or failed Git diagnostic.

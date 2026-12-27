@@ -25,7 +25,7 @@ unsettled plans or unverified claims. Do not write under explicit read-only or
 no-publication constraints. Use the direct repository-filtered search for
 registered non-Ops projects: scoped local intelligence searches Ops documents.
 
-## Current Ops evidence while Gemini selection is deferred
+## Deterministic Ops evidence
 
 - Verified: Nexus Hermes discovers explicit verified bullets in changed public Ops current documents and selects them without Gemini; the deferred-provider and discovery regressions in `shared/tests/test_hermes_atomic_memory.py` verify this path.
 
@@ -38,13 +38,16 @@ in `docs/changes/` and pending work distinct from verified results. For atomic
 extraction use a focused document of at most 24,000 bytes. Examples and
 comments do not count as evidence.
 
-### Diagnose missing facts in a completed source
+### Check complete fact coverage separately from retrieval
 
-- Verified: On Nexus, deterministic Qdrant extraction keeps only the first six accepted facts per source revision, not six per timer run. `shared/scripts/hermes_atomic_memory.py` (`deterministic_records`, `reconcile`) saves that selection and skips completed requests. Replaying the selector against `iragonforce/tensor` at `bd03d66f554d180a794c589bd1418881957905f0` selected six of twenty eligible bullets in `docs/current/tensor-desktops-and-audio.md`.
+- Verified: Nexus selects all eligible verified Markdown bullets, not just the first six. `shared/tests/test_hermes_atomic_memory.py` checks selection and restart across verification pages. `project-coverage` and direct point readback on `iragonforce/tensor` at `bd03d66f554d180a794c589bd1418881957905f0` confirmed 64 of 64 eligible facts after four repairs, including 20 from `docs/current/tensor-desktops-and-audio.md`.
+- Verified: Nexus indexes committed Ops Markdown from a dedicated published worktree. The `45-published-docs.conf` service run used `--root` on `runtime/qdrant-published-docs`; readiness rejected a stale revision, and the next clean reconciliation reported zero changed passages.
 
-Compare the selected records with the published bullets before assuming a
-ranking or GPU problem. Keep each topic in a focused source with at most six
-accepted bullets. Retrying an unchanged request does not page through the rest.
+Use `project-coverage --repository OWNER/NAME --revision SHA` on a registered
+project tip. Compare eligible, missing and conflicting IDs before reviewing an
+explicit repair. Existing selections do not expand retroactively. The writer
+checks six records per page and checkpoints only successful pages. A verified
+point is not a guarantee that a particular paraphrase ranks in the top three.
 
 ## Confirm the backfill
 
