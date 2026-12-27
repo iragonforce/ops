@@ -1,0 +1,26 @@
+.TH QWEN-EMBEDDING-WORKER 1 "December 2026" "Ops" "User Commands"
+.SH NAME
+qwen-embedding-worker.py \- validate profile-local, single-owner Qwen FP16 batches
+.SH SYNOPSIS
+.B python3 -B qwen-embedding-worker.py
+.RI "probe | submit | result | flush-activity"
+.SH DESCRIPTION
+A local stdio command, not a listener. The trusted caller supplies bounded JSON on
+stdin; stdout may contain protected vectors. Never log requests or replies. Probe
+reports only resource signals and local capacity admission, not transport readiness.
+Submit requires exactly job_id (canonical UUID), revision, digest, stage and inputs.
+Result accepts only job_id. Use the Hermes interpreter with active dependencies for
+flush-activity. An interrupted running receipt requires review; it is not evidence of
+absence. Keep one owner and never retry on another machine after a lost reply.
+.SH REQUIREMENTS
+Python 3.11 or newer with sibling memory_routes, tensor_gpu_embedding, tensor-gpu-queue
+and embedding_activity modules, Hermes and Ollama. Mac probes use ioreg, pmset, vm_stat
+and memory_pressure. Nexus requires UID 10000 and the dedicated private writer endpoint.
+Never send documents to the Q4 query provider. The worker verifies the FP16 artifact.
+.SH SAFETY
+The profile needs the exact embedding-agent.json settings. No admission without an
+owner-only embedding-capacity.json containing host, measured peak bytes (peak) and
+artifact SHA-256 (artifact). Do not set it without independent capacity and local
+security review. A separate restricted host identity and network check are mandatory
+before any remote connection. Disable new work by withdrawing the capacity approval;
+retain receipts and settle outstanding work. No credentials are part of this interface.
