@@ -21,6 +21,11 @@ class OutboxTest(unittest.TestCase):
         self.outbox = module.Outbox(self.path)
         self.payload = {'gpu_submit': 'tts_wav', 'text': 'fixture'}
 
+    def test_existing_tensor_receipt_pins_route(self):
+        self.assertEqual(self.outbox.embedding_owner(JOB), 'absent')
+        self.outbox.submit(JOB, 'embedding_batch', {'gpu_submit': 'embedding_batch', 'inputs': ['test']})
+        self.assertEqual(module.Outbox(self.path).embedding_owner(JOB), 'tensor')
+
     def test_offline_restart_lost_receipt_and_saved_result(self):
         self.assertEqual(self.outbox.submit(JOB, 'tts_wav', self.payload), {'job_id': JOB, 'state': 'pending'})
         attempts = []

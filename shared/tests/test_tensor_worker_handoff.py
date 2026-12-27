@@ -36,6 +36,16 @@ BROKER_LOADER.exec_module(BROKER)
 
 
 class TensorWorkerHandoffTest(unittest.TestCase):
+    def test_embedding_owner_is_read_only_and_typed(self):
+        box = MagicMock()
+        box.embedding_owner.return_value = 'absent'
+        request = {'op': 'embedding-owner', 'job_id': JOB_ID}
+        self.assertEqual(HANDOFF.dispatch(request, box), {'job_id': JOB_ID, 'owner': 'absent'})
+        for invalid in (dict(request, url='forbidden'), dict(request, job_id='bad')):
+            self.assertIn('error', HANDOFF.dispatch(invalid, box))
+        box.embedding_owner.assert_called_once_with(JOB_ID)
+        box.submit.assert_not_called()
+
     def test_intelligence_operations_use_validated_tool_free_receipts(self):
         request = {'op': 'intelligence', 'mode': 'analyze', 'question': 'Review the check',
                    'evidence': [{'reference': 'git_public_tip ops@example:docs/check.md:2',

@@ -92,6 +92,15 @@ class Outbox:
                 raise ValueError('Request UUID already belongs to a different GPU job')
         return {'job_id': job_id, 'state': row['state']}
 
+    def embedding_owner(self, job_id):
+        if not valid_id(job_id):
+            raise ValueError('invalid job')
+        with self.db() as db:
+            row = db.execute('SELECT kind FROM jobs WHERE id=?', (job_id,)).fetchone()
+        if row is None:
+            return 'absent'
+        return 'tensor' if row['kind'] == 'embedding_batch' else 'conflict'
+
     def status(self, job_id):
         with self.db() as db:
             row = db.execute('SELECT state,result FROM jobs WHERE id=?', (job_id,)).fetchone()

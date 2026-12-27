@@ -445,6 +445,10 @@ def dispatch(request, outbox=None, body=b''):
         return submit_typed(request, outbox, body)
     if body:
         return error('Unexpected attachment')
+    if operation == 'embedding-owner' and outbox is not None and set(request) == {'op', 'job_id'}:
+        if not is_uuid(request['job_id']):
+            return error('Invalid embedding identity')
+        return {'job_id': request['job_id'], 'owner': outbox.embedding_owner(request['job_id'])}
     if operation == 'intelligence':
         try:
             request_id, prompt, source_receipt = prepare_intelligence(request)

@@ -4,6 +4,11 @@ hermes-tensor-handoff \- persist GPU tasks on Nexus and deliver them to the exis
 .SH SYNOPSIS
 .B python -m tensor-ssh
 .RI [ --socket " path" ]
+.SH EMBEDDING OWNERSHIP
+The embedding-owner operation accepts only op and a canonical job_id from the existing
+verified coordinator. It returns tensor for every existing embedding row, even without
+a remote ID, conflict for other jobs, or absent. No reply, unsupported operations and
+errors do not mean absent. This operation neither submits work nor returns inputs.
 .SH DESCRIPTION
 Run this module as UID 28081 inside the restricted Nexus Tensor worker after
 checking its network fence. It listens on a pathname Unix socket and accepts
