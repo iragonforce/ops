@@ -844,6 +844,17 @@ def sync_atomic(*, discover, limit, defer_gemini=False, wait_pending=0, determin
     if deterministic_only:
         atomic.write_once(STATE, 'deterministic-only', True)
         defer_gemini = True
+        if STATE == Path('/opt/data/state/qdrant-memory') and os.getuid() == 10000:
+            import embedding_activity as activity
+            home = activity.profile('nexus')
+            try:
+                activity.settings(home, 'nexus')
+                since = int((home / 'embedding-agent.json').stat().st_mtime)
+                lines = pipeline.entries(STATE, hours=48, since=since)
+                activity.recover_queries(home, map(pipeline.parse, lines))
+                activity.request_flush('nexus')
+            except (OSError, ValueError, sqlite3.Error) as exc:
+                metrics['activity_error'] = type(exc).__name__
     if discover:
         try:
             metrics['reports_queued'] = atomic.discover_reports(atomic.DEFAULT_REPO, STATE, refresh=True, deterministic_only=deterministic_only)

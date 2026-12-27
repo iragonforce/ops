@@ -51,6 +51,28 @@ class InteractiveRetrieval(unittest.TestCase):
             ('INFO', 'Lookup', 'STARTED'), ('ERROR', 'Lookup', 'QDRANT_UNAVAILABLE')])
         self.assertNotIn('private failure', str(emit.call_args_list))
 
+    def test_uncertain_remote_submission_does_not_duplicate(self):
+        with (patch.dict('os.environ', {'QDRANT_MEMORY_QUERY_FALLBACK_URL': 'http://embedding:11434'}),
+              patch.object(mcp, 'interactive_embed', side_effect=mcp.AmbiguousEmbedding),
+              patch.object(mcp, 'nexus_query_embed') as cpu):
+            with self.assertRaises(mcp.EmbeddingQueueTimeout):
+                mcp.query_embedding(['test'], deadline=time.monotonic()+20)
+            cpu.assert_not_called()
+
+    def test_ambiguous_remote_reply_never_invokes_cpu(self):
+        env = {'QDRANT_MEMORY_QUERY_FALLBACK_URL': 'http://embedding:11434',
+               'QDRANT_MEMORY_EMBED_COMMAND': '["test-command"]'}
+        with (patch.dict('os.environ', env), patch('tensor_gpu_embedding.subprocess.run') as send,
+              patch.object(mcp, 'nexus_query_embed') as cpu):
+            for reply in (b'not-json', b'{"job_id":"bad"}', b'{"state":"user","job_id":"unexpected"}'):
+                send.return_value.stdout = reply
+                with self.assertRaises(mcp.EmbeddingQueueTimeout):
+                    mcp.query_embedding(['test'], deadline=time.monotonic()+15)
+                cpu.assert_not_called()
+            send.return_value.stdout = b'{"state":"user"}'
+            mcp.query_embedding(['test'], deadline=time.monotonic()+15)
+            cpu.assert_called_once()
+
     def test_enabled_fallback_preserves_tensor_preference_and_reserves_time(self):
         vector = [[0.01] * 4096]
         with patch.dict('os.environ', {'QDRANT_MEMORY_QUERY_FALLBACK_URL': 'http://embedding:11434'}), \

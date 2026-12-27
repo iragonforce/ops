@@ -70,12 +70,26 @@ def spool(home):
     return folder
 
 
-def stage_event(home, event):
+def recover_queries(home, events):
+    """Recover only successful Q4 lookups; never turn a submission or timeout into a result."""
+    for code, fields in events:
+        if code not in ('CANDIDATES', 'NO_MATCHES') or fields.get('route') != 'nexus_cpu':
+            continue
+        try:
+            uid = str(uuid.UUID(hex=fields['lookup_id']))
+            day = datetime.fromtimestamp(int(fields['ts']), timezone.utc).date().isoformat()
+        except (ValueError, OverflowError, KeyError, TypeError, OSError):
+            continue
+        stage_event(home, dict(host='nexus', job_id=uid, stage='query', state='completed',
+                               attempt=1, count=1, model=Q4), day=day)
+
+
+def stage_event(home, event, *, day=None):
     _, uid, _ = activity(**event)
     with closing(sqlite3.connect(spool(home) / 'events.db', timeout=1)) as db, db:
         db.execute('CREATE TABLE IF NOT EXISTS events(uid TEXT PRIMARY KEY, job TEXT, day TEXT, data TEXT, sent INTEGER)')
         db.execute('CREATE INDEX IF NOT EXISTS jobs ON events(job)')
-        day = datetime.now(timezone.utc).date().isoformat()
+        day = day or datetime.now(timezone.utc).date().isoformat()
         db.execute('INSERT OR IGNORE INTO events VALUES (?, ?, coalesce((SELECT day FROM events WHERE job=? LIMIT 1), ?), ?, 0)',
                    (uid, event['job_id'], event['job_id'], day, json.dumps(event)))
 
@@ -115,6 +129,11 @@ def notify(host, job_id, stage, state, attempt, count, model):
     settings(home, host)
     stage_event(home, dict(host=host, job_id=job_id, stage=stage, state=state,
                            attempt=attempt, count=count, model=model))
+    request_flush(host)
+
+
+def request_flush(host):
+    home = profile(host)
     # No database handles or inherited model credentials cross the interpreter boundary.
     root = Path('/opt/hermes') if host == 'nexus' else Path.home() / '.hermes/hermes-agent'
     arch = 'darwin-arm64' if host == 'qubit' else 'linux-x64'

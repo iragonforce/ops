@@ -36,6 +36,20 @@ class ActivityTests(unittest.TestCase):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.store = Store()
 
+    def test_recover_confirmed_cpu_only_once(self):
+        uid = uuid.uuid4().hex
+        audit = [('STARTED', {'lookup_id': uid}), ('CANDIDATES', {'route': 'tensor', 'lookup_id': uid}),
+                 ('EMBEDDING_FAILURE', {'route': 'nexus_cpu', 'lookup_id': uid})]
+        activity.recover_queries(self.home, audit)
+        self.assertFalse((self.home / 'embedding-events/events.db').exists())
+        audit.append(('CANDIDATES', {'route': 'nexus_cpu', 'lookup_id': uid, 'ts': '1798303710'}))
+        for _ in range(2):
+            activity.recover_queries(self.home, audit)
+            activity.flush(self.home, 'nexus', self.store)
+        self.assertEqual(len(self.store.rows), 1)
+        self.assertIn('completed', self.store.rows[0]['content'])
+        self.assertIn('2026-12-26', self.store.session['title'])
+
     def test_isolated_submit_import(self):
         import sys
         import tensor_gpu_embedding as worker

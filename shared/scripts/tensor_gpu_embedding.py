@@ -60,6 +60,14 @@ class EmbeddingQueueTimeout(HandoffError):
     """The interactive search stopped waiting before an embedding was available."""
 
 
+class AmbiguousEmbedding(EmbeddingQueueTimeout):
+    """A submission may have reached Tensor. Never start a second inference."""
+
+
+class TensorUser(HandoffError):
+    """Tensor explicitly refused the interactive submission before queuing."""
+
+
 def canonical(inputs):
     if (not isinstance(inputs, list) or not 1 <= len(inputs) <= MAX_INPUTS
             or any(not isinstance(s, str) or not s or len(s) > MAX_INPUT_CHARS for s in inputs)):
@@ -663,25 +671,27 @@ def interactive_embed(inputs, *, deadline):
             raise HandoffError('Tensor embedding transport or job failed') from None
 
     encoded = canonical(inputs)
-    submission = invoke('submit-interactive', encoded)
-    if submission.get('state') == 'user':
-        raise HandoffError('Tensor is in USER')
-    job_id = submission.get('job_id')
     try:
-        if str(uuid.UUID(job_id)) != job_id:
+        submission = invoke('submit-interactive', encoded)
+        if submission == {'state': 'user'}:
+            raise TensorUser('Tensor is in USER')
+        job_id = submission.get('job_id')
+        if not isinstance(job_id, str) or str(uuid.UUID(job_id)) != job_id:
             raise ValueError('invalid ID')
-    except (AttributeError, TypeError, ValueError):
-        raise HandoffError('Invalid Tensor embedding receipt') from None
-    while True:
-        response = invoke('result', job_id.encode())
-        if response.get('state') == 'pending':
-            time.sleep(min(1, max(0, deadline - time.monotonic())))
-            continue
-        if response.get('revision') != REVISION or response.get('digest') != digest(inputs):
-            raise HandoffError('Remote result integrity mismatch')
-        vectors = response.get('vectors')
-        validate_vectors(vectors, len(inputs))
-        return vectors
+        while True:
+            response = invoke('result', job_id.encode())
+            if response.get('state') == 'pending':
+                time.sleep(min(1, max(0, deadline - time.monotonic())))
+                continue
+            if response.get('revision') != REVISION or response.get('digest') != digest(inputs):
+                raise HandoffError('Remote result integrity mismatch')
+            vectors = response.get('vectors')
+            validate_vectors(vectors, len(inputs))
+            return vectors
+    except TensorUser:
+        raise
+    except (HandoffError, ValueError, TypeError, OverflowError):
+        raise AmbiguousEmbedding('Unconfirmed Tensor result; use Git fallback') from None
 
 
 def nexus_exchange(path, request, body=b''):

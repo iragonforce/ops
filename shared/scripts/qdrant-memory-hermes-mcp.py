@@ -32,7 +32,7 @@ import memory_pipeline_log as pipeline
 from hermes_atomic_memory import (DEFAULT_STATE, ORIGIN as ATOMIC_ORIGIN, REPOSITORY as OPS_REPOSITORY,
                                   matches_current, registered_projects)
 from tensor_gpu_embedding import (DIMENSIONS, MAX_RESULT_BYTES, EmbeddingQueueTimeout,
-                                  HandoffError, interactive_embed, validate_vectors)
+                                  AmbiguousEmbedding, HandoffError, TensorUser, interactive_embed, validate_vectors)
 
 QDRANT = os.environ.get('QDRANT_URL', 'http://127.0.0.1:6333')
 COLLECTION = 'qdrant_memory'
@@ -176,10 +176,15 @@ def query_embedding(inputs, *, deadline):
         return interactive_embed(inputs, deadline=deadline)
     try:
         return interactive_embed(inputs, deadline=min(deadline, time.monotonic() + TENSOR_QUERY_SECONDS))
+    except AmbiguousEmbedding:
+        if audit is not None:
+            pipeline.emit('WARNING', 'Embedding', 'TENSOR_REPLY_UNCERTAIN', lookup_id=audit['id'], route='tensor')
+        raise
     except (HandoffError, KeyError) as exc:
         if audit is not None:
             audit['route'] = 'nexus_cpu'
             pipeline.emit('WARNING', 'Embedding',
+                          'TENSOR_USER_REFUSAL' if isinstance(exc, TensorUser) else
                           'TENSOR_QUERY_BUDGET_EXPIRED' if isinstance(exc, EmbeddingQueueTimeout)
                           else 'TENSOR_QUERY_ROUTE_UNAVAILABLE', lookup_id=audit['id'], route='nexus_cpu')
         return nexus_query_embed(inputs, fallback_url.rstrip('/'), deadline=deadline)
@@ -405,7 +410,7 @@ def search(args):
             raise GitVerificationUnavailable
 
     # Reserve time for a structured reply even when the embedding is still queued.
-    embedding = query_embedding([query.strip()], deadline=started + INTERACTIVE_SECONDS - 1)
+    embedding = query_embedding([query.strip()], deadline=started + INTERACTIVE_SECONDS - 3)
     if len(embedding) != 1 or len(embedding[0]) != DIMENSIONS:
         raise ValueError(f'embedding vector did not match qdrant_memory ({DIMENSIONS})')
     request = {
