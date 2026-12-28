@@ -10603,7 +10603,7 @@
       "purpose": "Validate application recovery evidence and fixed launch commands.",
       "group": "scripts-extra",
       "help_added": true,
-      "deployed_sha256": "b436eedd1533e662bda1e97bca37992b2241b192623086a6e709ed66e9cf7529",
+      "deployed_sha256": "c9e3154acde5522334972233a89475cd8fc07ba93812aa7369278954929b1fa6",
       "verified_at": "2026-12-28"
     },
     {
@@ -10617,7 +10617,7 @@
       "purpose": "Restore eligible desktop applications after visual standby.",
       "group": "scripts-extra",
       "help_added": true,
-      "deployed_sha256": "488d90283afea00c96005166e060bfd213f3681eef5cf49edf721dee882158ab",
+      "deployed_sha256": "3444630e49b87c9c86202a9dd1b1a91d998ed9d7aeaab83a2db7b5b2f178d5dc",
       "verified_at": "2026-12-28"
     },
     {
@@ -10631,7 +10631,7 @@
       "purpose": "Restore and verify placement of accepted application windows.",
       "group": "scripts-extra",
       "help_added": true,
-      "deployed_sha256": "7d7fcafe62d4c1545072e69537de77d5b7f3f17d975b731313d9d50e9a4e0c55",
+      "deployed_sha256": "6be27d475baf245fb9d63182e7093ca377a89eae4ef95ab369289f27ece4b442",
       "verified_at": "2026-12-28"
     },
     {
@@ -10645,7 +10645,7 @@
       "purpose": "Control visual standby while retaining live processes, network and SSH.",
       "group": "scripts-extra",
       "help_added": true,
-      "deployed_sha256": "ca039c0424998e7a5689970ffbfcf8469052aad9866ce5e2b77707824d7c43f5",
+      "deployed_sha256": "65330a0b6b9f79b32a1a44bf78aaf384e4068ed76001b6fa74cf40a031fffeb8",
       "verified_at": "2026-12-28"
     },
     {
@@ -13035,7 +13035,9 @@
       "mode": 420,
       "group": "manuals",
       "purpose": "Manual for gpu-app-restore.py",
-      "deployed": false
+      "deployed": true,
+      "deployed_sha256": "e0804217fe0719eb5a7b75757972532cedb3f6772289d47e2abfa9ccab98aba5",
+      "verified_at": "2026-12-28"
     },
     {
       "host": "tensor",
@@ -13046,7 +13048,9 @@
       "mode": 420,
       "group": "manuals",
       "purpose": "Manual for gpu-app-session.py",
-      "deployed": false
+      "deployed": true,
+      "deployed_sha256": "5c2ef49dd4e78cb40eae9ff9ef4786c33761d6bc46591c01eb9d5e05640993be",
+      "verified_at": "2026-12-28"
     },
     {
       "host": "tensor",
@@ -13057,7 +13061,9 @@
       "mode": 420,
       "group": "manuals",
       "purpose": "Manual for gpu-window-layout.py",
-      "deployed": false
+      "deployed": true,
+      "deployed_sha256": "5e76c16e83beb328faed251afff3927eef95b1600ff26687da342a1f6846a429",
+      "verified_at": "2026-12-28"
     },
     {
       "host": "tensor",
@@ -13069,7 +13075,7 @@
       "group": "manuals",
       "purpose": "Manual for a retained integration helper",
       "deployed": true,
-      "deployed_sha256": "62ef27bd8d04adc35549fab09c19ad80d6e14e93a8bb5d95bd91690ea004eac6",
+      "deployed_sha256": "680642022b889aa235df13daa1d4d7f97b9c46147294370b1d022a756b88dcab",
       "verified_at": "2026-12-28"
     },
     {

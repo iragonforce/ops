@@ -78,6 +78,15 @@ Keep AIO cooling and the Off curve's 75°C safety ramp. The portrait
 AMD-connected 4K display still needs physical validation of the staged
 cross-GPU workaround after a fresh Hyprland session.
 
+### Tensor visual standby: Cmd+L application recovery
+
+- Verified: Tensor’s `visual-standby.py` at `93c1c63` queues eligible desktop recovery after GPU, CPU and display readiness, before lighting. `shared/tests/test_gpu_fast_wake.py:182-191` checks first launch before lighting and wallpaper with simulated devices; this is not a hardware latency guarantee.
+- Verified: Tensor's wake worker does not relaunch or reposition applications without matching reclamation evidence. `shared/tests/test_gpu_fast_wake.py:193-216` at `93c1c63` also verifies a busy GPU lease defers app launch until release. Wallpaper-only recovery is separate.
+- Verified: Tensor's `gpu-window-layout.py:148-226` at `93c1c63` checks connector name, workspace, mode and floating geometry after dispatch. `shared/tests/test_gpu_fast_wake.py:290-300` covers renumbered monitors, negative coordinates and a successful command without a matching readback. Tiles remain compositor-managed; ambiguous matches are skipped.
+- Verified: Tensor’s four standby/restore scripts and four manual pages matched `93c1c63` by SHA-256 after installation. See [deployment and manual verification](../changes/2026-12-28-tensor-fast-wake.md) for limits and rollback.
+
+### Terminal sessions
+
 Tmux primary sessions are Qubit `main`, Tensor `1`, and Nexus `nexus`. Login fills only missing windows: 1 zsh, 2 nvim, 8 superfile, 9 btop. Preserve other windows and running applications. The interactive `ssh` wrapper detaches the source tmux client, and `exit` in a zsh pane with an SSH-backed tmux client detaches that remote client so the source reattaches. Tmux mouse capture is on on all three hosts for pane clicks and mouse-aware apps such as Neovim. Mouse drag and wheel do not enter tmux copy mode; shell-pane wheel events do not scroll tmux history. Use Shift-drag for terminal-native text selection. On Qubit/Tensor Ghostty, Super+Shift+M toggles mouse reporting off for plain-drag selection and native terminal scrollback, then back on for pane/Neovim mouse actions. New tmux client attachments load the primary-screen override; existing clients may need to reattach to gain native scrollback. Cmd+C/V use native Ghostty clipboard actions; Cmd+C/X also send Shift-F1/F2 for Neovim visual copy/cut through SSH. Zsh absorbs those keys outside tmux. Neovim mouse capture is on. Tensor Hyprland sends Cmd+C/V/X to Ghostty and translates them to Ctrl+C/V/X in other apps. Ctrl+C remains normal. Do not restore clipboard watchers.
 
 Inside tmux, Zsh prompts request a thin bar cursor; Qubit/Tensor Ghostty defaults to a bar when tmux resets the cursor. Existing Zsh panes must reload their config for the prompt hook. Tensor's NVlime loads Quicklisp from `~/quicklisp` for its SBCL server and starts on the first Lisp buffer. Keep the maintained `tmux-ensure-layout` helper installed on all three hosts; the kit installer previously deleted it by mistake.
