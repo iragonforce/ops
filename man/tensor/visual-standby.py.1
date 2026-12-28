@@ -10,6 +10,10 @@ After successful entry, the standby transition wakes the existing transient
 GPU FIFO worker if a typed request is waiting. The worker checks standby
 before admission and exits when the desktop is awake. A failed desktop
 recovery retains its marker and denies queue admission.
+A verified recovery epoch allows app relaunch after CPU, GPU and display
+recovery, concurrently with lighting. An active lease still blocks launches.
+Without confirmed reclamation no application is relaunched or repositioned.
+See gpu-app-session.py(1), gpu-window-layout.py(1) and gpu-app-restore.py(1).
 .SH INTERFACE
 .SS /home/iragonforce/.local/share/tensor-control/visual-standby.py
 Source: hosts/tensor/files/.local/share/tensor-control/visual-standby.py

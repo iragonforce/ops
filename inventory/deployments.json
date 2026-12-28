@@ -10594,17 +10594,59 @@
     },
     {
       "host": "tensor",
+      "target": "/home/iragonforce/.local/share/tensor-control/gpu-app-restore.py",
+      "source": "hosts/tensor/files/.local/share/tensor-control/gpu-app-restore.py",
+      "baseline_sha256": "b436eedd1533e662bda1e97bca37992b2241b192623086a6e709ed66e9cf7529",
+      "mode": 493,
+      "deployed": true,
+      "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
+      "purpose": "Validate application recovery evidence and fixed launch commands.",
+      "group": "scripts-extra",
+      "help_added": true,
+      "deployed_sha256": "b436eedd1533e662bda1e97bca37992b2241b192623086a6e709ed66e9cf7529",
+      "verified_at": "2026-12-28"
+    },
+    {
+      "host": "tensor",
+      "target": "/home/iragonforce/.local/share/tensor-control/gpu-app-session.py",
+      "source": "hosts/tensor/files/.local/share/tensor-control/gpu-app-session.py",
+      "baseline_sha256": "488d90283afea00c96005166e060bfd213f3681eef5cf49edf721dee882158ab",
+      "mode": 493,
+      "deployed": true,
+      "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
+      "purpose": "Restore eligible desktop applications after visual standby.",
+      "group": "scripts-extra",
+      "help_added": true,
+      "deployed_sha256": "488d90283afea00c96005166e060bfd213f3681eef5cf49edf721dee882158ab",
+      "verified_at": "2026-12-28"
+    },
+    {
+      "host": "tensor",
+      "target": "/home/iragonforce/.local/share/tensor-control/gpu-window-layout.py",
+      "source": "hosts/tensor/files/.local/share/tensor-control/gpu-window-layout.py",
+      "baseline_sha256": "7d7fcafe62d4c1545072e69537de77d5b7f3f17d975b731313d9d50e9a4e0c55",
+      "mode": 493,
+      "deployed": true,
+      "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
+      "purpose": "Restore and verify placement of accepted application windows.",
+      "group": "scripts-extra",
+      "help_added": true,
+      "deployed_sha256": "7d7fcafe62d4c1545072e69537de77d5b7f3f17d975b731313d9d50e9a4e0c55",
+      "verified_at": "2026-12-28"
+    },
+    {
+      "host": "tensor",
       "target": "/home/iragonforce/.local/share/tensor-control/visual-standby.py",
       "source": "hosts/tensor/files/.local/share/tensor-control/visual-standby.py",
-      "baseline_sha256": "d3a9be0f617f0b847af140b33633b77e621f697d5d498b2db32dfe820bcf7ed7",
+      "baseline_sha256": "ca039c0424998e7a5689970ffbfcf8469052aad9866ce5e2b77707824d7c43f5",
       "mode": 493,
       "deployed": true,
       "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
       "purpose": "Control visual standby while retaining live processes, network and SSH.",
       "group": "scripts-extra",
       "help_added": true,
-      "deployed_sha256": "5b43d81a6de6c5936de0de96ffcffa6c3587f90a51c4db988926577fbbe95a38",
-      "verified_at": "2026-12-07"
+      "deployed_sha256": "ca039c0424998e7a5689970ffbfcf8469052aad9866ce5e2b77707824d7c43f5",
+      "verified_at": "2026-12-28"
     },
     {
       "host": "tensor",
@@ -12986,6 +13028,39 @@
     },
     {
       "host": "tensor",
+      "target": "/home/iragonforce/.local/share/man/man1/gpu-app-restore.py.1",
+      "source": "man/tensor/gpu-app-restore.py.1",
+      "baseline_sha256": null,
+      "allow_create": true,
+      "mode": 420,
+      "group": "manuals",
+      "purpose": "Manual for gpu-app-restore.py",
+      "deployed": false
+    },
+    {
+      "host": "tensor",
+      "target": "/home/iragonforce/.local/share/man/man1/gpu-app-session.py.1",
+      "source": "man/tensor/gpu-app-session.py.1",
+      "baseline_sha256": null,
+      "allow_create": true,
+      "mode": 420,
+      "group": "manuals",
+      "purpose": "Manual for gpu-app-session.py",
+      "deployed": false
+    },
+    {
+      "host": "tensor",
+      "target": "/home/iragonforce/.local/share/man/man1/gpu-window-layout.py.1",
+      "source": "man/tensor/gpu-window-layout.py.1",
+      "baseline_sha256": null,
+      "allow_create": true,
+      "mode": 420,
+      "group": "manuals",
+      "purpose": "Manual for gpu-window-layout.py",
+      "deployed": false
+    },
+    {
+      "host": "tensor",
       "target": "/home/iragonforce/.local/share/man/man1/visual-standby.py.1",
       "source": "man/tensor/visual-standby.py.1",
       "baseline_sha256": null,
@@ -12995,7 +13070,7 @@
       "purpose": "Manual for a retained integration helper",
       "deployed": true,
       "deployed_sha256": "62ef27bd8d04adc35549fab09c19ad80d6e14e93a8bb5d95bd91690ea004eac6",
-      "verified_at": "2026-11-06"
+      "verified_at": "2026-12-28"
     },
     {
       "host": "tensor",

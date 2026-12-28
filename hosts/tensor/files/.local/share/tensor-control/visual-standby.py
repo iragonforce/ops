@@ -7,7 +7,7 @@ if __name__ == "__main__":
     if _ops_sys.argv[1:] == ["--help"]:
         print('Control visual standby while retaining live processes, network and SSH.\nUsage: visual-standby.py  [ARGUMENT ...]\n\nSource: hosts/tensor/files/.local/share/tensor-control/visual-standby.py in ~/ops\nSee man visual-standby.py for the existing call sites and argument handling.')
         raise SystemExit(0)
-import fcntl,importlib.util,json,os,pathlib,shlex,subprocess,sys,time
+import fcntl,importlib.util,json,os,pathlib,shlex,subprocess,sys,time,stat
 from openrgb import OpenRGBClient
 from openrgb.utils import RGBColor,ModeData,ModeFlags,ModeColors,ModeDirections
 BASE=pathlib.Path(__file__).parent
@@ -18,6 +18,25 @@ rgb=module('tensor-rgb');desktop=module('desktop')
 RUN=pathlib.Path('/run/user/1000');MARKER=RUN/'tensor-visual-standby.json'
 SNAPSHOT=rgb.STATE/'visual-standby-snapshot.json'
 PROFILE='TensorVisualResume'
+
+def hub_profile_if_active(name):
+    """Do not make standby depend on an intentionally disabled OpenLinkHub.
+
+    An inactive service is not an instruction to start or reconfigure it.
+    OpenRGB and OpenLinkHub may be replaced by independent native drivers.
+    """
+    try:
+        result = subprocess.run(
+            ['/usr/bin/systemctl', 'is-active', '--quiet', 'openlinkhub.service'],
+            capture_output=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        print('OpenLinkHub state unavailable; skipping optional profile', file=sys.stderr)
+        return False
+    if result.returncode != 0:
+        print('OpenLinkHub is inactive; skipping optional profile', file=sys.stderr)
+        return False
+    rgb.hub_profile(name)
+    return True
 def identity(d):
     metadata=d.metadata
     return (d.name,int(d.type),metadata.serial,metadata.location,metadata.description)
@@ -151,7 +170,8 @@ def resume_wallpapers():
                 pass
 
     PROCESS_STATE.unlink()
-    print('Wallpaper processes resumed')
+    # A GPU job may have stopped the systemd wallpaper unit entirely.
+    # gpu-app-session restores that unit only after its lease is released.
 
 
 CPU_HELPER = '/usr/local/sbin/tensor-standby-cpu'
@@ -234,7 +254,38 @@ def wake_displays():
     raise RuntimeError('Displays did not return to DPMS on after two wake requests')
 
 
-def restore_standby():
+def restore_standby(*, on_ready=None):
+    # A failed first wake must not lose the epoch that identifies the desktop
+    # snapshot and the GPU termination journal. Persist it BEFORE changing the
+    # marker to "recovering", and keep it until every recovery step succeeds.
+    epoch_file = RUN / 'tensor-visual-standby-recovery.json'
+    marker_state = MARKER.read_text().strip()
+    epoch = None
+    boot_id = pathlib.Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+    if marker_state == 'standby':
+        epoch = MARKER.stat().st_mtime_ns
+        save_json(epoch_file, {'version': 1, 'uid': os.geteuid(),
+                               'boot_id': boot_id, 'epoch_ns': epoch})
+    elif marker_state == 'recovering':
+        try:
+            fd = os.open(epoch_file, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        except FileNotFoundError:
+            # Legacy recovery markers predate durable epoch records.
+            pass
+        else:
+            with os.fdopen(fd, 'r') as saved_file:
+                meta = os.fstat(saved_file.fileno())
+                if (not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.geteuid()
+                        or stat.S_IMODE(meta.st_mode) != 0o600):
+                    raise RuntimeError('Untrusted standby recovery record')
+                saved = json.load(saved_file)
+            if (not isinstance(saved, dict) or saved.get('version') != 1
+                    or saved.get('uid') != os.geteuid()
+                    or saved.get('boot_id') != boot_id
+                    or type(saved.get('epoch_ns')) is not int
+                    or saved['epoch_ns'] <= 0):
+                raise RuntimeError('Invalid standby recovery epoch')
+            epoch = saved['epoch_ns']
     # Preserve recovery intent while turning off background admission.
     MARKER.write_text('recovering\n')
     # Independent recovery: one failed component cannot block another.
@@ -244,11 +295,15 @@ def restore_standby():
         ('Wallpaper Engine', resume_wallpapers),
         ('Displays', wake_displays),
         ('OpenRGB', lambda: rgb.saved_profile('Default')),
-        ('OpenLinkHub', lambda: rgb.hub_profile('default')),
+        ('OpenLinkHub', lambda: hub_profile_if_active('default')),
     ]
     errors = []
 
     for name, operation in steps:
+        # All critical operations succeeded. Allow the verified app worker to
+        # run during lighting only; retain the retry marker on any failure.
+        if name == 'OpenRGB' and not errors and epoch is not None and on_ready:
+            on_ready(epoch, epoch_file)
         try:
             operation()
         except Exception as error:
@@ -257,12 +312,18 @@ def restore_standby():
             print('Recovery failed: ' + message, file=sys.stderr)
 
     if errors:
-        # Keep marker for explicit recovery retry.
+        # Revoke early recovery permission; keep the epoch for explicit retry.
+        if epoch is not None:
+            save_json(epoch_file, {'version': 1, 'uid': os.geteuid(),
+                                   'boot_id': boot_id, 'epoch_ns': epoch})
         raise RuntimeError('Incomplete standby recovery: ' + '; '.join(errors))
 
     MARKER.unlink(missing_ok=True)
+    epoch_file.unlink(missing_ok=True)
     (RUN / 'hypr-locked-dpms-off').unlink(missing_ok=True)
-    print('Displays awake; CPU, wallpapers and RGB restored')
+    # Wallpaper Engine may still be stopped by a GPU lease: avoid claiming
+    # success until the post-lease session worker verifies the actual renderer.
+    return epoch
 
 def wake_gpu_queue():
     worker = BASE.parent / 'tensor-gpu/tensor_gpu_embedding.py'
@@ -277,6 +338,27 @@ def wake_gpu_queue():
 
 def main(action):
     os.umask(0o077)
+    restored_epoch = None
+    queued = False
+
+    def desktop_ready(epoch, epoch_file):
+        nonlocal queued
+        session = module('gpu-app-session')
+        try:
+            if not session.has_reclamation(epoch, run_dir=RUN):
+                return
+            session.supersede_legacy_restore(epoch, run_dir=RUN)
+            save_json(epoch_file, {'version': 1, 'uid': os.geteuid(),
+                                   'boot_id': pathlib.Path('/proc/sys/kernel/random/boot_id').read_text().strip(),
+                                   'epoch_ns': epoch, 'desktop_ready_ns': MARKER.stat().st_mtime_ns})
+            # Do not drop exclusion against a new entry or a reclaim. A
+            # contended conversion must never wait while holding rgb.lock.
+            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            queued = session.request_session_restore(epoch, run_dir=RUN, early=True)
+        except BlockingIOError:
+            raise RuntimeError('Concurrent standby transition; retry wake')
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+            print(f'Early session queue unavailable: {type(error).__name__}', file=sys.stderr)
 
     with open(RUN / 'tensor-visual-standby.lock', 'a') as lock:
         fcntl.flock(lock, fcntl.LOCK_SH if action in ('status', 'standby-epoch') else fcntl.LOCK_EX)
@@ -306,15 +388,20 @@ def main(action):
             fcntl.flock(rgb_lock, fcntl.LOCK_EX)
 
             if action == 'enter':
+                # Read live application presence before blanking any display.
+                # Do not use old reclamation journals as a session-restoration list.
+                app_session = module('gpu-app-session')
+                app_session.capture_pre_standby(run_dir=RUN)
                 MARKER.write_text('entering\n')
 
                 try:
                     desktop.dispatch('hl.dsp.dpms({action="off"})')
                     rgb.saved_profile('Off')
-                    rgb.hub_profile('Off')
+                    hub_profile_if_active('Off')
                     cpu_power('enter')
                     gpu_power('enter')
                     MARKER.write_text('standby\n')
+                    app_session.bind_standby_epoch(MARKER.stat().st_mtime_ns, run_dir=RUN)
                 except BaseException:
                     print(
                         'Standby entry failed; attempting recovery',
@@ -329,10 +416,16 @@ def main(action):
                         )
                     raise
 
-                print('Visual standby active; CPU power profile applied')
+                # Successful standby entry is intentionally quiet.
 
             elif action == 'resume':
-                restore_standby()
+                restored_epoch = restore_standby(on_ready=desktop_ready)
+                if restored_epoch is not None and not queued:
+                    # Invalidate pending earlier epochs *before* dropping the
+                    # exclusive standby lock. A stale worker can never win the
+                    # gap between display wake and the new restore request.
+                    module('gpu-app-session').supersede_legacy_restore(
+                        restored_epoch, run_dir=RUN)
 
             else:
                 raise SystemExit('Use enter, resume, or status')
@@ -341,6 +434,21 @@ def main(action):
     if action == 'enter':
         wake_gpu_queue()
     elif action == 'resume':
+        # Never block display wake on application restoration. This transient
+        # systemd worker retries until the GPU lease is normal and owns no
+        # workload. No process is relaunched from a saved command line.
+        if restored_epoch is not None and not queued:
+            try:
+                app_session = module('gpu-app-session')
+                if app_session.session_present(restored_epoch, run_dir=RUN):
+                    app_session.request_session_restore(restored_epoch, run_dir=RUN)
+                else:
+                    # Legacy epoch captured before pre-standby session snapshots existed.
+                    app_restore = module('gpu-app-restore')
+                    app_restore.request_restore(restored_epoch, run_dir=RUN)
+            except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+                print(f'GPU application restore request deferred: {type(error).__name__}',
+                      file=sys.stderr)
         # Hyprland supplies its own Wayland and audio session environment.
         script = pathlib.Path.home() / '.config/hypr/scripts/audio-start.sh'
         try:

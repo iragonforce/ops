@@ -1,0 +1,15 @@
+.TH "GPU-APP-RESTORE.PY" "1" "2026-12-28" "Homelab ops"
+.SH NAME
+gpu-app-restore.py \- Validate application recovery evidence and fixed launch commands
+.SH SYNOPSIS
+.B gpu-app-restore.py
+(\-\-plan | \-\-run) \-\-standby\-epoch EPOCH | \-\-startup\-admit
+.SH DESCRIPTION
+The startup check only reports desktop admission. The legacy planner and executor require matching private GPU checkpoint and journal records. Never run a command from a saved process or window title. New visual standby sessions use gpu-app-session.py.
+.SH DEPENDENCIES
+Python 3, Linux procfs, the Tensor GPU lease guard, user systemd, and Hyprland 0.57 with hyprctl. Keep checkpoint data in the private runtime directory.
+.SH SOURCE
+hosts/tensor/files/.local/share/tensor-control/gpu-app-restore.py
+.SH SEE ALSO
+.BR hibernate (1),
+.BR visual-standby.py (1)
