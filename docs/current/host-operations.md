@@ -83,7 +83,10 @@ cross-GPU workaround after a fresh Hyprland session.
 - Verified: Tensor’s `visual-standby.py` at `93c1c63` queues eligible desktop recovery after GPU, CPU and display readiness, before lighting. `shared/tests/test_gpu_fast_wake.py:182-191` checks first launch before lighting and wallpaper with simulated devices; this is not a hardware latency guarantee.
 - Verified: Tensor's wake worker does not relaunch or reposition applications without matching reclamation evidence. `shared/tests/test_gpu_fast_wake.py:193-216` at `93c1c63` also verifies a busy GPU lease defers app launch until release. Wallpaper-only recovery is separate.
 - Verified: Tensor's `gpu-window-layout.py:148-226` at `93c1c63` checks connector name, workspace, mode and floating geometry after dispatch. `shared/tests/test_gpu_fast_wake.py:290-300` covers renumbered monitors, negative coordinates and a successful command without a matching readback. Tiles remain compositor-managed; ambiguous matches are skipped.
-- Verified: Tensor’s four standby/restore scripts and four manual pages matched `93c1c63` by SHA-256 after installation. See [deployment and manual verification](../changes/2026-12-28-tensor-fast-wake.md) for limits and rollback.
+- Verified: Tensor’s four standby/restore scripts and four manual pages matched `93c1c63` by SHA-256 after installation. See [deployment and live verification](../changes/2026-12-28-tensor-fast-wake.md) for limits and rollback.
+- Verified: On Tensor with `93c1c63`, a live Super+L wake without reclamation preserved window identities, geometry, workspaces and focus without an app dispatch, checked by Hyprland and the epoch journal in [live acceptance](../changes/2026-12-28-tensor-fast-wake.md#live-acceptance-on-tensor-december-28).
+- Verified: Tensor’s `93c1c63` recovery restored a reclaimed Ghostty window on a portrait output at negative X and a maximized window on an inactive workspace in separate [live compositor checks](../changes/2026-12-28-tensor-fast-wake.md#live-acceptance-on-tensor-december-28).
+- Verified: Tensor’s `93c1c63` recovery waited for a running CUDA job to release its lease before launching the reclaimed app, confirmed by the scheduler and launch journals in [live acceptance](../changes/2026-12-28-tensor-fast-wake.md#live-acceptance-on-tensor-december-28).
 
 ### Terminal sessions
 
