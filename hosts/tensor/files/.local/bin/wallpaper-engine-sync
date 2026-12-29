@@ -133,10 +133,29 @@ def has_layer(layers, output, pid):
                for layer in level)
 
 
-def launch(output, args, *, repair=False):
+class OutputUnavailable(RuntimeError):
+    """Link negotiation is not evidence that a selection is broken."""
+
+
+def output_awake(output):
+    return any(m.get('name') == output and m.get('dpmsStatus') and not m.get('disabled')
+               for m in hypr_outputs('monitors'))
+
+
+def launch(output, args, *, repair=False, retry_link=True):
     """Keep the current wallpaper until its replacement maps a Wayland surface."""
     if not running or STANDBY.exists():
         return None
+    # An earlier output can take seconds to initialize. Do not trust the
+    # monitor list from the beginning of that pass for the next renderer.
+    for _ in range(25):
+        if not running or STANDBY.exists():
+            return None
+        if output_awake(output):
+            break
+        time.sleep(.1)
+    else:
+        raise OutputUnavailable(output)
     folder = Path(args[args.index('--bg') + 1])
     project = json.loads((folder / 'project.json').read_text())
     candidate_log = STATE / f'{output}.candidate.log'
@@ -147,15 +166,18 @@ def launch(output, args, *, repair=False):
         env['LD_PRELOAD'] = cef + (':' + env['LD_PRELOAD'] if env.get('LD_PRELOAD') else '')
     process = subprocess.Popen(args, stdout=logfile, stderr=logfile, env=env)
     ready = False
+    # A verified cold start has no old surface to protect. Do not serialize
+    # other displays behind shader probation for a known selection.
+    warm = not repair and output not in children and args == last_good.get(output)
     deadline = time.monotonic() + 5
     while running and not STANDBY.exists() and time.monotonic() < deadline and process.poll() is None:
-        time.sleep(.5)
+        time.sleep(.1 if warm else .5)
         try:
             ready = has_layer(hypr_outputs('layers'), output, process.pid)
         except (OSError, ValueError, subprocess.SubprocessError):
             pass
         # Give initialization time to report shader/project failures too.
-        if ready and deadline - time.monotonic() < 3:
+        if ready and (warm or deadline - time.monotonic() < 3):
             break
     interrupted = not running or STANDBY.exists()
     if interrupted or not ready or process.poll() is not None:
@@ -169,6 +191,10 @@ def launch(output, args, *, repair=False):
         logfile.close()
         if interrupted:
             return None
+        if not output_awake(output):
+            if retry_link:
+                return launch(output, args, repair=repair, retry_link=False)
+            raise OutputUnavailable(output)
         if repair:
             log(f'Wallpaper layer recovery deferred on {output}; retrying after {REPAIR_DELAY}s')
             return None
@@ -287,6 +313,10 @@ def main():
                     config = json.loads(Path(settings['config']).read_text())
                     reconcile(settings, config, hypr_outputs('monitors'))
                 last_error = None
+            except OutputUnavailable:
+                # Re-read all outputs next pass; do not reject the asset or
+                # replace the selection with a fallback during a disconnect.
+                missing_layers.clear()
             except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
                 missing_layers.clear()
                 message = str(exc)

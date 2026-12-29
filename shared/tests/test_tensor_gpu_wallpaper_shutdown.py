@@ -85,6 +85,34 @@ class WallpaperShutdownTest(unittest.TestCase):
             self.assertEqual(sync.repair_after, {})
             self.assertEqual(sync.missing_layers, set())
 
+    def test_verified_cold_resume_waits_only_for_mapped_layer(self):
+        sync = self.supervisor
+        (sync.STATE / 'project.json').write_text('{}')
+        args = ['renderer', '--bg', str(sync.STATE)]
+        sync.last_good['DP-5'] = args
+        process = Mock(pid=12, poll=Mock(return_value=None))
+        layers = {'DP-5': {'levels': {'0': [{'pid': 12}]}}}
+        with (patch.object(sync.subprocess, 'Popen', return_value=process),
+              patch.object(sync, 'hypr_outputs', side_effect=[[], [{'name': 'DP-5', 'dpmsStatus': True}], {}, layers]),
+              patch.object(sync.time, 'sleep') as sleep):
+            result = sync.launch('DP-5', args)
+            self.assertIs(result['process'], process)
+            self.assertEqual([v.args[0] for v in sleep.call_args_list], [.1, .1, .1])
+            result['log'].close()
+
+    def test_link_drop_does_not_poison_selection_or_notify(self):
+        sync = self.supervisor
+        with (patch.object(sync, 'hypr_outputs', return_value=[]),
+              patch.object(sync.time, 'sleep') as sleep,
+              patch.object(sync.subprocess, 'Popen') as spawn,
+              patch.object(sync.subprocess, 'run') as notify):
+            with self.assertRaises(sync.OutputUnavailable):
+                sync.launch('DP-3', ['renderer'])
+            self.assertEqual(sleep.call_count, 25)
+            spawn.assert_not_called()
+            notify.assert_not_called()
+            self.assertFalse(sync.rejected)
+
     def test_unavailable_layer_query_does_not_launch_renderers(self):
         sync = self.supervisor
         with (patch.object(sync, 'choices', return_value={'DP-3': ['three']}),

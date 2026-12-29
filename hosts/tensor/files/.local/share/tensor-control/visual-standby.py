@@ -254,6 +254,38 @@ def wake_displays():
     raise RuntimeError('Displays did not return to DPMS on after two wake requests')
 
 
+def restore_default_profile():
+    """Request the resident profile, then verify its LEDs on a fresh SDK connection."""
+    profile = pathlib.Path.home() / '.config/OpenRGB/profiles/Default.json'
+    try:
+        expected = json.loads(profile.read_text())['controllers']
+        client = OpenRGBClient('127.0.0.1', 6742, name='Tensor resume')
+        try:
+            client.load_profile('Default')
+            # LOAD_PROFILE is asynchronous. Reusing this connection can stall
+            # on the outstanding packet; a successful send alone proves nothing.
+            deadline = time.monotonic() + 1.5
+            while time.monotonic() < deadline:
+                time.sleep(.08)
+                probe = OpenRGBClient('127.0.0.1', 6742, name='Tensor resume readback')
+                try:
+                    if (expected and len(probe.devices) == len(expected) and all(
+                            device.name == saved['name']
+                            and device.metadata.serial == saved.get('serial', '')
+                            and device.colors and saved['colors'] == [
+                                c.red | c.green << 8 | c.blue << 16 for c in device.colors]
+                            for device, saved in zip(probe.devices, expected))):
+                        return
+                finally:
+                    probe.disconnect()
+        finally:
+            client.disconnect()
+    except Exception as exc:
+        print(f'OpenRGB server profile unavailable: {type(exc).__name__}', file=sys.stderr)
+    # Retain the old bounded loader and its failure/retry semantics on drift.
+    rgb.saved_profile('Default')
+
+
 def restore_standby(*, on_ready=None):
     # A failed first wake must not lose the epoch that identifies the desktop
     # snapshot and the GPU termination journal. Persist it BEFORE changing the
@@ -294,7 +326,7 @@ def restore_standby(*, on_ready=None):
         ('CPU', lambda: cpu_power('resume')),
         ('Wallpaper Engine', resume_wallpapers),
         ('Displays', wake_displays),
-        ('OpenRGB', lambda: rgb.saved_profile('Default')),
+        ('OpenRGB', restore_default_profile),
         ('OpenLinkHub', lambda: hub_profile_if_active('default')),
     ]
     errors = []

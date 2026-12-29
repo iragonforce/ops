@@ -172,6 +172,12 @@ def wake_if_off():
         wake_stable()
 def bars():
     try:
+        # The session worker normally restores the bar first. If a long GPU
+        # job is still running, even the late display fallback must defer.
+        gate = pathlib.Path(__file__).with_name('gpu-app-restore.py')
+        if subprocess.run([sys.executable, '-B', str(gate), '--startup-admit'],
+                          env=E, timeout=3).returncode != 0:
+            return
         # Ensure the singleton bar is up without restarting a healthy renderer.
         subprocess.run(['systemctl','--user','start','quickshell-bar.service'],env=E,check=True,timeout=5)
     except (OSError, subprocess.SubprocessError) as error:

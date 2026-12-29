@@ -20,6 +20,7 @@ RUN_DIR = Path(f'/run/user/{os.getuid()}')
 SESSION = 'pre-standby-session.json'
 SCHEMA = 1
 WALLPAPER_UNIT = 'wallpaper-engine-sync.service'
+BAR_UNIT = 'quickshell-bar.service'
 
 # Match only known window classes to fixed launchers. A window with an unknown
 # class is not an authorization to replay its command line.
@@ -149,6 +150,9 @@ def _observed_apps(windows: list, *, proc_root: Path = Path('/proc')) -> list[di
         name = workspace.get('name')
         entry['windows'].append({
             'class': klass[:256],
+            # Record only a fixed role, never window titles. Steam maps other
+            # same-class startup dialogs before its actual library window.
+            'steam_main': launcher == 'steam' and window.get('title') == 'Steam',
             'workspace_id': workspace.get('id') if type(workspace.get('id')) is int else None,
             'workspace_name': name[:128] if isinstance(name, str) else None,
             'monitor_id': window.get('monitor') if type(window.get('monitor')) is int else None,
@@ -190,15 +194,18 @@ def current_app_processes(proc_root: Path = Path('/proc')) -> list[dict]:
             result.append({'launcher': RUNNING_COMM[proc['comm']], **proc})
     return result
 
-def wallpaper_active(*, run=subprocess.run) -> bool:
-    """Refuse standby if wallpaper supervision cannot be identified."""
-    result = run(['/usr/bin/systemctl', '--user', 'is-active', '--quiet', WALLPAPER_UNIT],
+def unit_active(unit, *, run=subprocess.run) -> bool:
+    result = run(['/usr/bin/systemctl', '--user', 'is-active', '--quiet', unit],
                  capture_output=True, text=True, timeout=5)
     if result.returncode == 0:
         return True
     if result.returncode == 3:  # inactive or failed
         return False
-    raise RuntimeError('Wallpaper Engine service state unavailable')
+    raise RuntimeError(f'{unit} service state unavailable')
+
+
+def wallpaper_active(*, run=subprocess.run) -> bool:
+    return unit_active(WALLPAPER_UNIT, run=run)
 
 
 def renderer_running(*, proc_root: Path = Path('/proc')) -> bool:
@@ -233,7 +240,7 @@ def restore_wallpaper(*, run=subprocess.run, is_running=None, sleep=time.sleep) 
 
 
 def capture_pre_standby(*, run_dir: Path = RUN_DIR, desktop_context=None,
-                        observe=None, wallpaper_state=None) -> dict:
+                        observe=None, wallpaper_state=None, bar_state=None) -> dict:
     """Call while the standby transition lock is held and *before* DPMS off."""
     restore = restore_module()
     if desktop_context is None:
@@ -246,6 +253,7 @@ def capture_pre_standby(*, run_dir: Path = RUN_DIR, desktop_context=None,
     was_active = (wallpaper_state or wallpaper_active)()
     if type(was_active) is not bool:
         raise RuntimeError('Unverified pre-standby Wallpaper Engine state')
+    bar_was_active = bar_state() if bar_state else unit_active(BAR_UNIT)
     desktop_env, windows = desktop_context(run_dir)
     entries = observe(windows)
     # Monitor IDs may be renumbered; preserve physical connector names too.
@@ -265,7 +273,8 @@ def capture_pre_standby(*, run_dir: Path = RUN_DIR, desktop_context=None,
         raise RuntimeError('Invalid pre-standby application inventory')
     record = {'schema': SCHEMA, 'uid': os.geteuid(), 'boot_id': _boot(),
               'captured_at_ns': time.time_ns(), 'standby_epoch_ns': None,
-              'wallpaper_was_active': was_active, 'entries': entries}
+              'wallpaper_was_active': was_active, 'bar_was_active': bar_was_active,
+              'entries': entries}
     base = Path(run_dir) / restore.DIRECTORY
     base.mkdir(mode=0o700, exist_ok=True)
     restore._directory(run_dir)  # Reject symlink, public or foreign-owned directories.
@@ -280,7 +289,8 @@ def _read_session(run_dir: Path, restore) -> dict:
             or type(result.get('captured_at_ns')) is not int
             or result['captured_at_ns'] <= 0 or not isinstance(result.get('entries'), list)
             or len(result['entries']) > len(WINDOW_CLASSES) + len(TRAY_COMM)
-            or type(result.get('wallpaper_was_active', False)) is not bool):
+            or type(result.get('wallpaper_was_active', False)) is not bool
+            or type(result.get('bar_was_active', False)) is not bool):
         raise RuntimeError('Invalid or obsolete pre-standby session')
     seen = set()
     for e in result['entries']:
@@ -354,7 +364,7 @@ def request_session_restore(epoch: int, *, run_dir: Path = RUN_DIR,
     # Idempotent even if the wake controller already invalidated older workers
     # while holding the standby lock.
     supersede_legacy_restore(epoch, run_dir=run_dir)
-    if not record.get('wallpaper_was_active', False) and (
+    if not record.get('bar_was_active') and not record.get('wallpaper_was_active', False) and (
             not record['entries'] or not has_reclamation(epoch, run_dir=run_dir)):
         return False
     command = ['/usr/bin/systemd-run', '--user', '--no-block', '--collect',
@@ -453,6 +463,16 @@ def restore_session_once(*, epoch: int, run_dir: Path = RUN_DIR,
             return 'superseded'
         if not lease_available():
             return 'deferred'
+
+        # Start, never restart. Restore the reserved area before placing windows
+        # instead of waiting for the display link stability interval.
+        if record.get('bar_was_active'):
+            try:
+                if not unit_active(BAR_UNIT, run=run):
+                    run(['/usr/bin/systemctl', '--user', '--no-block', 'start', BAR_UNIT],
+                        check=True, capture_output=True, text=True, timeout=3)
+            except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+                print(f'Early bar recovery deferred: {type(exc).__name__}', file=sys.stderr)
 
         def finish():
             if record.get('wallpaper_was_active', False):
@@ -567,7 +587,7 @@ def main(argv=None) -> int:
                 return 0
             if time.monotonic() >= deadline:
                 return 75
-            time.sleep(0.4 if result == 'deferred' else 0.8)
+            time.sleep(0.4 if result == 'deferred' else 0.15)
     except (OSError, RuntimeError, ValueError) as exc:
         print(f'Pre-standby GUI restore refused: {exc}', file=sys.stderr)
         return 75

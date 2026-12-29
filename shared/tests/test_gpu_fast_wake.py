@@ -80,6 +80,12 @@ class FastWakeTests(unittest.TestCase):
 
     def manager(self, cmd, **kw):
         self.calls.append(cmd)
+        if cmd[-1] == session.BAR_UNIT:
+            if 'is-active' in cmd:
+                return subprocess.CompletedProcess(cmd, 3 if 'bar' not in self.events else 0)
+            self.assertEqual(cmd[2:4], ['--no-block', 'start'])
+            self.events.append('bar')
+            return subprocess.CompletedProcess(cmd, 0)
         if any(s.startswith('--unit=gpu-session-restore-') for s in cmd):
             self.events.append('queue')
             self.results.append(self.worker())
@@ -119,7 +125,7 @@ class FastWakeTests(unittest.TestCase):
                   rgb=SimpleNamespace(STATE=self.root, saved_profile=lights),
                   desktop=SimpleNamespace(dispatch=lambda _: self.events.append('audio')),
                   gpu_power=lambda _: self.events.append('gpu'), cpu_power=lambda _: self.events.append('cpu'),
-                  wake_displays=display, resume_wallpapers=lambda: None,
+                  wake_displays=display, restore_default_profile=lambda: lights('Default'), resume_wallpapers=lambda: None,
                   hub_profile_if_active=lambda _: self.events.append('hub'), module=lambda _: session)
         exec(compile(tree, 'offline-controller', 'exec'), ns)
         old_mask = os.umask(0o077)
@@ -189,6 +195,23 @@ class FastWakeTests(unittest.TestCase):
         self.assertEqual(self.events[-1], 'wallpaper')
         self.assertEqual(self.events.count('app'), 1)
         self.assertEqual(self.events.count('layout'), 1)
+
+    def test_bar_queues_before_apps_and_lighting_only_once(self):
+        self.save(session.SESSION, dict(self.record, bar_was_active=True))
+        self.controller()
+        self.worker()
+        self.assertLess(self.events.index('bar'), self.events.index('app'))
+        self.assertLess(self.events.index('bar'), self.events.index('lighting'))
+        self.assertEqual(self.events.count('bar'), 1)
+
+    def test_active_job_blocks_even_the_bar(self):
+        self.save(session.SESSION, dict(self.record, bar_was_active=True))
+        self.lease = False
+        self.controller()
+        self.assertNotIn('bar', self.events)
+        self.lease = True
+        self.worker()
+        self.assertIn('bar', self.events)
 
     def test_no_journal_does_not_start_apps_or_move_windows(self):
         (self.base / (self.stem + '.reclamation.json')).unlink()
@@ -286,6 +309,44 @@ class FastWakeTests(unittest.TestCase):
              patch.object(self.restore, '_desktop_context', desk):
             return layout.apply(self.epoch, run_dir=self.root, session=session, run=compositor,
                                 sleep=lambda _: None, rounds=6)
+
+    def test_steam_replaced_after_apparent_success_and_dpms_flap(self):
+        self.controller()
+        self.window.update({'class': 'steam', 'steam_main': True, 'monitor_name': 'DP-5',
+                            'workspace_name': '20', 'at': [5, 63]})
+        self.entry.update({'class': 'steam', 'launcher': 'steam'})
+        self.save(session.SESSION, self.record)
+        self.save(self.stem + '.session-dispatch.json', dict(self.identity, captured_at_ns=111,
+                  attempted=['steam'], accepted=['steam']))
+        now = [0.0]
+        good = dict(self.window, title='Steam', workspace={'name': '20'}, monitor=0,
+                    address='0x1111', fullscreenClient=0)
+        bad = dict(good, monitor=1, address='0x2222')
+        self.assertFalse(layout.match_windows([self.window], [dict(good, title='Loading')]))
+
+        def desk(_):
+            return self.env, [good if now[0] < 1 else bad]
+
+        def compositor(cmd, **kw):
+            if cmd[1] == '-j':
+                return SimpleNamespace(stdout=json.dumps([
+                    dict(name='DP-5', id=0, dpmsStatus=not 1 <= now[0] < 2),
+                    dict(name='DP-3', id=1, dpmsStatus=True)]))
+            self.assertGreaterEqual(now[0], 2)
+            self.assertIn('workspace.move', cmd[-1])
+            self.commands.append(cmd[-1])
+            bad['monitor'] = 0
+            return SimpleNamespace(stdout='ok')
+
+        with patch.object(session, 'restore_module', return_value=self.restore), \
+             patch.object(self.restore, '_lease_available', return_value=True), \
+             patch.object(self.restore, '_desktop_context', desk), \
+             patch.object(layout.time, 'monotonic', lambda: now[0]):
+            result = layout.apply(self.epoch, run_dir=self.root, session=session, run=compositor,
+                                  sleep=lambda t: now.__setitem__(0, now[0] + t))
+        self.assertEqual(result, 'done')
+        self.assertEqual(len(self.commands), 1)
+        self.assertGreaterEqual(now[0], 5)
 
     def test_delayed_mapping_connector_renumber_and_negative_geometry(self):
         self.assertEqual(self.layout(), 'done')

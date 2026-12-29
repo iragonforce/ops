@@ -36,7 +36,7 @@ class SessionTests(unittest.TestCase):
     def record(self, entries, *, wallpaper_active=False):
         session.capture_pre_standby(
             run_dir=self.run_dir, desktop_context=lambda run_dir: (self.env, []),
-            observe=lambda windows: entries,
+            observe=lambda windows: entries, bar_state=lambda: False,
             wallpaper_state=lambda: wallpaper_active)
         marker = self.run_dir / 'tensor-visual-standby.json'
         marker.write_text('standby\n')
@@ -237,7 +237,7 @@ class SessionTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             session.capture_pre_standby(run_dir=self.run_dir,
                 desktop_context=lambda _: (self.env, []), observe=lambda _: [],
-                wallpaper_state=lambda: False)
+                wallpaper_state=lambda: False, bar_state=lambda: False)
 
     def test_no_replay_from_earlier_epoch_after_empty_new_capture(self):
         self.record([])

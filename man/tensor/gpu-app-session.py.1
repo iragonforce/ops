@@ -6,6 +6,9 @@ gpu-app-session.py \- Restore eligible desktop applications after visual standby
 \-\-run \-\-standby\-epoch EPOCH
 .SH DESCRIPTION
 The standby controller records approved windows before DPMS off. Only confirmed reclaimed groups can trigger recovery. The worker checks the current boot, owner, epoch, original process and GPU lease. It queues visible applications before tray entries and delays wallpaper recovery until the marker clears. Busy recovery returns status 75. This is a controller interface, not a manual launch list.
+An active production bar is recorded separately. The worker starts a missing
+bar after lease clearance without restarting a surviving instance. This
+does not authorize launching or moving applications.
 .SH DEPENDENCIES
 Python 3, Linux procfs, the Tensor GPU lease guard, user systemd, and Hyprland 0.57 with hyprctl. Keep checkpoint data in the private runtime directory.
 .SH SOURCE

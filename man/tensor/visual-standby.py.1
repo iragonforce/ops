@@ -12,6 +12,9 @@ before admission and exits when the desktop is awake. A failed desktop
 recovery retains its marker and denies queue admission.
 A verified recovery epoch allows app relaunch after CPU, GPU and display
 recovery, concurrently with lighting. An active lease still blocks launches.
+Wake requests the existing OpenRGB Default profile from the local server,
+checks LED values on a fresh SDK connection and falls back to the existing
+command-line loader on failure. OpenLinkHub retains its own profile handling.
 Without confirmed reclamation no application is relaunched or repositioned.
 See gpu-app-session.py(1), gpu-window-layout.py(1) and gpu-app-restore.py(1).
 .SH INTERFACE

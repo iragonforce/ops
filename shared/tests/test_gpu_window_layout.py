@@ -29,6 +29,15 @@ class LayoutTests(unittest.TestCase):
         self.assertIn('address:0x1234', cmds[1])
         self.assertNotIn(' x = ', ' '.join(cmds))  # Tile positions are layout-managed.
 
+    def test_geometry_correction_keeps_inactive_dynamic_workspace_alive(self):
+        saved = self.saved(workspace_name='20', floating=True)
+        current = dict(address='0x1234', workspace={'name': '20'}, monitor=1)
+        ops = ' '.join(layout.commands(saved, current, {1: 'DP-5'}))
+        self.assertNotIn('monitor =', ops)
+        self.assertNotIn('workspace =', ops)
+        self.assertIn('resize(', ops)
+        self.assertIn('x = 4, y = 61', ops)
+
     def test_floating_negative_coordinates_and_size(self):
         cmds = layout.commands(self.saved(monitor_name='DP-3', workspace_name='10',
                         floating=True, at=[-1292, 4], size=[1288, 2296]),

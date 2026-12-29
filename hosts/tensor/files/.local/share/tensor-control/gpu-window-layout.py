@@ -89,6 +89,8 @@ def match_windows(expected, clients):
         if len(current) != len(originals):
             continue  # Partial startup or ambiguous extras; never guess.
         if len(originals) == 1:
+            if klass == 'steam' and originals[0].get('steam_main') and current[0].get('title') != 'Steam':
+                continue
             result.append((originals[0], current[0]))
             continue
         original_names = [w.get('workspace_name') for w in originals]
@@ -110,7 +112,7 @@ def match_windows(expected, clients):
     return result
 
 
-def commands(saved, client):
+def commands(saved, client, connectors=None):
     """Hyprland 0.57 Lua, not removed legacy dispatch syntax."""
     selector = 'address:' + client['address']
     ident = json.dumps(selector)
@@ -119,12 +121,17 @@ def commands(saved, client):
     if client.get('fullscreen') or client.get('fullscreenClient'):
         ops.append('hl.dsp.window.fullscreen_state({ internal = 0, client = 0, '
                    + 'action = "set", window = ' + ident + ' })')
-    if saved.get('monitor_name'):
+    # Moving to the current monitor is NOT a no-op: it sends the client to
+    # that monitor's active workspace, potentially destroying its old one.
+    change_monitor = (saved.get('monitor_name') and
+                      (connectors or {}).get(client.get('monitor')) != saved['monitor_name'])
+    if change_monitor:
         ops.append('hl.dsp.window.move({ monitor = '
                    + json.dumps(saved['monitor_name'])
                    + ', follow = false, window = ' + ident + ' })')
-    ops.append('hl.dsp.window.move({ workspace = ' + ws
-               + ', follow = false, window = ' + ident + ' })')
+    if change_monitor or (client.get('workspace') or {}).get('name') != saved['workspace_name']:
+        ops.append('hl.dsp.window.move({ workspace = ' + ws
+                   + ', follow = false, window = ' + ident + ' })')
     floating = saved.get('floating') is True
     ops.append('hl.dsp.window.float({ action = '
                + ('"enable"' if floating else '"disable"') + ', window = ' + ident + ' })')
@@ -166,6 +173,10 @@ def apply(epoch, *, run_dir: Path, session=None, run=subprocess.run, sleep=time.
     session = session or load_session()
     restore = session.restore_module()
     done, sent = set(), {}
+    # Steam can replace its first XWayland surface. Do not latch a match
+    # through a display disconnect, a new window address or a DPMS-off poll.
+    steam_sample = None
+    steam_since = None
     for attempt in range(rounds):
         with restore._awake_guard(run_dir, ready_epoch=epoch):
             if not restore._lease_available():
@@ -190,21 +201,40 @@ def apply(epoch, *, run_dir: Path, session=None, run=subprocess.run, sleep=time.
             env, clients = restore._desktop_context(run_dir)
             matched = match_windows(wanted, clients)
             connectors = {}
-            if any(saved.get('monitor_name') for saved, _ in matched):
+            if any(saved.get('monitor_name') for saved in wanted):
                 response = run(['/usr/bin/hyprctl', '-j', 'monitors'], env=env,
                                check=True, capture_output=True, text=True, timeout=3)
                 connectors = {m['id']: m['name'] for m in json.loads(response.stdout)
-                              if not m.get('disabled') and m.get('name') != 'FALLBACK'}
+                              if not m.get('disabled') and m.get('dpmsStatus', True)
+                              and m.get('name') != 'FALLBACK'}
+            steam = [(s, c) for s, c in matched if s['class'].casefold() == 'steam']
+            if steam:
+                sample = (sorted(connectors.items()), sorted(c['address'] for _, c in steam))
+                if sample != steam_sample:
+                    steam_sample, steam_since = sample, None
+            else:
+                steam_sample, steam_since = None, None
+            steam_ok = bool(steam)
             for saved, client in matched:
                 address = client['address']
                 key = (saved['class'].casefold(), saved['workspace_name'])
-                if key in done:
+                is_steam = key[0] == 'steam'
+                if not is_steam and key in done:
                     continue
                 if (saved.get('monitor_name') and saved['monitor_name'] not in connectors.values()):
+                    if is_steam:
+                        steam_ok = False
                     continue  # connector still negotiating DPMS; do not guess
                 if placed(saved, client, connectors):
-                    done.add(key)
+                    if not is_steam:
+                        done.add(key)
                     continue
+                if is_steam:
+                    steam_ok = False
+                    # Do not exhaust retries on a temporary connector or while
+                    # the controller is still negotiating lighting and DPMS.
+                    if (run_dir / 'tensor-visual-standby.json').exists():
+                        continue
                 if saved['class'].lower() == 'org.kde.dolphin' and 'parked_address' in dispatch:
                     if (address != dispatch['parked_address'] or
                             (client.get('workspace') or {}).get('name') != 'special:dolphin-warm'):
@@ -215,12 +245,30 @@ def apply(epoch, *, run_dir: Path, session=None, run=subprocess.run, sleep=time.
                 if count >= 3:
                     continue  # do not keep fighting subsequent user moves
                 sent[address] = (attempt, count + 1)
-                for expression in commands(saved, client):
+                ops = commands(saved, client, connectors)
+                # Hyprland can keep a dynamic workspace on the wrong monitor
+                # after link renegotiation. Moving the window alone then loops
+                # back. Only rehome an isolated displaced workspace, never peers.
+                ws, mon = saved['workspace_name'], saved.get('monitor_name')
+                if (is_steam and mon and ws.isdecimal() and int(ws) > 18
+                        and (client.get('workspace') or {}).get('name') == ws
+                        and connectors.get(client.get('monitor')) not in (None, mon)
+                        and not any(c.get('address') != address and
+                                    (c.get('workspace') or {}).get('name') == ws for c in clients)):
+                    ops = ['hl.dispatch(hl.dsp.workspace.move({ workspace = '
+                           + json.dumps(ws) + ', monitor = ' + json.dumps(mon) + ' }))']
+                for expression in ops:
                     result = run(['/usr/bin/hyprctl', 'eval', expression], env=env,
                                  check=True, capture_output=True, text=True, timeout=5)
                     if result.stdout.strip() != 'ok':
                         break
-            if len(done) == len(wanted):
+            if not steam_ok or (run_dir / 'tensor-visual-standby.json').exists():
+                steam_since = None
+            elif steam_since is None:
+                steam_since = time.monotonic()
+            # Verify across the monitor daemon's two-second profile debounce.
+            stable = len(steam) if steam_since is not None and time.monotonic() - steam_since >= 3 else 0
+            if len(done) + stable == len(wanted):
                 return 'done'
         if attempt + 1 < rounds:
             sleep(0.1 if attempt < 10 else 0.5)

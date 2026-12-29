@@ -32,6 +32,7 @@ def isolate(name: str, bindings: dict):
     # The source function is isolated, so provide its non-GPU dependencies.
     namespace.setdefault('hub_profile_if_active',
                          lambda profile: namespace['rgb'].hub_profile(profile))
+    namespace.setdefault('restore_default_profile', lambda: namespace['rgb'].saved_profile('Default'))
     namespace.setdefault('os', os)
     namespace.setdefault('json', json)
     namespace.setdefault('pathlib', pathlib)
@@ -49,6 +50,27 @@ class WakeHookTests(unittest.TestCase):
         self.marker = self.run_dir / 'tensor-visual-standby.json'
         self.marker.write_text('standby\n')
         self.epoch = self.marker.stat().st_mtime_ns
+
+    def test_profile_requires_fresh_color_readback_or_cli_fallback(self):
+        rgb = Mock()
+        probe, sender = Mock(), Mock()
+        probe.devices = [types.SimpleNamespace(name='fixture', metadata=types.SimpleNamespace(serial=''),
+                         colors=[types.SimpleNamespace(red=0, green=0, blue=255)])]
+        sdk = Mock(side_effect=[sender, probe, OSError('offline')])
+        profile = Mock()
+        profile.home.return_value = self.run_dir
+        path = self.run_dir / '.config/OpenRGB/profiles/Default.json'
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({'controllers': [{'name': 'fixture', 'colors': [16711680]}]}))
+        clock = Mock(monotonic=Mock(return_value=0))
+        restore = isolate('restore_default_profile', dict(rgb=rgb, OpenRGBClient=sdk, time=clock,
+                          pathlib=types.SimpleNamespace(Path=profile), sys=__import__('sys')))
+        restore()
+        sender.load_profile.assert_called_once_with('Default')
+        probe.disconnect.assert_called_once()
+        rgb.saved_profile.assert_not_called()
+        restore()
+        rgb.saved_profile.assert_called_once_with('Default')
 
     def test_epoch_saved_before_marker_is_rewritten(self):
         operations = []

@@ -5608,8 +5608,8 @@
       "purpose": "Synchronize the configured Wallpaper Engine assets and selection.",
       "group": "scripts",
       "help_added": true,
-      "deployed_sha256": "11e374a0640f4529aa001d3d1ff4b3a65effcce1ac64c8f5adf4791896906066",
-      "verified_at": "2026-12-20"
+      "deployed_sha256": "72b2fe8a0cdd197e4fc6d4c6faa51cca87950b5f37a5b790d38939fa6ebf0fbb",
+      "verified_at": "2026-12-29"
     },
     {
       "host": "tensor",
@@ -10381,8 +10381,8 @@
       "purpose": "Control the configured desktop/display state through the existing tensor-control implementation.",
       "group": "scripts-extra",
       "help_added": true,
-      "deployed_sha256": "3028c8a8b9f56f213a6e4f98106e1f32f07042af404b995a18d3cb0ef4603ed2",
-      "verified_at": "2026-12-18"
+      "deployed_sha256": "7ec2e6d4b381340d3aa2bdcbbd794682aff9f5d21ad9ff802221699cce4cadb3",
+      "verified_at": "2026-12-29"
     },
     {
       "host": "tensor",
@@ -10617,8 +10617,8 @@
       "purpose": "Restore eligible desktop applications after visual standby.",
       "group": "scripts-extra",
       "help_added": true,
-      "deployed_sha256": "3444630e49b87c9c86202a9dd1b1a91d998ed9d7aeaab83a2db7b5b2f178d5dc",
-      "verified_at": "2026-12-28"
+      "deployed_sha256": "b10a2d7d3b1e9d4969caf4491625750aecf531c2893724452c8e5573c5770d00",
+      "verified_at": "2026-12-29"
     },
     {
       "host": "tensor",
@@ -10631,8 +10631,8 @@
       "purpose": "Restore and verify placement of accepted application windows.",
       "group": "scripts-extra",
       "help_added": true,
-      "deployed_sha256": "6be27d475baf245fb9d63182e7093ca377a89eae4ef95ab369289f27ece4b442",
-      "verified_at": "2026-12-28"
+      "deployed_sha256": "7d2506a6a3c9966d633118e64eef06734475674a9b9916d0a38a17788768ff78",
+      "verified_at": "2026-12-29"
     },
     {
       "host": "tensor",
@@ -10645,8 +10645,8 @@
       "purpose": "Control visual standby while retaining live processes, network and SSH.",
       "group": "scripts-extra",
       "help_added": true,
-      "deployed_sha256": "65330a0b6b9f79b32a1a44bf78aaf384e4068ed76001b6fa74cf40a031fffeb8",
-      "verified_at": "2026-12-28"
+      "deployed_sha256": "800ef57d48f77a2f4cee6fc6b9bd81163815d03e652275b10ec5ffd9833a446d",
+      "verified_at": "2026-12-29"
     },
     {
       "host": "tensor",
@@ -12216,9 +12216,9 @@
       "mode": 420,
       "group": "manuals",
       "purpose": "Manual for the retained host utility",
-      "deployed_sha256": "dd94d70ae04f831502e6c8f2cc721cd7544a69b1432844fb9aee78dafb65ca93",
+      "deployed_sha256": "ce6c1f6ecd292eabcd3f93acb7bb8687462f6a4ddc767e644224265084bde2e3",
       "deployed": true,
-      "verified_at": "2026-12-14"
+      "verified_at": "2026-12-29"
     },
     {
       "host": "tensor",
@@ -13049,8 +13049,8 @@
       "group": "manuals",
       "purpose": "Manual for gpu-app-session.py",
       "deployed": true,
-      "deployed_sha256": "5c2ef49dd4e78cb40eae9ff9ef4786c33761d6bc46591c01eb9d5e05640993be",
-      "verified_at": "2026-12-28"
+      "deployed_sha256": "ffe8fdc4290a1b904dd316dd157cd783d7b5fef7f21925b95eeefcc824c61e5f",
+      "verified_at": "2026-12-29"
     },
     {
       "host": "tensor",
@@ -13062,8 +13062,8 @@
       "group": "manuals",
       "purpose": "Manual for gpu-window-layout.py",
       "deployed": true,
-      "deployed_sha256": "5e76c16e83beb328faed251afff3927eef95b1600ff26687da342a1f6846a429",
-      "verified_at": "2026-12-28"
+      "deployed_sha256": "229c1954781779f9c51065fbf861b077d5d617c2c860112323e803e8f12c9ebb",
+      "verified_at": "2026-12-29"
     },
     {
       "host": "tensor",
@@ -13075,8 +13075,8 @@
       "group": "manuals",
       "purpose": "Manual for a retained integration helper",
       "deployed": true,
-      "deployed_sha256": "680642022b889aa235df13daa1d4d7f97b9c46147294370b1d022a756b88dcab",
-      "verified_at": "2026-12-28"
+      "deployed_sha256": "b5b11918d55da9047aa9702bc6d12b800db87b9b21f0eb7ec85d39163e71e22d",
+      "verified_at": "2026-12-29"
     },
     {
       "host": "tensor",
@@ -13101,8 +13101,8 @@
       "group": "manuals",
       "purpose": "Manual for a retained integration helper",
       "deployed": true,
-      "deployed_sha256": "25bda3474d70f6cbaddb12f3bb2994d33b2a7e8e188099f37dcb84d62a4a4d65",
-      "verified_at": "2026-12-14"
+      "deployed_sha256": "c60708993011ddb27b01fff89750f644e154f17205cb44f28b5cbd0ff7fe05ea",
+      "verified_at": "2026-12-29"
     },
     {
       "host": "tensor",

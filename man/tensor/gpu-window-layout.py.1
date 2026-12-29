@@ -6,6 +6,9 @@ gpu-window-layout.py \- Restore and verify placement of accepted application win
 \-\-standby\-epoch EPOCH
 .SH DESCRIPTION
 After launch, match unambiguous mapped windows in the current session. Restore the connector, workspace and mode without following the move. Apply absolute position and size for floating windows. Verify placement by querying the compositor. Tiling is compositor managed. Missing or ambiguous windows can return partial; never guess which same-class window to move.
+Steam library recovery ignores startup dialogs and checks placement across
+three seconds of stable wake samples. A displaced dynamic workspace above
+18 can follow Steam back to its connector only when no peers occupy it.
 .SH DEPENDENCIES
 Python 3, Linux procfs, the Tensor GPU lease guard, user systemd, and Hyprland 0.57 with hyprctl. Keep checkpoint data in the private runtime directory.
 .SH SOURCE

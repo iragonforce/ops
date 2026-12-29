@@ -8,6 +8,8 @@ desktop.py \- Control the configured desktop/display state through the existing 
 Control the configured desktop/display state through the existing tensor-control implementation.
 The wake-if-off action requests DPMS on only if a configured output reports
 DPMS off. Unlike on, it does not restart bars or reposition btop.
+The late bar fallback checks gpu-app-restore.py startup admission before
+starting the production service. The session worker handles early recovery.
 .SH INTERFACE
 .SS /home/iragonforce/.local/share/tensor-control/desktop.py
 Source: hosts/tensor/files/.local/share/tensor-control/desktop.py
