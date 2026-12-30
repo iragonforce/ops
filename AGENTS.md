@@ -22,6 +22,7 @@
 - The shared coordinator's terminal and file tools start in the Hermes Linux container. Use the terminal with `ssh -T -o BatchMode=yes qubit …` for Qubit paths and `ssh -T -o BatchMode=yes tensor …` for Tensor paths. Paths under `/Users/iragonforce`, including `secondBrain`, belong to Qubit.
 - For authorized Nexus host operations, use `ssh -T nexus-mgmt health` to verify the existing privileged route, then use its documented dispatcher. These routes are for the shared coordinator.
 - Check the remote hostname before editing. Read and edit on the target over SSH, then check the remote file and use `git status --short -- <file>` or `git diff -- <file>` for repository files before reporting success. The local file tools and `HERMES_WRITE_SAFE_ROOT` govern the container filesystem.
+- Before `patch` or `write_file`, check every destination, including all paths in a multi-file diff. Never submit a Tensor or Qubit path to the Nexus file writer, even with `device="user"`. For authorized, non-sensitive remote edits, stage only the needed copies under `$TMPDIR` on Nexus, patch those local paths, check for remote drift, transfer via the approved SSH route and verify each remote digest or Git diff. Keep the write boundary and verifier enabled.
 
 ## Security and preservation
 

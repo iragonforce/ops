@@ -26,6 +26,12 @@ The user disabled AdGuard DNS. Keep public DNS and local split DNS; Qubit uses 1
 
 Public routes use Cloudflare → cloudflared → NPM → app. Local split-DNS success does not verify public access or Cloudflare Access login. Public apex dashboard publication was deferred.
 
+## Remote edit warnings in Nexus Hermes
+
+- Verified: On Nexus Hermes (upstream `2e0157dd`), one denied multi-file patch can produce a file-mutation warning for each target with the same first error. `agent/tool_dispatch_helpers.py:344-359` extracts the targets and `agent/turn_explainers.py:151-159` records the same error preview for each.
+- Verified: The Nexus Hermes verifier at `2e0157dd` compares the resolved file identity and local stat signature (`agent/turn_explainers.py:62-80,161-181`). A successful transfer to Tensor need not clear a prior local denial. A two-file probe found both Tensor targets absent from the container filesystem while remote SHA-256 checks and execution passed.
+- Verified: For non-sensitive edits from Nexus to Tensor, a two-file patch to local `$TMPDIR` copies followed by a host-checked SSH transfer passed both remote checksums and shell/Python execution. The installed `agent/file_safety.py:450-459` guard still rejected direct remote runtime paths in a read-only classification check. Follow `AGENTS.md` under “Remote files from Nexus Hermes”; do not widen the write root or suppress the verifier.
+
 ## Nexus storage and services
 
 The shared Hermes coordinator uses its terminal over SSH for host files. Use `ssh -T -o BatchMode=yes qubit` for the Mac and `ssh -T -o BatchMode=yes tensor` for Tensor. Both use the existing `iragonforce` account. Qubit uses the maintained LAN-to-Tailscale TCP helper from the Ops checkout. Verify the destination hostname and the remote diff after a write. The container-local file tools keep their `/opt/data` write boundary.
