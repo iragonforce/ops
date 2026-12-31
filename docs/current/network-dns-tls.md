@@ -6,9 +6,9 @@ Hosts: nexus, tensor, qubit.
 
 ## DNS architecture
 
-Nexus runs CoreDNS using Docker Compose:
+Nexus runs CoreDNS using Docker Compose. The configuration directory and the primary Compose source have different owners.
 
-`/opt/data/network-alias-dns`
+- Verified: On Nexus, `namei -l` and `readlink -e` confirmed that `/opt/data/network-alias-dns/compose.yaml` is a compatibility symlink to `/srv/containers/compose/network-alias-dns/compose.yaml`. Edit `hosts/nexus/files/srv/containers/compose/network-alias-dns/compose.yaml`, not a second copy under `opt/data`; see `inventory/deployments.json` and `docs/changes/2026-11-23-compose-external-source-retirement.md`.
 
 CoreDNS listens on the Nexus LAN and Tailscale addresses
 using TCP/UDP ports 53 and 1053.

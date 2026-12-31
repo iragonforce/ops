@@ -4,7 +4,7 @@ Reviewed 2026-11-10. Retention below is an owner-review rule, not a new schedule
 
 | Host / location | Type and purpose | Retention | Restoration |
 |---|---|---|---|
-| GitHub private `iragonforce/ops` | Current non-secret source and logical history | Keep project history | Clone; inspect manifest and exact prior commit; deploy selected files after digest check |
+| GitHub public `iragonforce/ops` (`consolidate`) | Current non-secret source and logical history | Keep project history | Clone; inspect manifest and exact prior commit; deploy selected files after digest check |
 | GitHub private `iragonforce/backup`, branch `unified-infra-2026-11-06` | Selected original files changed by consolidation | Keep through accepted functional validation; retain branch while rollback remains useful | Follow branch README and source-to-target mapping; never overwrite unexplained drift |
 | GitHub private `iragonforce/backup`, branch `skills-cleanup-2026-11-05` | Previously archived 85 custom skills | Keep historical archive; restore only a specifically requested reusable workflow | Inspect branch history; restore selected skill after owner request |
 | Nexus `/srv/containers/data/hermes/data/backups` | Prior profile/agent-tool runtime recovery, including large single-profile and agent-tools snapshots | Retain until equivalent protected recovery is verified; contains potentially sensitive data | Restore matching old runtime/config/state together during a coordinated recovery; never copy into Git |
