@@ -9254,7 +9254,7 @@
       "purpose": "Prepare or apply the existing container routes and IPv6 integration.",
       "group": "scripts",
       "help_added": true,
-      "deployed_sha256": "dfa769f5f82d519259764fb31bc6fa34618961a76936859a208b0a76b7e69da9",
+      "deployed_sha256": "5077ab1d20685051bf609466f99070fcbd1ba0713bfebd4f4da4ae149e0b441b",
       "verified_at": "2026-12-31"
     },
     {
@@ -9338,7 +9338,7 @@
       "purpose": "Start or stop an existing Compose stack after the established storage preflight.",
       "group": "scripts",
       "help_added": true,
-      "deployed_sha256": "cda09b1916dccabb74165e778b912572dcefb3f9331e098094e8480f21524a02",
+      "deployed_sha256": "7545b4884d02f9902a5a42d6e50ffc769ac3e34448fd2b69a56f079be8c83796",
       "verified_at": "2026-12-31"
     },
     {
@@ -10696,8 +10696,10 @@
       "source": "hosts/nexus/files/usr/local/lib/stack-preflight.py",
       "baseline_sha256": "f01d3141aa8f7a0ff692a1fffcb66d8e160f78f403aaa52938ced78c95c32b99",
       "mode": 420,
-      "deployed": false,
-      "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest"
+      "deployed": true,
+      "policy": "preserve target; overwrite only unchanged baseline or previously deployed digest",
+      "deployed_sha256": "a92716f4e5bdd45e9fc69e9bf8d78ea2be2e92dbfec7a8b864b8d0f50b85498a",
+      "verified_at": "2026-12-31"
     },
     {
       "host": "nexus",
@@ -10825,9 +10827,9 @@
       "mode": 420,
       "group": "manuals",
       "purpose": "Manual for the retained host utility",
-      "deployed_sha256": "59ad4f9ceb31442ed54ae1701c171a17307aed43d16c819daee473aecd5a0049",
+      "deployed_sha256": "52ffdf5e08fb58b3fd9d43e9f80a94202a73951dfbf771829717b6e7e1e57e84",
       "deployed": true,
-      "verified_at": "2026-11-06"
+      "verified_at": "2026-12-31"
     },
     {
       "host": "nexus",
@@ -11241,9 +11243,9 @@
       "mode": 420,
       "group": "manuals",
       "purpose": "Manual for the retained host utility",
-      "deployed_sha256": "13cec4e615a60ed8b6472c7e1df293fa6feef635d7887589d2999f2cc5f586c6",
+      "deployed_sha256": "f88b23c27fb9c7ee62f6ab9abbb86dca25cc6ec2d0258f96efdebbb1e5d23f14",
       "deployed": true,
-      "verified_at": "2026-11-06"
+      "verified_at": "2026-12-31"
     },
     {
       "host": "nexus",
@@ -13677,8 +13679,8 @@
       "gid": 1000,
       "group": "instructions",
       "deployed": true,
-      "deployed_sha256": "77afbdfb65b4f659accc948de92a50c3f3d381086d176f1672790184a91d19c7",
-      "verified_at": "2026-11-06"
+      "deployed_sha256": "17fd88aaf570e01bf4fe50bc6f9f07701d32b5e7c76f191a5c22e9eb016f1a6c",
+      "verified_at": "2026-12-31"
     },
     {
       "host": "nexus",
@@ -13691,8 +13693,8 @@
       "gid": 1000,
       "group": "instructions",
       "deployed": true,
-      "deployed_sha256": "77afbdfb65b4f659accc948de92a50c3f3d381086d176f1672790184a91d19c7",
-      "verified_at": "2026-11-06"
+      "deployed_sha256": "17fd88aaf570e01bf4fe50bc6f9f07701d32b5e7c76f191a5c22e9eb016f1a6c",
+      "verified_at": "2026-12-31"
     },
     {
       "host": "nexus",
@@ -13705,8 +13707,8 @@
       "gid": 1000,
       "group": "instructions",
       "deployed": true,
-      "deployed_sha256": "77afbdfb65b4f659accc948de92a50c3f3d381086d176f1672790184a91d19c7",
-      "verified_at": "2026-11-06"
+      "deployed_sha256": "17fd88aaf570e01bf4fe50bc6f9f07701d32b5e7c76f191a5c22e9eb016f1a6c",
+      "verified_at": "2026-12-31"
     },
     {
       "host": "nexus",
@@ -13719,8 +13721,8 @@
       "gid": 1000,
       "group": "instructions",
       "deployed": true,
-      "deployed_sha256": "77afbdfb65b4f659accc948de92a50c3f3d381086d176f1672790184a91d19c7",
-      "verified_at": "2026-11-06"
+      "deployed_sha256": "17fd88aaf570e01bf4fe50bc6f9f07701d32b5e7c76f191a5c22e9eb016f1a6c",
+      "verified_at": "2026-12-31"
     },
     {
       "host": "nexus",
@@ -13803,8 +13805,8 @@
       "gid": 10000,
       "group": "instructions",
       "deployed": true,
-      "deployed_sha256": "77afbdfb65b4f659accc948de92a50c3f3d381086d176f1672790184a91d19c7",
-      "verified_at": "2026-11-06"
+      "deployed_sha256": "17fd88aaf570e01bf4fe50bc6f9f07701d32b5e7c76f191a5c22e9eb016f1a6c",
+      "verified_at": "2026-12-31"
     },
     {
       "host": "nexus",
@@ -13817,8 +13819,8 @@
       "gid": 10000,
       "group": "instructions",
       "deployed": true,
-      "deployed_sha256": "77afbdfb65b4f659accc948de92a50c3f3d381086d176f1672790184a91d19c7",
-      "verified_at": "2026-11-06"
+      "deployed_sha256": "17fd88aaf570e01bf4fe50bc6f9f07701d32b5e7c76f191a5c22e9eb016f1a6c",
+      "verified_at": "2026-12-31"
     },
     {
       "host": "nexus",
