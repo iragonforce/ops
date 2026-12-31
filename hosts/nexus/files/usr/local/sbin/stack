@@ -3,7 +3,7 @@
 if [ "${1-}" = '--help' ] && [ "$#" -eq 1 ]; then
   cat <<'OPS_USAGE_TEXT'
 Start or stop an existing Compose stack after the established storage preflight.
-Usage: stack  [ARGUMENT ...]
+Usage: stack NAME up|stop
 
 Source: hosts/nexus/files/usr/local/sbin/stack in ~/ops
 See man stack for the existing call sites and argument handling.
@@ -12,11 +12,17 @@ OPS_USAGE_TEXT
 fi
 set -Eeuo pipefail
 umask 077
+if [[ $# != 2 || ! ${1-} =~ ^[a-z0-9][a-z0-9-]*$ || ! ${2-} =~ ^(up|stop)$ ]]; then
+  printf 'Usage: stack NAME up|stop\n' >&2
+  exit 2
+fi
 stack=$1
 action=$2
-[[ $stack =~ ^[a-z0-9-]+$ ]]
 file=/srv/containers/compose/$stack/compose.yaml
-[[ -f $file ]]
+if [[ ! -f $file ]]; then
+  printf 'Missing Compose file: %s\n' "$file" >&2
+  exit 1
+fi
 project=nexus-$stack
 up_options=()
 # These boot units adopt existing unprefixed projects, not new deployments.
@@ -26,14 +32,15 @@ case $stack in
     up_options=(--no-recreate)
     ;;
 esac
+compose=(docker compose -p "$project" -f "$file")
 if [[ $action == up ]]; then
   [[ $(findmnt -n -o SOURCE /mnt/bulk) == bulk ]]
   [[ $(findmnt -n -o SOURCE /srv/containers/data) == fast/debian-live ]]
   [[ $(findmnt -n -o SOURCE /srv/containers/builds) == fast/debian-builds ]]
   zpool status -x bulk fast | grep -q 'healthy'
-  python3 /usr/local/lib/stack-preflight.py "$file"
-  docker compose -p "$project" -f "$file" config --quiet
-  exec docker compose -p "$project" -f "$file" up -d "${up_options[@]}" --wait --wait-timeout 600
+  # Preflight already validates the model with `config --format json`.
+  COMPOSE_PROJECT_NAME="$project" python3 /usr/local/lib/stack-preflight.py "$file"
+  exec "${compose[@]}" up -d "${up_options[@]}" --wait --wait-timeout 600
 else
-  exec docker compose -p "$project" -f "$file" stop
+  exec "${compose[@]}" stop
 fi

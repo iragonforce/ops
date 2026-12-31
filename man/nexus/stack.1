@@ -3,21 +3,24 @@
 stack \- Start or stop an existing Compose stack after the established storage preflight.
 .SH SYNOPSIS
 .B stack
-[arguments]
+.I NAME
+.BR up | stop
 .SH DESCRIPTION
 Start or stop an existing Compose stack after the established storage preflight.
 The explicitly listed boot projects use their existing unprefixed Compose names for both start and stop. Startup uses --no-recreate so it does not deploy configuration drift. Other projects retain the nexus- prefix and normal Compose behavior. Review deployments separately.
 .SH INTERFACE
 .SS /usr/local/sbin/stack
 Source: hosts/nexus/files/usr/local/sbin/stack
-.nf
-stack=$1
-action=$2
-.fi
+Use a lowercase alphanumeric name with optional internal or trailing hyphens.
+Missing, extra or unsupported arguments exit with status 2 before Docker runs.
+The unit stack@.service uses the same project for both actions.
+Only up checks storage and asks /usr/local/lib/stack-preflight.py to validate
+the selected project, bind sources and fixed addresses. It does not load
+additional overlay files automatically.
 
 .SH DEPENDENCIES
-Use the interpreter in the source shebang and the existing host packages and services referenced in that source. Host configuration and private credentials remain on their original host.
+Bash, findmnt, zpool, grep, Python 3, Docker Compose and arping.
 .SH OPERATIONS
 Before changing behavior, inspect inventory/audit-2026-11-06/nexus.json for recorded consumers and the source above for exact dependency paths. Never invoke a power, desktop, network, credential, notification, or storage operation merely to test it.
 .SH SOURCE
-Private iragonforce/ops repository. Consult docs/workflow.md for deployment, verification, rollback, and change records.
+Public iragonforce/ops repository. Consult docs/workflow.md for deployment, verification, rollback, and change records.
