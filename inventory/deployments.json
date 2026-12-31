@@ -8977,8 +8977,8 @@
       "purpose": "Produce the existing host-specific Checkmk local checks.",
       "group": "scripts-extra",
       "help_added": true,
-      "deployed_sha256": "ffc0af66f70fea9d096aa87e0cd57f9e4a83b80d5b4e63bf77e96eaa5ed8c198",
-      "verified_at": "2026-11-06"
+      "deployed_sha256": "06d4524b00f3ee4070eeff4213cf176ce5b57e1a741fb1af26edfbe9903a35e2",
+      "verified_at": "2026-12-31"
     },
     {
       "host": "nexus",
@@ -9128,8 +9128,8 @@
       "purpose": "Report existing Docker service monitoring data to Checkmk.",
       "group": "scripts",
       "help_added": true,
-      "deployed_sha256": "795de167db139cabc5889b63c86091ad652f49251f431c7b25e0658f83461386",
-      "verified_at": "2026-11-06"
+      "deployed_sha256": "abd2c121d93d2ae395486309094ab1fe49b5f08fec97e7dcc0b6cc6ef44a9c99",
+      "verified_at": "2026-12-31"
     },
     {
       "host": "nexus",
@@ -9254,8 +9254,8 @@
       "purpose": "Prepare or apply the existing container routes and IPv6 integration.",
       "group": "scripts",
       "help_added": true,
-      "deployed_sha256": "487dbf7e1affd46020dbbe1041dfec3ed8ebf6deae691940c70be079584af305",
-      "verified_at": "2026-11-06"
+      "deployed_sha256": "dfa769f5f82d519259764fb31bc6fa34618961a76936859a208b0a76b7e69da9",
+      "verified_at": "2026-12-31"
     },
     {
       "host": "nexus",
@@ -9338,8 +9338,8 @@
       "purpose": "Start or stop an existing Compose stack after the established storage preflight.",
       "group": "scripts",
       "help_added": true,
-      "deployed_sha256": "26ab66d9e1bb7091f15ac4bf0e599aeb5c7264b5b0265d6c3750d43a17a14dbf",
-      "verified_at": "2026-11-06"
+      "deployed_sha256": "cda09b1916dccabb74165e778b912572dcefb3f9331e098094e8480f21524a02",
+      "verified_at": "2026-12-31"
     },
     {
       "host": "nexus",
