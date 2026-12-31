@@ -1,0 +1,12 @@
+# 2026-12-30 — Nexus Checkmk remediation
+
+Implementation: `7d682119941ae42d99effacbd0c6d0e70b405d53` and `db1d4c1841d66bfa88cc1270ac98cada44d83e54`. See `docs/current/checkmk-remediation.md` for source paths.
+
+- Reconciled the protected restore inventory against live names, preserving the previously managed scope and excluding retired entries. All retained targets were running before executing the restore unit; it returned success. Corrected Compose project selection after comparing service sets and dry-running adoption. All 15 boot units became active with the same running container IDs. No reboot test.
+- Disabled one unused failing APT source reversibly. The strict update passed twice; the upgrade was simulated only. The existing timer is unchanged. On Tensor, isolated historical namespace failures were cleared only after newer instances had exited successfully. No systemd protections changed.
+- Backed up Checkmk state, verified generated configuration matched the active baseline, scoped discovery to Nexus local, network, filesystems, mounts and ZFS, Tensor time sync and UDR7 interfaces and labels. Compared inventory deltas and preserved Qubit inventory and pending Setup records. Validated and reloaded Nagios with `cmk -O`; regenerated objects matched. All Nexus services passed Livestatus checks. No blanket threshold changes.
+- Corrected both Docker reporters and deployed the narrow webhook response patch after a dry run. Matched the installed file and repeated nine offline cases without sending test messages. Check the next natural result separately; no end-to-end receipt claim.
+
+Inspect with `systemctl --failed`, `systemctl show container-restore -p Result`, `cmk --check-discovery HOST` and the Livestatus hosts/services tables. Do not rediscover an unavailable endpoint. Backup destination and router-side VPN, radio and memory checks remain unresolved. No routing changes.
+
+Recovery: use the protected Nexus pre-change copies for the restore list, stack helper, reporters, notification method, autochecks and discovered labels. Compare for subsequent drift, restore only the affected files with original ownership and modes, and validate and reload Checkmk after inventory changes. Do not stop working stacks to roll back the helper. Re-enable the disabled APT source only after upstream access and signature validation. Failed-state counters were historical, not configuration.
