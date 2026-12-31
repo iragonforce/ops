@@ -14,4 +14,4 @@
 
 ## Nexus discovery after snapshot inspection
 
-- Verified: On Nexus `cmk --check-discovery nexus` can report temporary `zfsget` filesystems under `.zfs/snapshot/`. During the December 31 rollout the proposed services matched the mounted snapshot views in `findmnt -rn -t zfs -o SOURCE,TARGET`. Recheck after the views expire before accepting new services; a healthy monitored set alone does not prove discovery is clear.
+- Verified: On Nexus `cmk --check-discovery nexus` reported temporary `zfsget` filesystems under `.zfs/snapshot/` matching `findmnt -rn -t zfs -o SOURCE,TARGET`. After the two idle inspection mounts were released, `cmk --no-cache --check-discovery nexus` confirmed services and host labels were current without changing inventory. Both snapshots remained present in `zfs list -t snapshot`.
