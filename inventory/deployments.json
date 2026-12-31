@@ -1849,7 +1849,7 @@
     {
       "host": "qubit",
       "target": "/Users/iragonforce/.config/tmux/mouse-interaction.conf",
-      "source": "hosts/qubit/files/.config/tmux/mouse-interaction.conf",
+      "source": "shared/unified/tmux/mouse-interaction.conf",
       "baseline_sha256": "22dea143a6094ef596b8845181cb6ca97a75b3384216ff8b6c86df63c03a643e",
       "mode": 420,
       "deployed": false,
@@ -4863,7 +4863,7 @@
     {
       "host": "tensor",
       "target": "/home/iragonforce/.config/tmux/mouse-interaction.conf",
-      "source": "hosts/tensor/files/.config/tmux/mouse-interaction.conf",
+      "source": "shared/unified/tmux/mouse-interaction.conf",
       "baseline_sha256": "22dea143a6094ef596b8845181cb6ca97a75b3384216ff8b6c86df63c03a643e",
       "mode": 420,
       "deployed": false,
@@ -8035,7 +8035,7 @@
     {
       "host": "nexus",
       "target": "/home/iragonforce/.config/tmux/mouse-interaction.conf",
-      "source": "hosts/nexus/files/.config/tmux/mouse-interaction.conf",
+      "source": "shared/unified/tmux/mouse-interaction.conf",
       "baseline_sha256": "22dea143a6094ef596b8845181cb6ca97a75b3384216ff8b6c86df63c03a643e",
       "mode": 420,
       "deployed": false,
@@ -14080,7 +14080,7 @@
     {
       "host": "nexus",
       "target": "/opt/data/network-alias-dns/compose.yaml",
-      "source": "hosts/nexus/files/opt/data/network-alias-dns/compose.yaml",
+      "source": "hosts/nexus/files/srv/containers/compose/network-alias-dns/compose.yaml",
       "baseline_sha256": "0e344666a6a3f040e633361744d5203c3222c567c507058ace0a4e35f7d97559",
       "mode": 420,
       "deployed": false,
