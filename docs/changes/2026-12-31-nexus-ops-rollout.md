@@ -1,0 +1,21 @@
+# December 31, 2026 — Nexus production rollout and Checkmk verification
+
+This is the deployment follow-up to the [repository-only change](2026-12-31-nexus-ops-boundaries.md). The deployed source is `77bae997a9c1d2242e3aa43aa2fda90163138dbc` on public Ops `consolidate`. The [service map](../current/nexus-services.md) separates source tests from production evidence.
+
+## Deployment and ownership
+
+The first `shared/unified/bin/install.py` preview stopped on stale receipts for `stack` and `container-routing`. Comparing each installed file with the Git blobs at `2333f700e2d82151e41ee92a813b8986e151bdae` identified the exact previous versions. The preflight matched its original baseline. Both Checkmk reporters already matched the old and new source. Commit `e3885c9fc25c5ec8b0fe1ce97f0b0c0476e82a81` records the four previously installed versions, not the proposed replacements. No baseline or policy was relaxed.
+
+Using a clean Nexus worktree, previewed and applied only the selected targets with the existing installer. Receipt commit `8d9208aac3fbc001ddc6ccda272055f1bf41f8df` records the post-install SHA-256 checks. The changed files were the stack launcher and preflight, routing executable, two operator manuals and six legacy entry points for `docs/START-HERE.md`. Both reporters, both tmux mouse targets and the network-alias DNS link already resolved to the intended bytes. A second preview across the 16 targets returned 16 unchanged, zero pending and zero conflicts. Checked file owners, modes and the DNS link destination separately.
+
+## Inspect and verify
+
+- Run `python3 -B -m unittest discover -s tests/nexus` in a clean checkout. All 16 tests passed. `bash -n` and ShellCheck passed on the launcher. The installed launcher rejected invalid input with exit 2 under an isolated command path. `MANPATH="$HOME/.local/share/man:" man -w stack container-routing` resolves the operator manuals; both rendered with the updated text.
+- Check `systemctl show container-routing.service -p Result,ExecMainStatus,ExecMainStartTimestamp` against the installation time. The existing timer completed multiple runs after installation. Read-only namespace inspection confirmed the expected source rules, connected and default routes, tunnel host route and four host shim routes. No migration action was run.
+- Compare Checkmk Livestatus hosts and services for `nexus` before and after. Confirmed successful checks including fresh Docker, systemd and agent results. Docker IDs, names, states and the set of active boot units were unchanged. The retained rollback worker stayed stopped. No service restart, Compose action, inventory activation, notification test or reboot was performed. Startup with real storage and address probes remains untested.
+- A separate `cmk --check-discovery nexus` identified only the two temporary ZFS snapshot views used to verify the previous entry point. Matched both proposed services to mount metadata, not new datasets. Do not accept temporary services or suppress the discovery check. See [discovery after snapshot inspection](../current/checkmk-remediation.md).
+- Check published documentation separately from the installed files. The existing writer uses the dedicated `runtime/qdrant-published-docs` tree for Ops Markdown. Before this follow-up, the expected `ops` chunks for the earlier change and the `hermes_atomic` facts from its current documents matched the published text and content hashes at `77bae99`. Repeat that exact-ID check at the new published revision. A queue receipt or a Git push alone is not indexing evidence.
+
+## Recovery
+
+Follow [the guarded workflow](../workflow.md). Keep the latest receipt guards and restore only the needed sources from `2333f70` in a clean recovery worktree; restore the launcher and preflight together. Stop on any unexplained drift. Preview and apply the same explicit targets, then recheck the timer, routes and Checkmk. Do not run migration commands to roll back scheduled routing. The manuals were absent before this rollout; retire only the exact new copies if separately authorized. For the six identical legacy pointers, use the verified protected snapshot copy of the previous entry point, matching its digest against `e3885c9` before restoring individual files. Never roll back the dataset.

@@ -11,3 +11,7 @@
 ## Notification result interpretation
 
 - Verified: The Nexus Checkmk n8n workflow responds with the final enrichment node, not necessarily the Telegram node. Read-only active workflow inspection and ten successful execution summaries showed the Telegram step reporting sent and the final step reporting acceptance. `hosts/nexus/files/srv/containers/compose/checkmk/compat/nexus_n8n.patch` at `db1d4c1` distinguishes these responses; nine isolated classifier checks passed. Acceptance does not prove end-device receipt.
+
+## Nexus discovery after snapshot inspection
+
+- Verified: On Nexus `cmk --check-discovery nexus` can report temporary `zfsget` filesystems under `.zfs/snapshot/`. During the December 31 rollout the proposed services matched the mounted snapshot views in `findmnt -rn -t zfs -o SOURCE,TARGET`. Recheck after the views expire before accepting new services; a healthy monitored set alone does not prove discovery is clear.

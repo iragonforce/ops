@@ -30,3 +30,11 @@ From a clean checkout, run `python3 -B -m unittest discover -s tests/nexus -v` f
 - Verified: For Nexus `hosts/nexus/files/usr/local/sbin/container-routing`, `tests/nexus/test_container_routing.py` exercises `routes` without PyYAML or a migration snapshot and verifies the mocked namespace and host routes.
 - Verified: For Nexus the two Docker reporters in `hosts/nexus/files/usr/local/sbin/docker-checkmk` and `hosts/nexus/files/usr/local/libexec/checkmk/local-checks.py` classify ordinary paused, created and restarting containers as warning and critical respectively in `tests/nexus/test_checkmk_container_state.py`. This characterizes the current policies, not a decision to align them.
 - Verified: On the Nexus, Tensor and Qubit source mappings, `tests/nexus/test_inventory.py` confirms the tmux mouse targets in `inventory/deployments.json` share `shared/unified/tmux/mouse-interaction.conf`. This does not assert deployed bytes.
+
+## Nexus production deployment — December 31, 2026
+
+See the [rollout and recovery record](../changes/2026-12-31-nexus-ops-rollout.md) for the exact scope. Use live Checkmk for current health.
+
+- Verified: On Nexus the installed `/usr/local/sbin/stack` and `/usr/local/lib/stack-preflight.py` matched Ops `77bae99` by SHA-256 after guarded deployment. The installed launcher rejected an unsupported action with exit 2; no stack was cycled.
+- Verified: On Nexus `/usr/local/sbin/container-routing` matched Ops `77bae99` by SHA-256. After deployment, `container-routing.timer` triggered successful service runs and read-only checks confirmed the source rules, routing tables, tunnel route and host shim routes.
+- Verified: On Nexus the installed Checkmk reporters `blinkwired-docker-checkmk` and `local-checks.py` already matched Ops `77bae99` by SHA-256. The rollout reconciled their `inventory/deployments.json` receipts without changing monitoring policy or replacing either reporter.
