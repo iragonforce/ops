@@ -44,6 +44,9 @@ if host=='nexus':
     for c in containers:
         name=c['Name'].lstrip('/');s=c['State'];health=s.get('Health',{}).get('Status','not-defined');state=s['Status']
         code=2 if state!='running' or health=='unhealthy' else (1 if health=='starting' else 0)
+        if name=='hermes-tensor-production-worker-before-handoff':
+            emit(0 if state=='exited' else 2,'Docker '+name,f'running={int(state=="running")}',f'Rollback copy; expected exited, actual {state}')
+            continue
         emit(code,'Docker '+name,f'cpu={usage.get(name,0)}%|restarts={c["RestartCount"]}|running={int(state=="running")}',f'state={state}, health={health}')
     root=pathlib.Path('/srv/containers/data/hermes/data');config=root/'config.yaml'
     try:

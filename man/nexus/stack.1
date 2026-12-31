@@ -6,7 +6,7 @@ stack \- Start or stop an existing Compose stack after the established storage p
 [arguments]
 .SH DESCRIPTION
 Start or stop an existing Compose stack after the established storage preflight.
-Established names and consumer paths are preserved. No hardware or service action was executed for documentation verification.
+The explicitly listed boot projects use their existing unprefixed Compose names for both start and stop. Startup uses --no-recreate so it does not deploy configuration drift. Other projects retain the nexus- prefix and normal Compose behavior. Review deployments separately.
 .SH INTERFACE
 .SS /usr/local/sbin/stack
 Source: hosts/nexus/files/usr/local/sbin/stack

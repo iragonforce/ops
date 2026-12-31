@@ -45,7 +45,10 @@ try:
 
         state = state.lower()
 
-        if state == "running":
+        if name == "hermes-tensor-production-worker-before-handoff":
+            code = 0 if state == "exited" else 2
+            status = f"Rollback copy; expected exited, actual {state}"
+        elif state == "running":
             if "(unhealthy)" in status:
                 code = 2
             elif "(starting)" in status:

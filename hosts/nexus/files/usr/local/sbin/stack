@@ -17,14 +17,23 @@ action=$2
 [[ $stack =~ ^[a-z0-9-]+$ ]]
 file=/srv/containers/compose/$stack/compose.yaml
 [[ -f $file ]]
+project=nexus-$stack
+up_options=()
+# These boot units adopt existing unprefixed projects, not new deployments.
+case $stack in
+  bambustudio|checkmk|cups|homelable|makersvault|minecraft-bedrock|n8n|portainer|stirling-pdf|syncthing|telegram|vert|vertd|vikunja|webhook-notify)
+    project=$stack
+    up_options=(--no-recreate)
+    ;;
+esac
 if [[ $action == up ]]; then
   [[ $(findmnt -n -o SOURCE /mnt/bulk) == bulk ]]
   [[ $(findmnt -n -o SOURCE /srv/containers/data) == fast/debian-live ]]
   [[ $(findmnt -n -o SOURCE /srv/containers/builds) == fast/debian-builds ]]
   zpool status -x bulk fast | grep -q 'healthy'
   python3 /usr/local/lib/stack-preflight.py "$file"
-  docker compose -p nexus-$stack -f "$file" config --quiet
-  exec docker compose -p nexus-$stack -f "$file" up -d --wait --wait-timeout 600
+  docker compose -p "$project" -f "$file" config --quiet
+  exec docker compose -p "$project" -f "$file" up -d "${up_options[@]}" --wait --wait-timeout 600
 else
-  exec docker compose -p nexus-$stack -f "$file" stop
+  exec docker compose -p "$project" -f "$file" stop
 fi
