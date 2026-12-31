@@ -1,7 +1,6 @@
 """Exercise the real boot dispatcher and preflight with an isolated command path."""
 
 import json
-
 from pathlib import Path
 import shutil
 import subprocess
@@ -41,9 +40,9 @@ case ${0##*/} in
   zpool) echo 'all pools are healthy' ;;
   docker) case " $* " in
     *' config '*) printf '%s\\n' "$MODEL"; exit "${CONFIG_EXIT:-0}" ;;
-    *' inspect '*) exit 1 ;;
+    *' inspect '*) echo "${RUNNING:-false}" ;;
   esac ;;
-  arping) exit 1 ;;
+  arping) exit "${PROBE_EXIT:-1}" ;;
 esac
 ''')
             stub.chmod(0o700)
@@ -105,3 +104,20 @@ esac
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(message, result.stderr)
                 self.assertFalse(any(' up ' in call for call in calls))
+
+    def test_inspect_once_per_service_and_skip_inactive_profiles(self):
+        self.env['MODEL'] = json.dumps({'services': {
+            'worker': {'container_name': 'custom', 'networks': {
+                'one': {'ipv4_address': '192.168.4.2'},
+                'two': {'ipv4_address': '192.168.5.3'}}},
+            'off': {'profiles': ['manual'], 'volumes': [{'type': 'bind', 'source': str(self.root / 'missing')}]},
+        }})
+        self.env['PROBE_EXIT'] = '0'
+        for running, expected in [('true', 0), ('false', 2)]:
+            self.env['RUNNING'] = running
+            result, calls = self.invoke('checkmk', 'up')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            inspected = [v for v in calls if v.startswith('docker inspect')]
+            self.assertEqual(len(inspected), 1)
+            self.assertIn('--format {{.State.Running}} custom', inspected[0])
+            self.assertEqual(sum(v.startswith('arping ') for v in calls), expected)
