@@ -2,67 +2,103 @@
 # Prepare or apply the existing container routes and IPv6 integration. See container-routing(1) for source and integration details.
 """Nexus network rollout, preserving Compose secrets, images and data."""
 
-if __name__ == "__main__":
-    import sys as _ops_sys
-    if _ops_sys.argv[1:] == ["--help"]:
-        print('Prepare or apply the existing container routes and IPv6 integration.\nUsage: container-routing  [ARGUMENT ...]\n\nSource: hosts/nexus/files/usr/local/sbin/container-routing in ~/ops\nSee man container-routing for the existing call sites and argument handling.')
-        raise SystemExit(0)
-import copy,json,os,pathlib,re,sqlite3,subprocess,sys,time,yaml
-os.umask(0o077)
-STATE=pathlib.Path('/var/lib/nexus-network-20261012')
-STATE.mkdir(mode=0o700,exist_ok=True)
-COMPOSE=pathlib.Path('/srv/containers/compose')
-OLD=json.loads((STATE/'containers-before.json').read_text())
+import argparse
+import json
+import os
+import pathlib
+import subprocess
+import sys
+
+
+STATE = pathlib.Path('/var/lib/nexus-network-20261012')
+COMPOSE = pathlib.Path('/srv/containers/compose')
+# Container, VLAN, host octet. The table and rule numbers follow the VLAN.
+SOURCE_ROUTES = (('adguard-home', 3, 2), ('nginx-proxy-manager', 5, 20))
+
+
 def run(*args):
     p=subprocess.run(args,capture_output=True,text=True)
     if p.returncode:
+        STATE.mkdir(mode=0o700,exist_ok=True)
         (STATE/'last-command-error.txt').write_text(p.stderr)
         raise RuntimeError('Command failed: '+args[0]+'; private diagnostic saved')
     return p.stdout
 def put(p,text,mode=0o600):
     p=pathlib.Path(p);p.parent.mkdir(parents=True,exist_ok=True);p.write_text(text);p.chmod(mode)
 def containers():return json.loads(run('docker','inspect',*run('docker','ps','-aq').split()))
-def locate():
+def locate(snapshot):
+    """Build one service index for this migration, never for the routing timer."""
+    import yaml
+
     result={}
     for p in COMPOSE.glob('*/compose.yaml'):
         d=yaml.safe_load(p.read_text())
         for k,v in d.get('services',{}).items():
             n=v.get('container_name',k)
-            if any(x['Name'].lstrip('/')==n for x in OLD):result[n]=(p,k)
+            if n in snapshot:
+                result[n] = (p, k, v)
     return result
-def start(name):
-    p,k=locate()[name]
-    old=next(x for x in OLD if x['Name'].lstrip('/')==name)
-    project=old['Config']['Labels']['com.docker.compose.project']
+
+
+def start(name, locations, snapshot):
+    p, k, _ = locations[name]
+    project = snapshot[name]['Config']['Labels']['com.docker.compose.project']
     run('docker','compose','--project-name',project,'-f',str(p),'up','-d','--no-deps','--pull','never',k)
     print('Applied container',name,flush=True)
-def source_routes():
-    for name,v in [('adguard-home',3),('nginx-proxy-manager',5)]:
-        p=subprocess.run(['docker','inspect',name],capture_output=True,text=True)
-        if p.returncode:continue
-        c=json.loads(p.stdout)[0]
-        if not c['State']['Running']:continue
-        pid=str(c['State']['Pid']);ipv4=f'192.168.{v}.'+('2' if v==3 else '20')
-        pre=['nsenter','-t',pid,'-n']
-        rows=json.loads(run(*pre,'ip','-j','-4','addr'))
-        iface=next(x['ifname'] for x in rows if any(a['local']==ipv4 for a in x.get('addr_info',[])))
-        table=str(103 if v==3 else 105);priority=str(27003 if v==3 else 27005)
-        run(*pre,'ip','route','replace',f'192.168.{v}.0/24','dev',iface,'src',ipv4,'table',table)
-        run(*pre,'ip','route','replace','default','via',f'192.168.{v}.1','dev',iface,'table',table)
-        rules=json.loads(run(*pre,'ip','-j','rule'))
-        if not any(str(x.get('priority'))==priority for x in rules):run(*pre,'ip','rule','add','priority',priority,'from',ipv4+'/32','lookup',table)
-    p=subprocess.run(['docker','inspect','cloudflared'],capture_output=True,text=True)
-    if p.returncode==0:
-        c=json.loads(p.stdout)[0]
-        if c['State']['Running']:
-            pre=['nsenter','-t',str(c['State']['Pid']),'-n']
-            rows=json.loads(run(*pre,'ip','-j','-4','addr'))
-            iface=next(x['ifname'] for x in rows if any(a['local']=='172.30.240.250' for a in x.get('addr_info',[])))
-            run(*pre,'ip','route','replace','192.168.1.2/32','via','172.30.240.1','dev',iface,'src','172.30.240.250')
-    # Keep health checks and restricted admin ingress working from the host shims.
-    for v in range(2,6):run('ip','route','replace',f'192.168.{v}.0/24','dev',f'nexus-mv{v}','src',f'192.168.{v}.254')
 
-def prepare():
+
+def running_interface(name, address):
+    """Return the network namespace command and interface, or skip a missing/stopped target."""
+    result = subprocess.run(['docker', 'inspect', '--type', 'container', '--format',
+                             '{{.State.Running}} {{.State.Pid}}', name],
+                            capture_output=True, text=True)
+    if result.returncode:
+        return None
+    running, pid = result.stdout.split()
+    if running == 'false':
+        return None
+    if running != 'true' or not pid.isdecimal() or int(pid) <= 0:
+        raise RuntimeError(f'Invalid container state for {name}')
+    namespace = ['nsenter', '-t', pid, '-n']
+    for row in json.loads(run(*namespace, 'ip', '-j', '-4', 'addr')):
+        if any(item.get('local') == address for item in row.get('addr_info', [])):
+            return namespace, row['ifname']
+    raise RuntimeError(f'Expected IPv4 interface missing for {name}')
+
+
+def source_routes():
+    for name, vlan, octet in SOURCE_ROUTES:
+        address = f'192.168.{vlan}.{octet}'
+        target = running_interface(name, address)
+        if not target:
+            continue
+        namespace, iface = target
+        table, priority = str(100 + vlan), str(27000 + vlan)
+        run(*namespace, 'ip', 'route', 'replace', f'192.168.{vlan}.0/24',
+            'dev', iface, 'src', address, 'table', table)
+        run(*namespace, 'ip', 'route', 'replace', 'default', 'via', f'192.168.{vlan}.1',
+            'dev', iface, 'table', table)
+        rules = json.loads(run(*namespace, 'ip', '-j', 'rule'))
+        if not any(str(rule.get('priority')) == priority for rule in rules):
+            run(*namespace, 'ip', 'rule', 'add', 'priority', priority,
+                'from', address + '/32', 'lookup', table)
+
+    tunnel_address = '172.30.240.250'
+    tunnel = running_interface('cloudflared', tunnel_address)
+    if tunnel:
+        namespace, iface = tunnel
+        run(*namespace, 'ip', 'route', 'replace', '192.168.1.2/32', 'via', '172.30.240.1',
+            'dev', iface, 'src', tunnel_address)
+    # Keep health checks and restricted admin ingress working from the host shims.
+    for vlan in range(2, 6):
+        run('ip', 'route', 'replace', f'192.168.{vlan}.0/24', 'dev', f'nexus-mv{vlan}',
+            'src', f'192.168.{vlan}.254')
+
+def prepare(snapshot):
+    import copy
+    import re
+    import yaml
+
     raw=run('docker','exec','otbr','ot-ctl','dataset','active','-x')
     hexes=[x.strip() for x in raw.splitlines() if re.fullmatch('[0-9a-fA-F]{40,}',x.strip())]
     if len(hexes)!=1:raise RuntimeError('Saved Thread dataset unavailable; stopped')
@@ -85,7 +121,7 @@ def prepare():
                 nets[vlan]['ipv6_address']=f'fd00:{v}::{octet}'
                 if vlan=='iot-vlan':nets[vlan]['interface_name']='iot0'
             if name=='matter-server':
-                previous=next(x for x in OLD if x['Name']=='/matter-server')['Config'].get('Cmd') or ['--storage-path','/data','--paa-root-cert-dir','/data/credentials']
+                previous=snapshot[name]['Config'].get('Cmd') or ['--storage-path','/data','--paa-root-cert-dir','/data/credentials']
                 svc['command']=previous+(['--primary-interface','iot0'] if '--primary-interface' not in previous else [])
             if name=='otbr':
                 mount='/etc/nexus/secrets/iot/thread-dataset.hex:/usr/local/etc/thread-dataset.hex:ro'
@@ -136,9 +172,11 @@ WantedBy=timers.target
     run('systemctl','daemon-reload');run('systemctl','enable','--now','container-routing.timer')
     print('Compose and Thread changes prepared; source-routing recovery timer enabled')
 
-def ipv6():
+def ipv6(snapshot):
+    import yaml
+
     oldnets=json.loads((STATE/'networks-before.json').read_text())
-    loc=locate()
+    locations = locate(snapshot)
     for net,v in [('adguard-vlan',3),('iot-vlan',4)]:
         names=[x['Name'].lstrip('/') for x in containers() if net in x['NetworkSettings']['Networks']]
         for name in names:run('docker','stop','--time','30',name);run('docker','rm',name)
@@ -157,7 +195,7 @@ def ipv6():
             for a in ['fd00:1::/64','fd00:3::/64','fd00:4::/64','fd7a:115c:a1e0::9639:4338','fd7a:115c:a1e0::ed39:b232']:
                 if a not in allowed:allowed.append(a)
             d['dns']['allowed_clients']=allowed;put(p,yaml.safe_dump(d,sort_keys=False))
-        for name in names:start(name)
+        for name in names:start(name, locations, snapshot)
         run('ip','-6','addr','replace',f'fd00:{v}::254/64','dev',f'nexus-mv{v}')
         source_routes()
         print('Restored IPv4 and added local IPv6:',net,flush=True)
@@ -169,19 +207,40 @@ def ipv6():
         for v in [3,4]:s+=f'ip -6 addr replace fd00:{v}::254/64 dev nexus-mv{v}\n'
         put(p,s,0o700)
 
-def rollout():
-    affected=[]
-    for name,(p,k) in locate().items():
-        svc=yaml.safe_load(p.read_text())['services'][k]
-        if any(n in svc.get('networks',{}) for n in ['pia-vlan','adguard-vlan','iot-vlan','docker-vlan']):affected.append(name)
+def rollout(snapshot):
+    locations = locate(snapshot)
+    affected = [name for name, (_, _, service) in locations.items()
+                if any(net in service.get('networks', {})
+                       for net in ('pia-vlan', 'adguard-vlan', 'iot-vlan', 'docker-vlan'))]
     # IPv6 services already recreated; keep DNS and the proxy until the end.
     for name in affected:
         if name in ['adguard-home','home-assistant','otbr','matter-server','mosquitto','zigbee2mqtt']:continue
-        start(name)
+        start(name, locations, snapshot)
         if name=='nginx-proxy-manager':source_routes()
     source_routes()
     print('Active frontend routing applied; previous image versions retained')
 
-if __name__=='__main__':
-    try:{'prepare':prepare,'ipv6':ipv6,'rollout':rollout,'routes':source_routes}[sys.argv[1]]()
-    except Exception as e:print('Stopped:',str(e));sys.exit(1)
+def main():
+    migrations = {'prepare': prepare, 'ipv6': ipv6, 'rollout': rollout}
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('action', choices=['routes', *migrations],
+                        help='routes repairs routing; all other actions are disruptive migrations')
+    action = parser.parse_args().action
+    os.umask(0o077)
+    if action == 'routes':
+        source_routes()
+        return
+
+    records = json.loads((STATE / 'containers-before.json').read_text())
+    snapshot = {item['Name'].lstrip('/'): item for item in records}
+    if not snapshot or len(snapshot) != len(records):
+        raise ValueError('Empty or ambiguous container snapshot')
+    migrations[action](snapshot)
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception as exc:
+        print('Stopped:', str(exc), file=sys.stderr)
+        sys.exit(1)
